@@ -66,6 +66,9 @@ RUN python3 fix_admin_health_both_menus.py || echo "fix_admin_health_both_menus.
 # v5.7.41: Arabic button text
 RUN python3 fix_health_button_arabic.py || echo "fix_health_button_arabic.py failed"
 
+# v5.7.42: Fix .format() placeholder mismatch (database_settings + utils)
+RUN python3 fix_format_mismatch.py || echo "fix_format_mismatch.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
