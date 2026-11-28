@@ -63,6 +63,9 @@ RUN python3 fix_complete_translations.py || echo "fix_complete_translations.py f
 # v5.7.40: Add Health button to admin short menu too
 RUN python3 fix_admin_health_both_menus.py || echo "fix_admin_health_both_menus.py failed"
 
+# v5.7.41: Arabic button text
+RUN python3 fix_health_button_arabic.py || echo "fix_health_button_arabic.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
