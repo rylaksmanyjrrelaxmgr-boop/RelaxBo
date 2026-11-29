@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-fix_slow_queries.py -- v5.7.43 (v2)
+fix_slow_queries.py -- v5.7.43 (v3)
 
 Fixes slowest queries without breaking anything.
 Idempotent.
@@ -57,10 +57,13 @@ def fix_channels_to_publish_cache():
     )
     if old in content:
         content = content.replace(old, new, 1)
-        marker = '_auto_reply_cache = {}'
-        if marker in content:
-            cache_line = '_channels_publish_cache: Dict[str, Any] = {}'
-            content = content.replace(marker, marker + _NL + cache_line, 1)
+        # Add cache dict at MODULE level, BEFORE class BackgroundTasks
+        ap_marker = 'class BackgroundTasks:'
+        if ap_marker in content:
+            cache_def = '_channels_publish_cache: Dict[str, Any] = {}' + _NL + _NL
+            idx = content.find(ap_marker)
+            line_start = content.rfind(_NL, 0, idx) + 1
+            content = content[:line_start] + cache_def + content[line_start:]
         _write(path, content)
         print('  OK: added 60s cache for get_channels_to_publish')
         return 1
@@ -74,7 +77,6 @@ def fix_auto_reply_settings_index():
     if 'idx_auto_reply_settings_chat' in content:
         print('  SKIP: index already exists')
         return 0
-    # Insert BEFORE the group_security comment to avoid breaking tuples
     old = (
         '    # \u2500\u2500\u2500 group_security (2) \u2500\u2500\u2500' + _NL +
         '    # \U0001f195 v7.9.16:'
@@ -91,7 +93,6 @@ def fix_auto_reply_settings_index():
         _write(path, content)
         print('  OK: added index auto_reply_settings(chat_id)')
         return 1
-    # Fallback
     old2 = '    ("group_security", "idx_group_security_chat",'
     new2 = (
         '    ("auto_reply_settings", "idx_auto_reply_settings_chat",' + _NL +
