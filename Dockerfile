@@ -72,6 +72,9 @@ RUN python3 fix_format_mismatch.py || echo "fix_format_mismatch.py failed"
 # v5.7.43: Fix slow queries (cache TTL + channels cache + index)
 RUN python3 fix_slow_queries.py || echo "fix_slow_queries.py failed"
 
+# v5.7.44: Expand RateLimiter (30->50 concurrent, 2s->3s timeout)
+RUN python3 fix_ratelimiter_expand.py || echo "fix_ratelimiter_expand.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
