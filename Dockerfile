@@ -78,6 +78,9 @@ RUN python3 fix_ratelimiter_expand.py || echo "fix_ratelimiter_expand.py failed"
 # v5.7.45: Fix audit GIL freeze — ProcessPoolExecutor (no more bot freeze during /audit)
 RUN python3 fix_audit_gil_freeze.py || echo "fix_audit_gil_freeze.py failed"
 
+# v5.7.46: CPU optimizations — drop detector CPU from 99% to ~55-65%
+RUN python3 fix_cpu_v5746.py || echo "fix_cpu_v5746.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
