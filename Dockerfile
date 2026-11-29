@@ -10,18 +10,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl ca-certificates gnupg \
     && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
         | gpg --dearmor -o /usr/share/keyrings/pgdg.gpg \
-    && echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] \
+    && echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg \
         http://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" \
         > /etc/apt/sources.list.d/pgdg.list \
     && apt-get update && apt-get install -y --no-install-recommends \
-    postgresql-client-18 \
-    libzbar0 \
-    tesseract-ocr \
-    tesseract-ocr-ara \
-    tesseract-ocr-eng \
-    tesseract-ocr-fas \
-    tesseract-ocr-rus \
-    ffmpeg \
+        postgresql-client-18 \
+        libzbar0 \
+        tesseract-ocr \
+        tesseract-ocr-ara \
+        tesseract-ocr-eng \
+        tesseract-ocr-fas \
+        tesseract-ocr-rus \
+        ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -74,6 +74,9 @@ RUN python3 fix_slow_queries.py || echo "fix_slow_queries.py failed"
 
 # v5.7.44: Expand RateLimiter (30->50 concurrent, 2s->3s timeout)
 RUN python3 fix_ratelimiter_expand.py || echo "fix_ratelimiter_expand.py failed"
+
+# v5.7.45: Fix audit GIL freeze — ProcessPoolExecutor (no more bot freeze during /audit)
+RUN python3 fix_audit_gil_freeze.py || echo "fix_audit_gil_freeze.py failed"
 
 EXPOSE 10000
 
