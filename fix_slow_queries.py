@@ -1,14 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-fix_slow_queries.py -- v5.7.43
+fix_slow_queries.py -- v5.7.43 (v2)
 
-Fixes slowest queries without breaking anything:
-  1. group_security row_to_json (7.4s) -> increase cache TTL 5s -> 15s
-  2. post_counts CTE (4.9s) -> add 60s cache for get_channels_to_publish
-  3. auto_reply_settings -> add missing index on chat_id
-
-Safe fixes -- don't change queries, just reduce their frequency.
+Fixes slowest queries without breaking anything.
 Idempotent.
 """
 import os
@@ -37,7 +32,7 @@ def fix_security_cache_ttl():
     if old in content:
         content = content.replace(old, new, 1)
         _write(path, content)
-        print('  OK: _SEC_SETTINGS_LOCAL_TTL: 5.0s -> 15.0s (3x less DB hits)')
+        print('  OK: _SEC_SETTINGS_LOCAL_TTL: 5.0s -> 15.0s')
         return 1
     print('  SKIP: TTL already changed')
     return 0
@@ -79,20 +74,34 @@ def fix_auto_reply_settings_index():
     if 'idx_auto_reply_settings_chat' in content:
         print('  SKIP: index already exists')
         return 0
-    old = '    ("group_security", "idx_group_security_chat",'
-    new = (
+    # Insert BEFORE the group_security comment to avoid breaking tuples
+    old = (
+        '    # \u2500\u2500\u2500 group_security (2) \u2500\u2500\u2500' + _NL +
+        '    # \U0001f195 v7.9.16:'
+    )
+    new_entry = (
+        '    ("auto_reply_settings", "idx_auto_reply_settings_chat",' + _NL +
+        '     "auto_reply_settings(chat_id)"),' + _NL +
+        _NL +
+        '    # \u2500\u2500\u2500 group_security (2) \u2500\u2500\u2500' + _NL +
+        '    # \U0001f195 v7.9.16:'
+    )
+    if old in content:
+        content = content.replace(old, new_entry, 1)
+        _write(path, content)
+        print('  OK: added index auto_reply_settings(chat_id)')
+        return 1
+    # Fallback
+    old2 = '    ("group_security", "idx_group_security_chat",'
+    new2 = (
         '    ("auto_reply_settings", "idx_auto_reply_settings_chat",' + _NL +
         '     "auto_reply_settings(chat_id)"),' + _NL +
         '    ("group_security", "idx_group_security_chat",'
     )
-    if old in content:
-        content = content.replace(old, new, 1)
-        old_name = '"idx_group_security_chat",'
-        new_name = '"idx_auto_reply_settings_chat",' + _NL + '    "idx_group_security_chat",'
-        if old_name in content:
-            content = content.replace(old_name, new_name, 1)
+    if old2 in content:
+        content = content.replace(old2, new2, 1)
         _write(path, content)
-        print('  OK: added index auto_reply_settings(chat_id)')
+        print('  OK: added index [fallback]')
         return 1
     print('  WARN: could not add index')
     return 0
