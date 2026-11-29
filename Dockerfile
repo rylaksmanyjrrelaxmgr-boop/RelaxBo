@@ -81,6 +81,10 @@ RUN python3 fix_audit_gil_freeze.py || echo "fix_audit_gil_freeze.py failed"
 # v5.7.46: CPU optimizations — drop detector CPU from 99% to ~55-65%
 RUN python3 fix_cpu_v5746.py || echo "fix_cpu_v5746.py failed"
 
+# v5.7.46 hotfix: clamp pool workers to 4 + async concurrency to 2
+# (overrides stale Render dashboard env var DETECTOR_POOL_WORKERS=16)
+RUN python3 fix_cpu_clamp_v5746.py || echo "fix_cpu_clamp_v5746.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
