@@ -88,6 +88,9 @@ RUN python3 fix_cpu_clamp_v5746.py || echo "fix_cpu_clamp_v5746.py failed"
 # v5.7.47: Rebalance CPU vs detection — pool 8, throttle 95%, restore OCR 2nd pass
 RUN python3 fix_cpu_balance_v5747.py || echo "fix_cpu_balance_v5747.py failed"
 
+# v5.7.48: Fix RateLimiter semaphore leak — safe_send wrapper + lazy ProcessPool
+RUN python3 fix_ratelimiter_leak_v5748.py || echo "fix_ratelimiter_leak_v5748.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
