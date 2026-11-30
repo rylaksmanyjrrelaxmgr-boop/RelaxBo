@@ -82,25 +82,23 @@ services:
       - key: OCR_LANGUAGES
         value: ara+eng+fas+rus
 
-      # ─── v5.7.46: CPU Throttle (Fix CPU 99% saturation) ───
-      # DETECTOR_POOL_WORKERS 8 → 4 : halves concurrent OCR/Audio/URL
-      #   work on the box; tesseract releases the GIL so 4 threads still
-      #   keep all cores busy without starving the event loop.
-      # DETECTOR_ASYNC_CONCURRENCY 3 → 2 : tighter async semaphore on top
-      #   of the thread pool; in-flight detector coroutines drop from
-      #   ~24 to ~8 worst case.
-      # DETECTOR_CPU_THROTTLE=1 : enable _run_in_pool 200ms backoff when
-      #   host CPU ≥ 80% (added in v5.7.46; no-op without psutil).
+      # ─── v5.7.47: CPU Rebalance (restore detection after v5.7.46 over-throttle) ───
+      # DETECTOR_POOL_WORKERS 4 → 8 : restore parallel capacity (was 16→4 in v5.7.46,
+      #   caused 83% capacity drop → warnings missing). 8 is a compromise.
+      # DETECTOR_ASYNC_CONCURRENCY 2 → 3 : 50% more async concurrency.
+      # DETECTOR_CPU_THROTTLE=1 : keep enabled but threshold raised to 95%.
+      # DETECTOR_CPU_THROTTLE_THRESHOLD 80 → 95 : only throttle at extreme CPU.
+      # DETECTOR_CPU_THROTTLE_DELAY 0.2 → 0.05 : 75% shorter wait.
       - key: DETECTOR_POOL_WORKERS
-        value: "4"
+        value: "8"
       - key: DETECTOR_ASYNC_CONCURRENCY
-        value: "2"
+        value: "3"
       - key: DETECTOR_CPU_THROTTLE
         value: "1"
       - key: DETECTOR_CPU_THROTTLE_THRESHOLD
-        value: "80"
+        value: "95"
       - key: DETECTOR_CPU_THROTTLE_DELAY
-        value: "0.2"
+        value: "0.05"
 
       # ─── Layer 2: Audio ───
       - key: AUDIO_USE_WHISPER
