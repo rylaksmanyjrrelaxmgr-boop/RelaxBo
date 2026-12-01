@@ -61,10 +61,10 @@ RUN python3 fix_health_button_arabic.py || echo "fix_health_button_arabic.py fai
 # v5.7.42: Fix .format() placeholder mismatch
 RUN python3 fix_format_mismatch.py || echo "fix_format_mismatch.py failed"
 
-# v5.7.43: Fix slow queries (cache TTL + channels cache + index)
+# v5.7.43: Fix slow queries
 RUN python3 fix_slow_queries.py || echo "fix_slow_queries.py failed"
 
-# v5.7.44: Expand RateLimiter (50 concurrent, 3s timeout)
+# v5.7.44: Expand RateLimiter
 RUN python3 fix_ratelimiter_expand.py || echo "fix_ratelimiter_expand.py failed"
 
 # v5.7.45: Fix audit GIL freeze
@@ -88,6 +88,9 @@ RUN python3 fix_violation_count_v5750.py || echo "fix_violation_count_v5750.py f
 
 # v5.7.51: Update version markers
 RUN python3 fix_version_v5751.py || echo "fix_version_v5751.py failed"
+
+# v5.7.52: Warning toggle feedback — show confirmation toast
+RUN python3 fix_warn_toggle_feedback.py || echo "fix_warn_toggle_feedback.py failed"
 
 EXPOSE 10000
 
