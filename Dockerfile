@@ -67,6 +67,9 @@ RUN python3 fix_warn_toggle_v2.py || echo "fix_warn_toggle_v2.py failed"
 RUN python3 fix_warn_toggle_v3.py || echo "fix_warn_toggle_v3.py failed"
 RUN python3 fix_warn_toggle_v4.py || echo "fix_warn_toggle_v4.py failed"
 
+# v5.7.56: Fix batch settings timeout
+RUN python3 fix_batch_settings_timeout.py || echo "fix_batch_settings_timeout.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
