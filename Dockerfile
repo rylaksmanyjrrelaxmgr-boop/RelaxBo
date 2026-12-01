@@ -94,6 +94,9 @@ RUN python3 fix_ratelimiter_leak_v5748.py || echo "fix_ratelimiter_leak_v5748.py
 # v5.7.49: Add logging to warning system — make failures visible
 RUN python3 fix_warn_logging_v5749.py || echo "fix_warn_logging_v5749.py failed"
 
+# v5.7.50: Fix violation_count NameError — root cause of warnings not working
+RUN python3 fix_violation_count_v5750.py || echo "fix_violation_count_v5750.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
