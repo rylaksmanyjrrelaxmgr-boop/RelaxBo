@@ -73,6 +73,9 @@ RUN python3 fix_batch_settings_timeout.py || echo "fix_batch_settings_timeout.py
 # v5.7.57: Restore audit semaphore variables deleted by v5.7.48
 RUN python3 fix_audit_semaphores_v5757.py || echo "fix_audit_semaphores_v5757.py failed"
 
+# v5.7.58: Add sec_voice button to security menu in all 17 languages
+RUN python3 fix_sec_voice_v5758.py || echo "fix_sec_voice_v5758.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
