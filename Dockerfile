@@ -61,10 +61,11 @@ RUN python3 fix_violation_count_v5750.py || echo "fix_violation_count_v5750.py f
 # v5.7.51: Version markers
 RUN python3 fix_version_v5751.py || echo "fix_version_v5751.py failed"
 
-# v5.7.52-v5.7.54: Warning toggle improvements
+# v5.7.52-v5.7.55: Warning toggle improvements
 RUN python3 fix_warn_toggle_feedback.py || echo "fix_warn_toggle_feedback.py failed"
 RUN python3 fix_warn_toggle_v2.py || echo "fix_warn_toggle_v2.py failed"
 RUN python3 fix_warn_toggle_v3.py || echo "fix_warn_toggle_v3.py failed"
+RUN python3 fix_warn_toggle_v4.py || echo "fix_warn_toggle_v4.py failed"
 
 EXPOSE 10000
 
