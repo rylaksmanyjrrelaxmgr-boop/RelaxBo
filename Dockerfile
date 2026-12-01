@@ -91,6 +91,9 @@ RUN python3 fix_cpu_balance_v5747.py || echo "fix_cpu_balance_v5747.py failed"
 # v5.7.48: Fix RateLimiter semaphore leak — safe_send wrapper + lazy ProcessPool
 RUN python3 fix_ratelimiter_leak_v5748.py || echo "fix_ratelimiter_leak_v5748.py failed"
 
+# v5.7.49: Add logging to warning system — make failures visible
+RUN python3 fix_warn_logging_v5749.py || echo "fix_warn_logging_v5749.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
