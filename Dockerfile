@@ -92,6 +92,9 @@ RUN python3 fix_version_v5751.py || echo "fix_version_v5751.py failed"
 # v5.7.52: Warning toggle feedback — show confirmation toast
 RUN python3 fix_warn_toggle_feedback.py || echo "fix_warn_toggle_feedback.py failed"
 
+# v5.7.53: Warning toggle v2 — stay on warn section + show status
+RUN python3 fix_warn_toggle_v2.py || echo "fix_warn_toggle_v2.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
