@@ -94,6 +94,9 @@ RUN python3 fix_duration_ux_v5763.py || echo "fix_duration_ux_v5763.py failed"
 # v5.7.64: Add logging to 827 silent except Exception: pass blocks
 RUN python3 fix_silent_except_v5764.py || echo "fix_silent_except_v5764.py failed"
 
+# v5.7.65: Fill missing translation keys (12,247 keys across 18 files)
+RUN python3 fix_missing_translations_v5765.py || echo "fix_missing_translations_v5765.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
