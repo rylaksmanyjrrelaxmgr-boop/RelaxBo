@@ -97,6 +97,9 @@ RUN python3 fix_silent_except_v5764.py || echo "fix_silent_except_v5764.py faile
 # v5.7.65: Fill missing translation keys (12,247 keys across 18 files)
 RUN python3 fix_missing_translations_v5765.py || echo "fix_missing_translations_v5765.py failed"
 
+# v5.7.66: Arabic translations — 167 most important keys
+RUN python3 fix_ar_translations_v5766.py || echo "fix_ar_translations_v5766.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
