@@ -91,6 +91,9 @@ RUN python3 fix_penalty_marker_v5762.py || echo "fix_penalty_marker_v5762.py fai
 # v5.7.63: Duration UX — toast + stay + ✅ marker for penalty durations
 RUN python3 fix_duration_ux_v5763.py || echo "fix_duration_ux_v5763.py failed"
 
+# v5.7.64: Add logging to 827 silent except Exception: pass blocks
+RUN python3 fix_silent_except_v5764.py || echo "fix_silent_except_v5764.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
