@@ -88,6 +88,9 @@ RUN python3 fix_penalty_ux_final_v5761.py || echo "fix_penalty_ux_final_v5761.py
 # v5.7.62: Penalty marker — fetch current penalty from DB when OPENING menu
 RUN python3 fix_penalty_marker_v5762.py || echo "fix_penalty_marker_v5762.py failed"
 
+# v5.7.63: Duration UX — toast + stay + ✅ marker for penalty durations
+RUN python3 fix_duration_ux_v5763.py || echo "fix_duration_ux_v5763.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
