@@ -82,6 +82,9 @@ RUN python3 fix_penalty_ux_v5759.py || echo "fix_penalty_ux_v5759.py failed"
 # v5.7.60: Unified penalty UX — toast + stay + marker for ALL 5 penalty flows
 RUN python3 fix_penalty_ux_unified_v5760.py || echo "fix_penalty_ux_unified_v5760.py failed"
 
+# v5.7.61: Final penalty UX — safety net with flexible patterns (catches anything missed)
+RUN python3 fix_penalty_ux_final_v5761.py || echo "fix_penalty_ux_final_v5761.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
