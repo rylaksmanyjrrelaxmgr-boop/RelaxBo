@@ -85,6 +85,9 @@ RUN python3 fix_penalty_ux_unified_v5760.py || echo "fix_penalty_ux_unified_v576
 # v5.7.61: Final penalty UX — safety net with flexible patterns (catches anything missed)
 RUN python3 fix_penalty_ux_final_v5761.py || echo "fix_penalty_ux_final_v5761.py failed"
 
+# v5.7.62: Penalty marker — fetch current penalty from DB when OPENING menu
+RUN python3 fix_penalty_marker_v5762.py || echo "fix_penalty_marker_v5762.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
