@@ -76,8 +76,11 @@ RUN python3 fix_audit_semaphores_v5757.py || echo "fix_audit_semaphores_v5757.py
 # v5.7.58: Add sec_voice button to security menu in all 17 languages
 RUN python3 fix_sec_voice_v5758.py || echo "fix_sec_voice_v5758.py failed"
 
-# v5.7.59: Penalty UX — toast + stay in menu + selection marker
+# v5.7.59: Penalty UX — toast + stay in menu + selection marker (auto_penalty)
 RUN python3 fix_penalty_ux_v5759.py || echo "fix_penalty_ux_v5759.py failed"
+
+# v5.7.60: Unified penalty UX — toast + stay + marker for ALL 5 penalty flows
+RUN python3 fix_penalty_ux_unified_v5760.py || echo "fix_penalty_ux_unified_v5760.py failed"
 
 EXPOSE 10000
 
