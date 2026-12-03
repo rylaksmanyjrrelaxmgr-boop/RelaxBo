@@ -103,6 +103,9 @@ RUN python3 fix_ar_translations_v5766.py || echo "fix_ar_translations_v5766.py f
 # v5.7.67: Fix penalty_type NameError — mute/ban now works after max violations
 RUN python3 fix_penalty_type_v5767.py || echo "fix_penalty_type_v5767.py failed"
 
+# v5.7.68: Reorganize security + admin_panel menus (grouped, no buttons removed)
+RUN python3 fix_menu_reorganize_v5768.py || echo "fix_menu_reorganize_v5768.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
