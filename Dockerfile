@@ -100,6 +100,9 @@ RUN python3 fix_missing_translations_v5765.py || echo "fix_missing_translations_
 # v5.7.66: Arabic translations — 167 most important keys
 RUN python3 fix_ar_translations_v5766.py || echo "fix_ar_translations_v5766.py failed"
 
+# v5.7.67: Fix penalty_type NameError — mute/ban now works after max violations
+RUN python3 fix_penalty_type_v5767.py || echo "fix_penalty_type_v5767.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
