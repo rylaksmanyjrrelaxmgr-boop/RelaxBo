@@ -13,6 +13,8 @@ FIX-MENU-REORGANIZE-V5768: إعادة تنظيم قوائم الأمان وال�
   إعادة ترتيب الأزرار في مجموعات منطقية.
   كل الأزرار محفوظة — لا حذف. فقط التخطيط يتغيّر.
 
+🆕 FIX: sec_voice مُضاف للقائمة (كان مفقوداً → تخطّى security)
+
 Safe:
   - لا يحذف أي زر
   - لا يغيّر callback_data
@@ -27,10 +29,10 @@ from pathlib import Path
 FILE = Path("buttons_config_ar.json")
 FLAG = "FIX-MENU-REORGANIZE-V5768"
 
-# قائمة الأمان المُعادة التنظيم (48 زر، نفس الأزرار، ترتيب أفضل)
+# قائمة الأمان المُعادة التنظيم (49 زر مع sec_voice، ترتيب أفضل)
 SECURITY_ROWS = [
     ["sec_links", "sec_mentions", "sec_forward"],
-    ["sec_video", "sec_audio", "sec_anim"],
+    ["sec_video", "sec_audio", "sec_voice", "sec_anim"],
     ["sec_doc", "sec_sticker", "sec_service"],
     ["sec_poll", "sec_game", "sec_videonote"],
     ["sec_at_channel", "sec_tg_scheme", "sec_button_links"],
@@ -133,7 +135,7 @@ def main() -> int:
             new_count = len(SECURITY_ROWS)
             menus["security"]["rows"] = SECURITY_ROWS
             changes += 1
-            print(f"  ✅ security: {old_count} rows → {new_count} rows (48 buttons preserved)")
+            print(f"  ✅ security: {old_count} rows → {new_count} rows (all buttons preserved)")
 
     # 2. Reorganize admin_panel menu
     if "admin_panel" in menus:
