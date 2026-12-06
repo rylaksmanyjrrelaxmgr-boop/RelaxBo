@@ -65,11 +65,12 @@ RUN python3 fix_batch_settings_timeout.py || echo "fix_batch_settings_timeout.py
 # v5.7.66-v5.7.68: Translations + menu reorganize
 RUN python3 fix_menu_reorganize_v5768.py || echo "fix_menu_reorganize_v5768.py failed"
 
-# v5.7.69-v5.7.72: Penalty hub + duration feedback
+# v5.7.69-v5.7.73: Penalty hub + duration feedback + night mode
 RUN python3 fix_penalty_hub_v5769.py || echo "fix_penalty_hub_v5769.py failed"
 RUN python3 fix_penalty_hub_chatid.py || echo "fix_penalty_hub_chatid.py failed"
 RUN python3 fix_penalty_hub_route.py || echo "fix_penalty_hub_route.py failed"
 RUN python3 fix_set_duration_feedback.py || echo "fix_set_duration_feedback.py failed"
+RUN python3 fix_night_mode_options.py || echo "fix_night_mode_options.py failed"
 
 EXPOSE 10000
 
