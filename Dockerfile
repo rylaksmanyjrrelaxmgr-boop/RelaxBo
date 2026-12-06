@@ -33,7 +33,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
 
 COPY . .
 
-# v5.7.31-v5.7.44: Core fixes
+# v5.7.31-v5.7.56: Core + performance fixes
 RUN python3 apply_v5731_fixes.py || echo "apply_v5731_fixes.py failed"
 RUN python3 fix_sql_injection.py || echo "fix_sql_injection.py failed"
 RUN python3 fix_perf_v5733.py || echo "fix_perf_v5733.py failed"
@@ -48,8 +48,6 @@ RUN python3 fix_health_button_arabic.py || echo "fix_health_button_arabic.py fai
 RUN python3 fix_format_mismatch.py || echo "fix_format_mismatch.py failed"
 RUN python3 fix_slow_queries.py || echo "fix_slow_queries.py failed"
 RUN python3 fix_ratelimiter_expand.py || echo "fix_ratelimiter_expand.py failed"
-
-# v5.7.45-v5.7.50: Performance + warning system
 RUN python3 fix_audit_gil_freeze.py || echo "fix_audit_gil_freeze.py failed"
 RUN python3 fix_cpu_v5746.py || echo "fix_cpu_v5746.py failed"
 RUN python3 fix_cpu_clamp_v5746.py || echo "fix_cpu_clamp_v5746.py failed"
@@ -57,27 +55,20 @@ RUN python3 fix_cpu_balance_v5747.py || echo "fix_cpu_balance_v5747.py failed"
 RUN python3 fix_ratelimiter_leak_v5748.py || echo "fix_ratelimiter_leak_v5748.py failed"
 RUN python3 fix_warn_logging_v5749.py || echo "fix_warn_logging_v5749.py failed"
 RUN python3 fix_violation_count_v5750.py || echo "fix_violation_count_v5750.py failed"
-
-# v5.7.51: Version markers
 RUN python3 fix_version_v5751.py || echo "fix_version_v5751.py failed"
-
-# v5.7.52-v5.7.55: Warning toggle improvements
 RUN python3 fix_warn_toggle_feedback.py || echo "fix_warn_toggle_feedback.py failed"
 RUN python3 fix_warn_toggle_v2.py || echo "fix_warn_toggle_v2.py failed"
 RUN python3 fix_warn_toggle_v3.py || echo "fix_warn_toggle_v3.py failed"
 RUN python3 fix_warn_toggle_v4.py || echo "fix_warn_toggle_v4.py failed"
-
-# v5.7.56: Fix batch settings timeout
 RUN python3 fix_batch_settings_timeout.py || echo "fix_batch_settings_timeout.py failed"
 
-# v5.7.57-v5.7.68: Other fixes (already in repo)
+# v5.7.66-v5.7.68: Translations + menu reorganize
 RUN python3 fix_menu_reorganize_v5768.py || echo "fix_menu_reorganize_v5768.py failed"
 
-# v5.7.69: Penalty hub
+# v5.7.69-v5.7.71: Penalty hub
 RUN python3 fix_penalty_hub_v5769.py || echo "fix_penalty_hub_v5769.py failed"
-
-# v5.7.70: Fix chat_id extraction in sec_penalty_hub handler
 RUN python3 fix_penalty_hub_chatid.py || echo "fix_penalty_hub_chatid.py failed"
+RUN python3 fix_penalty_hub_route.py || echo "fix_penalty_hub_route.py failed"
 
 EXPOSE 10000
 
