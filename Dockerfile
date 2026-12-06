@@ -106,6 +106,9 @@ RUN python3 fix_penalty_type_v5767.py || echo "fix_penalty_type_v5767.py failed"
 # v5.7.68: Reorganize security + admin_panel menus (grouped, no buttons removed)
 RUN python3 fix_menu_reorganize_v5768.py || echo "fix_menu_reorganize_v5768.py failed"
 
+# v5.7.69: Penalty hub — unified penalty menu (1 button instead of 8 scattered)
+RUN python3 fix_penalty_hub_v5769.py || echo "fix_penalty_hub_v5769.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
