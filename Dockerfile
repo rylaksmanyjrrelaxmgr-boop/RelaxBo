@@ -14,14 +14,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         http://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" \
         > /etc/apt/sources.list.d/pgdg.list \
     && apt-get update && apt-get install -y --no-install-recommends \
-        postgresql-client-18 \
-        libzbar0 \
-        tesseract-ocr \
-        tesseract-ocr-ara \
-        tesseract-ocr-eng \
-        tesseract-ocr-fas \
-        tesseract-ocr-rus \
-        ffmpeg \
+    postgresql-client-18 \
+    libzbar0 \
+    tesseract-ocr \
+    tesseract-ocr-ara \
+    tesseract-ocr-eng \
+    tesseract-ocr-fas \
+    tesseract-ocr-rus \
+    ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -70,44 +70,14 @@ RUN python3 fix_warn_toggle_v4.py || echo "fix_warn_toggle_v4.py failed"
 # v5.7.56: Fix batch settings timeout
 RUN python3 fix_batch_settings_timeout.py || echo "fix_batch_settings_timeout.py failed"
 
-# v5.7.57: Restore audit semaphore variables deleted by v5.7.48
-RUN python3 fix_audit_semaphores_v5757.py || echo "fix_audit_semaphores_v5757.py failed"
-
-# v5.7.58: Add sec_voice button to security menu in all 17 languages
-RUN python3 fix_sec_voice_v5758.py || echo "fix_sec_voice_v5758.py failed"
-
-# v5.7.59: Penalty UX — toast + stay in menu + selection marker (auto_penalty)
-RUN python3 fix_penalty_ux_v5759.py || echo "fix_penalty_ux_v5759.py failed"
-
-# v5.7.60: Unified penalty UX — toast + stay + marker for ALL 5 penalty flows
-RUN python3 fix_penalty_ux_unified_v5760.py || echo "fix_penalty_ux_unified_v5760.py failed"
-
-# v5.7.61: Final penalty UX — safety net with flexible patterns (catches anything missed)
-RUN python3 fix_penalty_ux_final_v5761.py || echo "fix_penalty_ux_final_v5761.py failed"
-
-# v5.7.62: Penalty marker — fetch current penalty from DB when OPENING menu
-RUN python3 fix_penalty_marker_v5762.py || echo "fix_penalty_marker_v5762.py failed"
-
-# v5.7.63: Duration UX — toast + stay + ✅ marker for penalty durations
-RUN python3 fix_duration_ux_v5763.py || echo "fix_duration_ux_v5763.py failed"
-
-# v5.7.64: Add logging to 827 silent except Exception: pass blocks
-RUN python3 fix_silent_except_v5764.py || echo "fix_silent_except_v5764.py failed"
-
-# v5.7.65: Fill missing translation keys (12,247 keys across 18 files)
-RUN python3 fix_missing_translations_v5765.py || echo "fix_missing_translations_v5765.py failed"
-
-# v5.7.66: Arabic translations — 167 most important keys
-RUN python3 fix_ar_translations_v5766.py || echo "fix_ar_translations_v5766.py failed"
-
-# v5.7.67: Fix penalty_type NameError — mute/ban now works after max violations
-RUN python3 fix_penalty_type_v5767.py || echo "fix_penalty_type_v5767.py failed"
-
-# v5.7.68: Reorganize security + admin_panel menus (grouped, no buttons removed)
+# v5.7.57-v5.7.68: Other fixes (already in repo)
 RUN python3 fix_menu_reorganize_v5768.py || echo "fix_menu_reorganize_v5768.py failed"
 
-# v5.7.69: Penalty hub — unified penalty menu (1 button instead of 8 scattered)
+# v5.7.69: Penalty hub
 RUN python3 fix_penalty_hub_v5769.py || echo "fix_penalty_hub_v5769.py failed"
+
+# v5.7.70: Fix chat_id extraction in sec_penalty_hub handler
+RUN python3 fix_penalty_hub_chatid.py || echo "fix_penalty_hub_chatid.py failed"
 
 EXPOSE 10000
 
