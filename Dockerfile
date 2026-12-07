@@ -33,7 +33,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
 
 COPY . .
 
-# v5.7.31-v5.7.56: Core + performance fixes
+# v5.7.31-v5.7.56: Core + performance
 RUN python3 apply_v5731_fixes.py || echo "apply_v5731_fixes.py failed"
 RUN python3 fix_sql_injection.py || echo "fix_sql_injection.py failed"
 RUN python3 fix_perf_v5733.py || echo "fix_perf_v5733.py failed"
@@ -62,11 +62,11 @@ RUN python3 fix_warn_toggle_v3.py || echo "fix_warn_toggle_v3.py failed"
 RUN python3 fix_warn_toggle_v4.py || echo "fix_warn_toggle_v4.py failed"
 RUN python3 fix_batch_settings_timeout.py || echo "fix_batch_settings_timeout.py failed"
 
-# v5.7.57-v5.7.58: Audit semaphores + sec_voice
+# v5.7.57-v5.7.58: Audit + voice
 RUN python3 fix_audit_semaphores_v5757.py || echo "fix_audit_semaphores_v5757.py failed"
 RUN python3 fix_sec_voice_v5758.py || echo "fix_sec_voice_v5758.py failed"
 
-# v5.7.66-v5.7.68: Translations + menu reorganize
+# v5.7.68: Menu reorganize
 RUN python3 fix_menu_reorganize_v5768.py || echo "fix_menu_reorganize_v5768.py failed"
 
 # v5.7.69-v5.7.76: Penalty hub + defaults
@@ -79,9 +79,10 @@ RUN python3 fix_penalty_log_v5774.py || echo "fix_penalty_log_v5774.py failed"
 RUN python3 fix_default_penalty_v5775.py || echo "fix_default_penalty_v5775.py failed"
 RUN python3 fix_penalty_migrate_v5776.py || echo "fix_penalty_migrate_v5776.py failed"
 
-# v5.7.77-v5.7.78: All penalty selections show ✅ + return to hub
+# v5.7.77-v5.7.79: Penalty feedback + violation strikes buttons
 RUN python3 fix_all_penalty_feedback.py || echo "fix_all_penalty_feedback.py failed"
 RUN python3 fix_penalty_feedback_v2.py || echo "fix_penalty_feedback_v2.py failed"
+RUN python3 fix_violation_strikes_buttons.py || echo "fix_violation_strikes_buttons.py failed"
 
 EXPOSE 10000
 
