@@ -79,6 +79,9 @@ RUN python3 fix_sec_voice_v5758.py || echo "fix_sec_voice_v5758.py failed"
 # v5.7.74: Log WHY penalty fails (was silent)
 RUN python3 fix_penalty_log_v5774.py || echo "fix_penalty_log_v5774.py failed"
 
+# v5.7.75: Default penalty = mute (was none) + warn_penalty = mute (was ban)
+RUN python3 fix_default_penalty_v5775.py || echo "fix_default_penalty_v5775.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
