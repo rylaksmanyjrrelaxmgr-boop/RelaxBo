@@ -62,14 +62,14 @@ RUN python3 fix_warn_toggle_v3.py || echo "fix_warn_toggle_v3.py failed"
 RUN python3 fix_warn_toggle_v4.py || echo "fix_warn_toggle_v4.py failed"
 RUN python3 fix_batch_settings_timeout.py || echo "fix_batch_settings_timeout.py failed"
 
-# v5.7.57-v5.7.58: Audit + voice
+# v5.7.57-v5.7.58
 RUN python3 fix_audit_semaphores_v5757.py || echo "fix_audit_semaphores_v5757.py failed"
 RUN python3 fix_sec_voice_v5758.py || echo "fix_sec_voice_v5758.py failed"
 
-# v5.7.68: Menu reorganize
+# v5.7.68
 RUN python3 fix_menu_reorganize_v5768.py || echo "fix_menu_reorganize_v5768.py failed"
 
-# v5.7.69-v5.7.76: Penalty hub + defaults
+# v5.7.69-v5.7.76
 RUN python3 fix_penalty_hub_v5769.py || echo "fix_penalty_hub_v5769.py failed"
 RUN python3 fix_penalty_hub_chatid.py || echo "fix_penalty_hub_chatid.py failed"
 RUN python3 fix_penalty_hub_route.py || echo "fix_penalty_hub_route.py failed"
@@ -79,10 +79,11 @@ RUN python3 fix_penalty_log_v5774.py || echo "fix_penalty_log_v5774.py failed"
 RUN python3 fix_default_penalty_v5775.py || echo "fix_default_penalty_v5775.py failed"
 RUN python3 fix_penalty_migrate_v5776.py || echo "fix_penalty_migrate_v5776.py failed"
 
-# v5.7.77-v5.7.79: Penalty feedback + violation strikes buttons
+# v5.7.77-v5.7.80
 RUN python3 fix_all_penalty_feedback.py || echo "fix_all_penalty_feedback.py failed"
 RUN python3 fix_penalty_feedback_v2.py || echo "fix_penalty_feedback_v2.py failed"
 RUN python3 fix_violation_strikes_buttons.py || echo "fix_violation_strikes_buttons.py failed"
+RUN python3 fix_vs_indent.py || echo "fix_vs_indent.py failed"
 
 EXPOSE 10000
 
