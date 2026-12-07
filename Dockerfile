@@ -14,14 +14,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         http://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" \
         > /etc/apt/sources.list.d/pgdg.list \
     && apt-get update && apt-get install -y --no-install-recommends \
-        postgresql-client-18 \
-        libzbar0 \
-        tesseract-ocr \
-        tesseract-ocr-ara \
-        tesseract-ocr-eng \
-        tesseract-ocr-fas \
-        tesseract-ocr-rus \
-        ffmpeg \
+    postgresql-client-18 \
+    libzbar0 \
+    tesseract-ocr \
+    tesseract-ocr-ara \
+    tesseract-ocr-eng \
+    tesseract-ocr-fas \
+    tesseract-ocr-rus \
+    ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -62,28 +62,25 @@ RUN python3 fix_warn_toggle_v3.py || echo "fix_warn_toggle_v3.py failed"
 RUN python3 fix_warn_toggle_v4.py || echo "fix_warn_toggle_v4.py failed"
 RUN python3 fix_batch_settings_timeout.py || echo "fix_batch_settings_timeout.py failed"
 
+# v5.7.57-v5.7.58: Audit semaphores + sec_voice
+RUN python3 fix_audit_semaphores_v5757.py || echo "fix_audit_semaphores_v5757.py failed"
+RUN python3 fix_sec_voice_v5758.py || echo "fix_sec_voice_v5758.py failed"
+
 # v5.7.66-v5.7.68: Translations + menu reorganize
 RUN python3 fix_menu_reorganize_v5768.py || echo "fix_menu_reorganize_v5768.py failed"
 
-# v5.7.69-v5.7.73: Penalty hub + duration feedback + night mode
+# v5.7.69-v5.7.76: Penalty hub + defaults
 RUN python3 fix_penalty_hub_v5769.py || echo "fix_penalty_hub_v5769.py failed"
 RUN python3 fix_penalty_hub_chatid.py || echo "fix_penalty_hub_chatid.py failed"
 RUN python3 fix_penalty_hub_route.py || echo "fix_penalty_hub_route.py failed"
 RUN python3 fix_set_duration_feedback.py || echo "fix_set_duration_feedback.py failed"
 RUN python3 fix_night_mode_options.py || echo "fix_night_mode_options.py failed"
-
-# v5.7.57-v5.7.58: Critical restores
-RUN python3 fix_audit_semaphores_v5757.py || echo "fix_audit_semaphores_v5757.py failed"
-RUN python3 fix_sec_voice_v5758.py || echo "fix_sec_voice_v5758.py failed"
-
-# v5.7.74: Log WHY penalty fails (was silent)
 RUN python3 fix_penalty_log_v5774.py || echo "fix_penalty_log_v5774.py failed"
-
-# v5.7.75: Default penalty = mute (was none) + warn_penalty = mute (was ban)
 RUN python3 fix_default_penalty_v5775.py || echo "fix_default_penalty_v5775.py failed"
-
-# v5.7.76: Runtime migration — update ALL existing chats auto_penalty none→mute
 RUN python3 fix_penalty_migrate_v5776.py || echo "fix_penalty_migrate_v5776.py failed"
+
+# v5.7.77: All penalty selections show ✅ + return to penalty hub
+RUN python3 fix_all_penalty_feedback.py || echo "fix_all_penalty_feedback.py failed"
 
 EXPOSE 10000
 
