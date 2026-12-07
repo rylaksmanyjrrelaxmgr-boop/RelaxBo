@@ -79,8 +79,9 @@ RUN python3 fix_penalty_log_v5774.py || echo "fix_penalty_log_v5774.py failed"
 RUN python3 fix_default_penalty_v5775.py || echo "fix_default_penalty_v5775.py failed"
 RUN python3 fix_penalty_migrate_v5776.py || echo "fix_penalty_migrate_v5776.py failed"
 
-# v5.7.77: All penalty selections show ✅ + return to penalty hub
+# v5.7.77-v5.7.78: All penalty selections show ✅ + return to hub
 RUN python3 fix_all_penalty_feedback.py || echo "fix_all_penalty_feedback.py failed"
+RUN python3 fix_penalty_feedback_v2.py || echo "fix_penalty_feedback_v2.py failed"
 
 EXPOSE 10000
 
