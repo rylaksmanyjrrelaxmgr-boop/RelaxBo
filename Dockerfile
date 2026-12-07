@@ -82,6 +82,9 @@ RUN python3 fix_penalty_log_v5774.py || echo "fix_penalty_log_v5774.py failed"
 # v5.7.75: Default penalty = mute (was none) + warn_penalty = mute (was ban)
 RUN python3 fix_default_penalty_v5775.py || echo "fix_default_penalty_v5775.py failed"
 
+# v5.7.76: Runtime migration — update ALL existing chats auto_penalty none→mute
+RUN python3 fix_penalty_migrate_v5776.py || echo "fix_penalty_migrate_v5776.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
