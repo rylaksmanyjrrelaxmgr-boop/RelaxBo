@@ -14,14 +14,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         http://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" \
         > /etc/apt/sources.list.d/pgdg.list \
     && apt-get update && apt-get install -y --no-install-recommends \
-    postgresql-client-18 \
-    libzbar0 \
-    tesseract-ocr \
-    tesseract-ocr-ara \
-    tesseract-ocr-eng \
-    tesseract-ocr-fas \
-    tesseract-ocr-rus \
-    ffmpeg \
+        postgresql-client-18 \
+        libzbar0 \
+        tesseract-ocr \
+        tesseract-ocr-ara \
+        tesseract-ocr-eng \
+        tesseract-ocr-fas \
+        tesseract-ocr-rus \
+        ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -71,6 +71,12 @@ RUN python3 fix_penalty_hub_chatid.py || echo "fix_penalty_hub_chatid.py failed"
 RUN python3 fix_penalty_hub_route.py || echo "fix_penalty_hub_route.py failed"
 RUN python3 fix_set_duration_feedback.py || echo "fix_set_duration_feedback.py failed"
 RUN python3 fix_night_mode_options.py || echo "fix_night_mode_options.py failed"
+
+# v5.7.57-v5.7.58: Critical restores (accidentally removed during refactor)
+# fix_audit_semaphores: restores _AUDIT_SEMAPHORE_LIMIT deleted by v5.7.48
+# fix_sec_voice: adds voice message toggle to security menu (17 languages)
+RUN python3 fix_audit_semaphores_v5757.py || echo "fix_audit_semaphores_v5757.py failed"
+RUN python3 fix_sec_voice_v5758.py || echo "fix_sec_voice_v5758.py failed"
 
 EXPOSE 10000
 
