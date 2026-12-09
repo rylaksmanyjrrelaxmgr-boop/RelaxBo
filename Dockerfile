@@ -14,14 +14,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         http://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" \
         > /etc/apt/sources.list.d/pgdg.list \
     && apt-get update && apt-get install -y --no-install-recommends \
-    postgresql-client-18 \
-    libzbar0 \
-    tesseract-ocr \
-    tesseract-ocr-ara \
-    tesseract-ocr-eng \
-    tesseract-ocr-fas \
-    tesseract-ocr-rus \
-    ffmpeg \
+        postgresql-client-18 \
+        libzbar0 \
+        tesseract-ocr \
+        tesseract-ocr-ara \
+        tesseract-ocr-eng \
+        tesseract-ocr-fas \
+        tesseract-ocr-rus \
+        ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -85,6 +85,9 @@ RUN python3 fix_penalty_feedback_v2.py || echo "fix_penalty_feedback_v2.py faile
 RUN python3 fix_violation_strikes_buttons.py || echo "fix_violation_strikes_buttons.py failed"
 RUN python3 fix_vs_indent.py || echo "fix_vs_indent.py failed"
 RUN python3 fix_penalty_default_mute.py || echo "fix_penalty_default_mute.py failed"
+
+# v5.7.82: Fix _resolve_penalty() not called — penalties never applied
+RUN python3 fix_resolve_penalty_call_v5782.py || echo "fix_resolve_penalty_call_v5782.py failed"
 
 EXPOSE 10000
 
