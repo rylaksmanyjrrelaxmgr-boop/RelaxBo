@@ -92,6 +92,9 @@ RUN python3 fix_resolve_penalty_call_v5782.py || echo "fix_resolve_penalty_call_
 # v5.7.83: Fill missing translation keys (10,584 keys across 16 files)
 RUN python3 fix_fill_translations_v5783.py || echo "fix_fill_translations_v5783.py failed"
 
+# v5.7.84: Sync menu structure across all languages (missing buttons)
+RUN python3 fix_sync_menus_v5784.py || echo "fix_sync_menus_v5784.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
