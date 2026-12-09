@@ -89,6 +89,9 @@ RUN python3 fix_penalty_default_mute.py || echo "fix_penalty_default_mute.py fai
 # v5.7.82: Fix _resolve_penalty() not called — penalties never applied
 RUN python3 fix_resolve_penalty_call_v5782.py || echo "fix_resolve_penalty_call_v5782.py failed"
 
+# v5.7.83: Fill missing translation keys (10,584 keys across 16 files)
+RUN python3 fix_fill_translations_v5783.py || echo "fix_fill_translations_v5783.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
