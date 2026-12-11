@@ -98,6 +98,9 @@ RUN python3 fix_sync_menus_v5784.py || echo "fix_sync_menus_v5784.py failed"
 # v5.7.85: Fix auto_penalty='none' in DB → override to 'mute'
 RUN python3 fix_none_penalty_v5785.py || echo "fix_none_penalty_v5785.py failed"
 
+# v5.7.86: Fix backup upload — WAIT_BACKUP_FILE unsupported state
+RUN python3 fix_backup_upload_v5786.py || echo "fix_backup_upload_v5786.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
