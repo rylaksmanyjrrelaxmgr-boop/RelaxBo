@@ -46,6 +46,18 @@ try:
 except Exception:
     pass
 
+# FIX: رفع ملف النسخة الاحتياطية — حالة WAIT_BACKUP_FILE لم تكن معالجة
+# في أي مكان → "⚠️ حالة غير مدعومة: WAIT_BACKUP_FILE / تم إلغاء العملية".
+# تفاصيل المشكلة والحل في handlers/backup_upload_fix.py
+# التثبيت هنا لأن bot.py يقرأ MessageHandlers.handle_private عند تسجيل
+# المعالجات (بعد هذا الاستيراد) فيتسلسل: timing ← هذا الغلاف ← الأصلي.
+try:
+    from . import backup_upload_fix as _backup_upload_fix
+    from . import handlers_message as _hm_fix
+    _backup_upload_fix.install(_hm_fix)
+except Exception:
+    pass
+
 # قائمة بجميع الكلاسات المصدرة
 __all__ = [
     "CommandHandlers",
