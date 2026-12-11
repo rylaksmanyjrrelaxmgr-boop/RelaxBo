@@ -101,6 +101,9 @@ RUN python3 fix_none_penalty_v5785.py || echo "fix_none_penalty_v5785.py failed"
 # v9.7.33-PG-RESTORE: تفعيل الاستعادة على PostgreSQL من داخل البوت
 RUN python3 fix_pg_restore_v9733.py || echo "fix_pg_restore_v9733.py failed"
 
+# v9.7.34-PG-KEY-REPAIR: تنظيف التكرارات + إصلاح قيود PK/UNIQUE المفقودة
+RUN python3 fix_pg_dup_keys_v9734.py || echo "fix_pg_dup_keys_v9734.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
