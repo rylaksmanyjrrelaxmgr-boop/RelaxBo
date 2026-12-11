@@ -24,6 +24,11 @@ fix_pg_restore_v9733.py — تفعيل الاستعادة على PostgreSQL من
        - يوسّع قائمة النسخ (backup_*.db/.dump/.dump.gz/.sql/.sql.gz)
          وتنظيف النسخ القديمة (backup_* بدل backup_*.db فقط).
 
+ملاحظة تصميمية: هذا الملف لا يحتوي أي شرطة مائلة عكسية (backslash)
+إطلاقاً — كل التسلسلات مثل newline تُبنى بـ chr(92)+chr(110) في وقت
+التشغيل — ليكون محصّناً تماماً ضد أي فقدان لمستويات التهريب عند
+نقله عبر JSON/API.
+
 التشغيل:  python3 fix_pg_restore_v9733.py
           (idempotent — إعادة التشغيل آمنة)
 يُنفَّذ تلقائياً في Docker build (انظر سطر RUN في Dockerfile).
@@ -33,6 +38,10 @@ import sys
 from pathlib import Path
 
 TARGET = Path(__file__).resolve().parent / "handlers" / "handlers_callback.py"
+
+# رمز بديل يُستبدل وقت التشغيل بـ backslash+n (تسلسل newline في الكود المولَّد)
+_NL_TOKEN = "{NL}"
+_NL_VALUE = chr(92) + chr(110)  # حرفياً: شرطة مائلة + n
 
 
 def _fail(msg: str):
@@ -150,7 +159,8 @@ _PG_RESTORE_TIMEOUT_SECONDS = 900.0"""
 
     @staticmethod
     async def _do_pg_restore(context, user_id, lang, backup_file):
-        """🆕 v9.7.33-PG-RESTORE — استعادة نسخة على PostgreSQL من البوت.
+        '''
+        🆕 v9.7.33-PG-RESTORE — استعادة نسخة على PostgreSQL من البوت.
 
         المسارات (تُكتشف تلقائياً في pg_restore_fix):
           - SQLite .db → استعادة data-only داخل معاملة واحدة
@@ -159,7 +169,7 @@ _PG_RESTORE_TIMEOUT_SECONDS = 900.0"""
           - pg_dump بصيغة custom (PGDMP) → pg_restore.
         الترتيب: نسخة أمان (best-effort) → إغلاق اتصالات البوت →
         الاستعادة → إعادة الاتصال (إياً كانت النتيجة) → التقرير.
-        """
+        '''
         if _PG_RESTORE_LOCK.locked():
             try:
                 await safe_send(context.bot, user_id,
@@ -236,9 +246,9 @@ _PG_RESTORE_TIMEOUT_SECONDS = 900.0"""
                             "🚨 DB مغلق بعد استعادة PostgreSQL!")
                         try:
                             await safe_send(context.bot, user_id,
-                                "🚨 <b>خطأ حرج</b>\n\n"
+                                "🚨 <b>خطأ حرج</b>{NL}{NL}"
                                 "تمت محاولة الاستعادة لكن تعذّر إعادة "
-                                "الاتصال.\nأعد تشغيل البوت يدوياً.",
+                                "الاتصال.{NL}أعد تشغيل البوت يدوياً.",
                                 parse_mode='HTML')
                         except Exception: pass
             # 4) التقرير النهائي للمستخدم
@@ -247,14 +257,14 @@ _PG_RESTORE_TIMEOUT_SECONDS = 900.0"""
                     _details = _html.escape(
                         str(result.get('detail') or '')[:1000])
                     text = _fmt(await _trans('restore_pg_success', lang,
-                        "✅ <b>تمت الاستعادة على PostgreSQL</b>\n"
-                        "{details}\n\nأعد تشغيل البوت."),
+                        "✅ <b>تمت الاستعادة على PostgreSQL</b>{NL}"
+                        "{details}{NL}{NL}أعد تشغيل البوت."),
                         details=_details)
                 else:
                     _err = _html.escape(
                         str(result.get('error', ''))[:200])
                     text = _fmt(await _trans('restore_pg_failed', lang,
-                        "❌ <b>فشلت الاستعادة</b>\n<code>{err}</code>"),
+                        "❌ <b>فشلت الاستعادة</b>{NL}<code>{err}</code>"),
                         err=_err)
                 await safe_send(context.bot, user_id, text,
                                  parse_mode='HTML')
@@ -263,6 +273,10 @@ _PG_RESTORE_TIMEOUT_SECONDS = 900.0"""
 
     @staticmethod
     async def _show_restore_backups(update, context, query, user_id, lang):"""
+
+    # استبدال رموز NL بالتسلسل الحرفي newline-source (بدون شرطات مائلة في المصدر)
+    N5 = N5.replace(_NL_TOKEN, _NL_VALUE)
+
     src = _replace_once(src, A5, N5, "method_insert")
 
     # ── تحقق نهائي قبل الكتابة ─────────────────────────────────
@@ -275,6 +289,8 @@ _PG_RESTORE_TIMEOUT_SECONDS = 900.0"""
                         ("restore_backup_to_postgres", "wiring")):
         if needle not in src:
             _fail(f"التحقق {tag} فشل")
+    if _NL_TOKEN in src:
+        _fail("رمز NL بقي بلا استبدال")
 
     TARGET.write_text(src, encoding="utf-8")
     print("✅ fix_pg_restore_v9733: تم تفعيل الاستعادة على PostgreSQL "
