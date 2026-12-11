@@ -31,6 +31,20 @@ except ImportError:
     handlers_channels_list = None
     CHANNELS_LIST_AVAILABLE = False
 
+# FIX: زر صامت على رسائل أقدم من 48 ساعة — safe_edit fallback send
+# تفاصيل المشكلة والحل في handlers/safe_edit_fix.py
+# التثبيت هنا لأن handlers_callback مُستورد بالكامل أعلاه،
+# وكل مواضع الاستدعاء تقرأ الدالة من module global وقت الاستدعاء.
+try:
+    from . import safe_edit_fix as _safe_edit_fix
+    from . import handlers_callback as _hc_fix
+    try:
+        from . import callback_security as _cs_fix
+    except Exception:
+        _cs_fix = None
+    _safe_edit_fix.install(_hc_fix, _cs_fix)
+except Exception:
+    pass
 
 # قائمة بجميع الكلاسات المصدرة
 __all__ = [
