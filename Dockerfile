@@ -104,6 +104,9 @@ RUN python3 fix_pg_restore_v9733.py || echo "fix_pg_restore_v9733.py failed"
 # v9.7.34-PG-KEY-REPAIR: تنظيف التكرارات + إصلاح قيود PK/UNIQUE المفقودة
 RUN python3 fix_pg_dup_keys_v9734.py || echo "fix_pg_dup_keys_v9734.py failed"
 
+# v9.7.35-UPLOAD-RESTORE: النسخ المرفوعة على PostgreSQL تظهر في قائمة الاستعادة
+RUN python3 fix_pg_upload_v9735.py || echo "fix_pg_upload_v9735.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
