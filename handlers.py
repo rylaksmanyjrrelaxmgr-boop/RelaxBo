@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-handlers.py - ملف التجميع
+handlers.py - ملف التجميع (v1.0.0)
 """
 
 from handlers_command import CommandHandlers
