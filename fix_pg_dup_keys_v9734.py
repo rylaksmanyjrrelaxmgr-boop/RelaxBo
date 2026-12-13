@@ -203,6 +203,15 @@ async def _repair_missing_key_constraints_postgres(conn, logger) -> int:
     for table, kind, cols in PG_KEY_CONSTRAINTS:
         if table not in tables:
             continue
+        # 🆕 FIX-SQL-INJECTION: تحقق من المُعرّفات قبل بناء SQL
+        if not _is_valid_index_name(table):
+            if logger:
+                logger.warning(f"⚠️ v9.7.34: skip unsafe table name: {table!r}")
+            continue
+        if not all(_is_valid_index_name(c) for c in cols):
+            if logger:
+                logger.warning(f"⚠️ v9.7.34: skip unsafe cols on {table}: {cols}")
+            continue
         want = set(cols)
         matches = [e for e in existing.get(table, [])
                    if set(e["cols"]) == want
@@ -215,7 +224,10 @@ async def _repair_missing_key_constraints_postgres(conn, logger) -> int:
         for e in matches:
             if not e["is_valid"]:
                 try:
-                    await conn.execute(f"DROP INDEX IF EXISTS {e['name']}")
+                    idx_n = e["name"]
+                    if not _is_valid_index_name(idx_n):
+                        continue
+                    await conn.execute(f"DROP INDEX IF EXISTS {idx_n}")
                     invalid_dropped += 1
                 except Exception as de:
                     if logger:

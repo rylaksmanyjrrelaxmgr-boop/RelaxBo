@@ -537,13 +537,21 @@ class Migrator:
             if not m:
                 continue
             seq = m.group(1)
+            # 🆕 FIX-SQL-INJECTION: تحقق من المُعرّفات قبل بناء SQL
+            if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_.]*", tbl or ""):
+                continue
+            if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", col or ""):
+                continue
+            if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_.]*", seq or ""):
+                continue
             try:
                 cur.execute(f'SELECT COALESCE(MAX({q(col)}), 0) FROM {q(tbl)}')
                 mx = cur.fetchone()[0]
                 if mx and mx > 0:
-                    cur.execute(f"SELECT setval('{seq}', {int(mx)}, true);")
+                    # parameterized — seq و mx كقيم وليس نصاً مدمجاً
+                    cur.execute("SELECT setval(%s, %s, true)", (seq, int(mx)))
                 else:
-                    cur.execute(f"SELECT setval('{seq}', 1, false);")
+                    cur.execute("SELECT setval(%s, 1, false)", (seq,))
                 self.dst.commit()
                 fixed += 1
             except psycopg2.Error:

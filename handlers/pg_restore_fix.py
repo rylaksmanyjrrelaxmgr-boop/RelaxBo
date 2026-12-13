@@ -81,6 +81,14 @@ def _qi(name: str) -> str:
     return '"' + str(name).replace('"', '""') + '"'
 
 
+def _is_valid_ident(name: str) -> bool:
+    """تحقق أن المُعرّف آمن (أحرف/أرقام/شرطة سفلية فقط) قبل استخدامه في SQL."""
+    if not name or not isinstance(name, str):
+        return False
+    import re as _re
+    return bool(_re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", name))
+
+
 def _find_tool(base_name: str):
     """نفس منطق _find_pg_tool: psql / pg_restore بإصدارات متعددة."""
     for candidate in (base_name,
@@ -325,8 +333,13 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
                 "WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
             data = {}
             for t in tables:
+                if not _is_valid_ident(t):
+                    continue  # 🆕 تخطي أسماء الجداول غير الآمنة
                 cols = [r[1] for r in con.execute(
                     f"PRAGMA table_info({_qi(t)})")]
+                cols = [c for c in cols if _is_valid_ident(c)]
+                if not cols:
+                    continue
                 rows = [tuple(r) for r in con.execute(
                     f"SELECT {', '.join(_qi(c) for c in cols)} "
                     f"FROM {_qi(t)}")]
@@ -374,7 +387,8 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
             for t in common:
                 cols_sql, rows = data[t]
                 pgcols = pg_cols[t]
-                use_cols = [c for c in cols_sql if c in pgcols]
+                use_cols = [c for c in cols_sql
+                            if c in pgcols and _is_valid_ident(c)]
                 if not use_cols:
                     copied[t] = 0
                     continue
@@ -412,6 +426,8 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
                         "AND tc.table_schema = current_schema() "
                         "AND tc.table_name = $1", t)]
                     for col in pk_cols:
+                        if not _is_valid_ident(col):
+                            continue
                         dtype = (pg_cols.get(t) or {}).get(col, "")
                         if "int" not in dtype and dtype != "smallint":
                             continue

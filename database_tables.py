@@ -586,6 +586,31 @@ def _is_valid_index_name(name: str) -> bool:
     return bool(re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", name))
 
 
+def _is_valid_column_def(defn: str) -> bool:
+    """تحقق أن تعريف عمود (نوع + DEFAULT) آمن — يمنع حقن SQL عبر col_def."""
+    if not defn or not isinstance(defn, str):
+        return False
+    # يسمح فقط: أحرف، أرقام، مسافات، أقواس، اقتباس مفرد، فاصلة، نقطة،
+    # شرطة، يساوي — يكفي لكل أنواع الأعمدة في *_NEW_COLUMNS.
+    return bool(re.match(r"^[A-Za-z0-9_ \-()'\".,=]+$", defn))
+
+
+def _safe_add_column_sql(table: str, col_name: str, col_def: str) -> str:
+    """يبني عبارة ALTER TABLE ... ADD COLUMN بعد التحقق من المُعرّفات.
+
+    يرفع ValueError إذا كان table أو col_name غير صالحين، أو col_def
+    يحتوي أحرفاً غير آمنة. الاستدعاءات تستخدم table/col_name من ثوابت
+    ثابتة، لكن هذا التحقق يحمي ضد أي تعديل مستقبلي للثوابت.
+    """
+    if not _is_valid_index_name(table):
+        raise ValueError(f"unsafe table name in ADD COLUMN: {table!r}")
+    if not _is_valid_index_name(col_name):
+        raise ValueError(f"unsafe column name in ADD COLUMN: {col_name!r}")
+    if not _is_valid_column_def(col_def):
+        raise ValueError(f"unsafe column def in ADD COLUMN: {col_def!r}")
+    return f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}"
+
+
 def _is_advanced_index(cols: str) -> bool:
     if not cols:
         return False
@@ -2537,9 +2562,8 @@ async def _migrate_missing_columns_sqlite(conn, logger):
         checked += 1
         try:
             await conn.execute(
-                f"ALTER TABLE group_security "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("group_security", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2556,9 +2580,8 @@ async def _migrate_missing_columns_sqlite(conn, logger):
         checked += 1
         try:
             await conn.execute(
-                f"ALTER TABLE contests "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("contests", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2577,9 +2600,8 @@ async def _migrate_missing_columns_sqlite(conn, logger):
         checked += 1
         try:
             await conn.execute(
-                f"ALTER TABLE user_channels "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("user_channels", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2599,9 +2621,8 @@ async def _migrate_missing_columns_sqlite(conn, logger):
         checked += 1
         try:
             await conn.execute(
-                f"ALTER TABLE banned_words "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("banned_words", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2620,9 +2641,8 @@ async def _migrate_missing_columns_sqlite(conn, logger):
         checked += 1
         try:
             await conn.execute(
-                f"ALTER TABLE auto_replies "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("auto_replies", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2668,9 +2688,8 @@ async def _migrate_missing_columns_postgres(conn, logger):
                 continue
 
             await conn.execute(
-                f"ALTER TABLE group_security "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("group_security", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2695,9 +2714,8 @@ async def _migrate_missing_columns_postgres(conn, logger):
                 continue
 
             await conn.execute(
-                f"ALTER TABLE contests "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("contests", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2728,9 +2746,8 @@ async def _migrate_missing_columns_postgres(conn, logger):
                 continue
 
             await conn.execute(
-                f"ALTER TABLE user_channels "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("user_channels", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2758,9 +2775,8 @@ async def _migrate_missing_columns_postgres(conn, logger):
                 continue
 
             await conn.execute(
-                f"ALTER TABLE banned_words "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("banned_words", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2788,9 +2804,8 @@ async def _migrate_missing_columns_postgres(conn, logger):
                 continue
 
             await conn.execute(
-                f"ALTER TABLE auto_replies "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("auto_replies", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2855,9 +2870,8 @@ async def _migrate_missing_columns_mysql(conn, logger):
                 continue
 
             await conn.execute(
-                f"ALTER TABLE group_security "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("group_security", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2892,9 +2906,8 @@ async def _migrate_missing_columns_mysql(conn, logger):
                 continue
 
             await conn.execute(
-                f"ALTER TABLE contests "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("contests", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2935,9 +2948,8 @@ async def _migrate_missing_columns_mysql(conn, logger):
                 continue
 
             await conn.execute(
-                f"ALTER TABLE user_channels "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("user_channels", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2978,9 +2990,8 @@ async def _migrate_missing_columns_mysql(conn, logger):
                 continue
 
             await conn.execute(
-                f"ALTER TABLE banned_words "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("banned_words", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -3021,9 +3032,8 @@ async def _migrate_missing_columns_mysql(conn, logger):
                 continue
 
             await conn.execute(
-                f"ALTER TABLE auto_replies "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("auto_replies", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
