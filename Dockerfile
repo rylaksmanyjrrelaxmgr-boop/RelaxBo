@@ -36,6 +36,14 @@ COPY . .
 # The patches (v5.7.31 → v9.7.37) are now permanently baked into the
 # committed .py files, so no build-time fix scripts are needed anymore.
 
+# v9.7.38-PG-POOL-HEADROOM: (1) حدّ تجمّع asyncpg بلا أرضية مفروضة —
+# DB_POOL_SIZE أقل من 20 مسموح (موصى به 16 على Aiven max_connections=20)
+# + حماية min<=max، (2) توحيد منطق المنطقة/الكمون في db_diagnostics
+# (نفس قياس RTT كان يُوصف "مسافة جغرافية" في verdict و"لا مشكلة" في
+# bottleneck)، (3) توضيح DB_POOL_SIZE مقابل PG_MAX_CONNECTIONS في
+# pool_health_monitor + قراءة سقف الخادم الفعلي من pg_settings.
+RUN python3 fix_pool_headroom_v9738.py || echo "fix_pool_headroom_v9738.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
