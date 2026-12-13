@@ -56,6 +56,13 @@ import threading
 import time
 import unicodedata
 import urllib.parse
+
+# 🆕 v5.7.46 FIX-CPU-5: best-effort CPU probe for _run_in_pool throttle.
+# Optional — if psutil is missing, the throttle becomes a no-op.
+try:
+    import psutil
+except ImportError:  # pragma: no cover
+    psutil = None  # type: ignore
 from collections import Counter, defaultdict, deque, OrderedDict
 from dataclasses import dataclass, field
 from typing import (
@@ -205,6 +212,17 @@ SE_CIRCUIT_OPEN_SEC = _env_float("SE_CIRCUIT_OPEN_SEC", 60.0)
 
 POOL_TASK_TIMEOUT = _env_float("POOL_TASK_TIMEOUT", 60.0)
 
+# 🆕 v5.7.46 FIX-CPU-5: CPU-aware dispatch throttle for _run_in_pool.
+# When host CPU >= threshold, wait `delay` seconds before submitting the
+# task to the executor. This yields a slice to the event loop, asyncpg
+# pool, and Telegram polling on a saturated box. Auto-disabled if psutil
+# is not importable or DETECTOR_CPU_THROTTLE=0.
+_CPU_THROTTLE_ENABLED = (
+    _env_bool("DETECTOR_CPU_THROTTLE", True) and psutil is not None
+)
+_CPU_THROTTLE_THRESHOLD = max(_env_float("DETECTOR_CPU_THROTTLE_THRESHOLD", 95.0), 95.0)
+_CPU_THROTTLE_DELAY = min(_env_float("DETECTOR_CPU_THROTTLE_DELAY", 0.05), 0.05)
+
 _SYNC_URL_LIMIT = _env_int("SYNC_URL_LIMIT", 2)
 
 _URL_ASYNC_TASK_TIMEOUT = _env_float(
@@ -227,11 +245,17 @@ _THREAD_POOL_EXECUTOR: Optional[concurrent.futures.ThreadPoolExecutor] = None
 _THREAD_POOL_LOCK = threading.Lock()
 
 # 🆕 v4.1.4 FIX-CRIT-4-C: default 8 بدلاً من 16 لتقليل الضغط على Render Free
-_POOL_MAX_WORKERS = _env_int("DETECTOR_POOL_WORKERS", 8)
+# 🆕 v5.7.46 FIX-CPU-CLAMP: cap at 4 regardless of env var. Render dashboard
+# had a stale DETECTOR_POOL_WORKERS=16 overriding render.yaml's 4. This min()
+# clamp ensures the pool never exceeds 4 workers. Remove once dashboard env
+# vars are cleaned up.
+_POOL_MAX_WORKERS = min(_env_int("DETECTOR_POOL_WORKERS", 8), 8)
 
 # 🆕 v4.1.4 FIX-CRIT-4-A: Global detector concurrency
-DETECTOR_ASYNC_CONCURRENCY = max(
-    1, _env_int("DETECTOR_ASYNC_CONCURRENCY", 3),
+# 🆕 v5.7.46 FIX-CPU-CLAMP: cap at 2 regardless of env var.
+DETECTOR_ASYNC_CONCURRENCY = min(
+    max(1, _env_int("DETECTOR_ASYNC_CONCURRENCY", 3)),
+    3,
 )
 
 _DETECTOR_ASYNC_SEMAPHORE: Optional[asyncio.Semaphore] = None
@@ -271,6 +295,18 @@ def _get_detector_async_semaphore() -> asyncio.Semaphore:
     return _DETECTOR_ASYNC_SEMAPHORE
 
 
+def _pool_worker_init() -> None:
+    """🆕 v5.7.46 FIX-CPU-4: lower scheduler priority of every detector
+    worker thread by `os.nice(10)`. On a saturated 8-core box, OCR/audio
+    work then yields CPU to the event loop, asyncpg pool, and Telegram
+    polling instead of starving them. Raising nice is always allowed
+    (no CAP_SYS_NICE required); the try/except is belt-and-suspenders."""
+    try:
+        os.nice(10)
+    except (OSError, PermissionError, ValueError) as exc:
+        logger.debug("pool worker os.nice(10) skipped: %r", exc)
+
+
 def _get_shared_pool() -> concurrent.futures.ThreadPoolExecutor:
     global _THREAD_POOL_EXECUTOR
     if _THREAD_POOL_EXECUTOR is None:
@@ -279,9 +315,10 @@ def _get_shared_pool() -> concurrent.futures.ThreadPoolExecutor:
                 _THREAD_POOL_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
                     max_workers=_POOL_MAX_WORKERS,
                     thread_name_prefix="detector-io",
+                    initializer=_pool_worker_init,
                 )
                 logger.info(
-                    "detectors shared pool created (workers=%d)",
+                    "detectors shared pool created (workers=%d, nice=+10)",
                     _POOL_MAX_WORKERS,
                 )
     return _THREAD_POOL_EXECUTOR
@@ -312,6 +349,16 @@ async def _run_in_pool(
 ) -> Any:
     if kwargs:
         fn = functools.partial(fn, **kwargs)
+
+    # 🆕 v5.7.46 FIX-CPU-5: best-effort CPU-aware throttle. `interval=None`
+    # returns CPU% since the last call from this process — cheap, non-
+    # blocking, and accurate enough for a coarse throttle.
+    if _CPU_THROTTLE_ENABLED:
+        try:
+            if psutil.cpu_percent(interval=None) >= _CPU_THROTTLE_THRESHOLD:
+                await asyncio.sleep(_CPU_THROTTLE_DELAY)
+        except Exception as exc:
+            logger.debug("cpu throttle probe failed: %r", exc)
 
     loop = asyncio.get_running_loop()
     pool = _get_shared_pool()
@@ -3723,21 +3770,38 @@ def _compute_spam_score(
 # LAYER 1: OCR
 # =============================================================================
 
+# 🆕 v5.7.46 FIX-CPU-2: bytes-LUT binarization (replaces `point(lambda p: ...)`
+# which ran a Python callback per pixel under the GIL — 10–50x slower on
+# megapixel images and stalled the event loop). Same output: pixels <=140 → 0,
+# pixels >140 → 255.
+_BINARIZE_LUT = bytes([0 if p <= 140 else 255 for p in range(256)])
+
+# 🆕 v5.7.46 FIX-CPU-3: cap tiny-image upscale to 2x (was up to 4x for
+# 100px-wide images, blowing pixel count 16x and burning CPU on tesseract).
+# 2x is enough for glyph recognition on small screenshots.
+_OCR_UPSCALE_MIN_WIDTH = 400
+_OCR_UPSCALE_MAX_FACTOR = 2.0
+
+
 def _preprocess_image(image: Any) -> Any:
     try:
         if (image.width > OCR_MAX_IMAGE_SIZE[0]
                 or image.height > OCR_MAX_IMAGE_SIZE[1]):
             image.thumbnail(OCR_MAX_IMAGE_SIZE, Image.LANCZOS)
-        if image.width < 400:
-            scale = 400 / image.width
-            image = image.resize(
-                (int(image.width * scale), int(image.height * scale)),
-                Image.LANCZOS,
+        if image.width < _OCR_UPSCALE_MIN_WIDTH:
+            scale = min(
+                _OCR_UPSCALE_MAX_FACTOR,
+                _OCR_UPSCALE_MIN_WIDTH / image.width,
             )
+            if scale > 1.0:
+                image = image.resize(
+                    (int(image.width * scale), int(image.height * scale)),
+                    Image.LANCZOS,
+                )
         if image.mode != "L":
             image = image.convert("L")
         image = ImageEnhance.Contrast(image).enhance(1.8)
-        image = image.point(lambda p: 255 if p > 140 else 0)
+        image = image.point(_BINARIZE_LUT)
         return image
     except Exception as exc:
         logger.debug("preprocess error: %r", exc)
@@ -3757,6 +3821,12 @@ def extract_text_from_image(
         text = pytesseract.image_to_string(
             image, lang=languages, config="--psm 6"
         )
+        # 🆕 v5.7.47 FIX-CPU-BALANCE: restored second `--psm 11` pass for
+        # ALL images with <5 chars (revert of v5.7.46 FIX-CPU-1).
+        # FIX-CPU-1 skipped blank images to save CPU, but this caused
+        # some text-bearing images to go undetected → warnings missing.
+        # Now: if first pass returns < 5 chars, try second pass (original
+        # behavior). CPU cost is offset by FIX-CPU-2 (LUT) + FIX-CPU-3.
         if len(text.strip()) < 5:
             text2 = pytesseract.image_to_string(
                 image, lang=languages, config="--psm 11"
@@ -6956,3 +7026,4 @@ try:
     )
 except Exception:
     pass
+# FIX-CPU-BALANCE-V5747

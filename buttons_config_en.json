@@ -21,7 +21,6 @@
     "status_only": "📊 Status",
     "text": "Text",
     "applying_changes": "⏳ Applying changes...",
-
     "ch_list": "📡 Channels",
     "ch_add": "➕ Add channel",
     "ch_stats": "📊 Stats",
@@ -66,12 +65,10 @@
     "no_admins_fetched": "❌ Failed to fetch admins",
     "group_register_failed": "❌ Failed to register group",
     "not_admin_full": "❌ <b>You are not an admin in this group!</b>",
-
     "updates_channel_btn": "📢 Updates Channel",
     "updates_channel_title": "📢 Updates Channel",
     "open_channel_btn": "📢 Open Channel",
     "channel_link_unavailable": "⚠️ Cannot generate link for this channel",
-
     "log_channel_btn": "📢 Log channel",
     "log_channel_set": "🔗 Set log",
     "log_channel_remove": "🗑️ Remove log",
@@ -86,7 +83,6 @@
     "log_channel_change": "🔄 Change channel",
     "log_channel_set_success": "📋 Log channel: {ch}",
     "log_channel_not_set": "📭 No log channel set",
-
     "post_add": "📥 Add post",
     "post_pub": "📤 Publish",
     "post_list": "📋 My posts",
@@ -157,7 +153,6 @@
     "must_be_admin": "❌ You must be an admin in the channel to add it!",
     "user_verify_failed": "❌ Could not verify your permissions.",
     "user_verify_error": "❌ Failed to verify permissions, try later.",
-
     "pub_all": "📤 Publish all",
     "plans": "💎 Plans",
     "plan_selector": "💎 <b>Choose your plan:</b>",
@@ -185,7 +180,6 @@
     "subscription_expired": "❌ Your subscription expired!",
     "reminder_subscription_expires": "⚠️ Your subscription expires soon!\n\n📅 Remaining: {days_left} days",
     "reminder_subscription_expires_generic": "⚠️ Your subscription expires in {days} days",
-
     "gift_plans": "🎁 Buy gift",
     "gift_plans_text": "💎 Choose a gift plan:",
     "no_gift_plans": "📭 No gift plans",
@@ -206,7 +200,6 @@
     "buy_sub_30": "🗓️ 30 days",
     "buy_sub_90": "🗓️ 90 days",
     "buy_sub_365": "🗓️ 365 days",
-
     "support": "📞 Support",
     "support_ticket": "📝 Ticket",
     "send_support_message": "📞 <b>Support</b>\n\n📝 Send your message, we'll reply soon:",
@@ -214,18 +207,15 @@
     "send_support_btn": "📞 Send message:",
     "ticket_received": "✅ Message received!\n🎫 Ticket: {ticket_number}",
     "ticket_failed": "❌ Failed to create ticket. Try later or contact the developer.",
-
     "developer": "👨‍💻 Dev",
     "developer_info": "👨‍💻 <b>Developer</b>\n\n👤 Name: {developer_name}\n📞 Contact: {developer_contact}",
     "dev_info_title": "Developer Info",
     "dev_name_label": "Name",
     "dev_contact_label": "Contact",
     "dev_bot_label": "Bot",
-
     "help": "📚 Help",
     "help_text": "📚 <b>Help</b>\n\n🏠 /start - Main menu\n💳 /subscribe - Subscription\n🎁 /trial - Free trial\n📞 /support - Support",
     "help_title": "📚 Help",
-
     "language": "🌐 Language",
     "translation": "🌐 Translation",
     "translation_label": "🌐 <b>Translation:</b>",
@@ -243,17 +233,14 @@
     "translation_same_lang": "ℹ️ Message is already in your language",
     "current_language": "Current",
     "choose_language": "🌐 Choose the language:",
-
     "trial": "🎁 Trial",
     "trial_used": "❌ You already used the free trial",
     "trial_activated": "🎉 Free trial activated! Duration: {days} days",
     "trial_failed": "❌ Failed to activate trial",
     "trial_already_longer": "ℹ️ Trial activated, but your current subscription is longer.",
-
     "admin_panel_btn": "👑 Admin",
     "admin_panel": "👑 Admin panel",
     "open_admin_panel": "👑 Admin panel\n\nPress the button below:",
-
     "admin_analytics": "📊 Analytics",
     "admin_analytics_title": "📊 Advanced Analytics",
     "admin_users": "👥 Users",
@@ -322,7 +309,6 @@
     "admin_groups_title": "👥 Group management",
     "admin_groups_title_full": "👥 Group management ({count})\n\nTap a group to toggle ban/activate:",
     "admin_groups_hint": "Tap a group to toggle:",
-
     "ban_user_title": "🚫 <b>Ban user</b>",
     "ban_user_prompt": "Send user ID to ban:",
     "ban_user_example": "<i>Example: 123456789</i>",
@@ -386,7 +372,6 @@
     "banned_groups_title": "🚫 Banned groups",
     "unban_all_groups_btn": "🔓 Unban all",
     "groups_unbanned": "✅ All groups unbanned",
-
     "public_replies_title": "💬 Public replies",
     "public_replies_title_full": "💬 Public replies",
     "export_btn": "📤 Export",
@@ -428,7 +413,6 @@
     "grant_success_with_id": "✅ Granted {days} days to <code>{user_id}</code>",
     "grant_usage": "📝 /grant <user_id> <days>",
     "grant_invalid_values": "❌ Invalid values",
-
     "contest_title_prompt": "🏆 Send the title:",
     "contest_send_title_btn": "🏆 Send the title:",
     "choose_contest": "🏆 Choose the contest:",
@@ -442,7 +426,6 @@
     "no_active_contests_full": "📭 No active contests",
     "no_contests_admin": "📭 No contests",
     "no_contests_full": "📭 No contests",
-
     "backup_start": "⏳ Backing up...",
     "backup_started": "⏳ Backing up...",
     "backup_done": "✅ Backup done",
@@ -464,7 +447,6 @@
     "restore_mysql_unsupported": "⚠️ Restore not supported on MySQL.\nUse mysqldump manually.",
     "send_db": "❌ Send a database file (.db)",
     "db_extension": "❌ File must be .db",
-
     "action_unban": "🔓 Unban",
     "action_unban_btn": "🔓 Unban",
     "action_ban": "🔒 Ban",
@@ -474,7 +456,6 @@
     "replies_list_title_full": "📋 Replies",
     "replies_stats_title_full": "📊 Reply stats",
     "source_global_short": "🌐 Global",
-
     "analytics_title": "📊 <b>Advanced Analytics</b>",
     "analytics_hint": "Choose the report you want to view:",
     "growth_30d_btn": "📈 User Growth (30 days)",
@@ -496,7 +477,6 @@
     "export_failed": "❌ Export failed: {error}",
     "report_caption": "📊 <b>Comprehensive Analytics Report</b>",
     "report_invalid_balance": "❌ Invalid balance",
-
     "growth_title": "📈 <b>User Growth — 30 days</b>",
     "growth_total": "👥 <b>Total:</b> {total}",
     "growth_avg": "📊 <b>Daily average:</b> {avg}",
@@ -533,7 +513,6 @@
     "slow_queries_title": "🐌 <b>Slowest Queries (20)</b>",
     "slow_queries_source": "📍 <b>Source:</b>",
     "slow_queries_function": "🔧 <b>Function:</b>",
-
     "contest_winners": "🏆 Winners",
     "contests": "🏆 Contests",
     "contest_join": "✍️ Join",
@@ -551,7 +530,6 @@
     "send_days_count": "📅 Send days count (1-30):",
     "days_set": "✅ {days} days",
     "range_1_30": "❌ Must be between 1 and 30",
-
     "referral": "🔗 Referral",
     "ref_claim": "🎁 Claim reward",
     "ref_list": "📋 Referrals",
@@ -567,7 +545,6 @@
     "referrals_list": "📋 Referred users",
     "days_suffix": "days",
     "days": "days",
-
     "auto_reply": "📝 Auto-replies",
     "auto_reply_add": "➕ Add",
     "auto_reply_del": "🗑️ Delete",
@@ -598,7 +575,6 @@
     "no_auto_replies_stats": "📭 No replies",
     "replies_list": "📋 Replies",
     "replies_stats": "📊 Reply stats",
-
     "penalty": "⚖️ Penalties",
     "pen_ban": "🚫 Ban",
     "pen_mute": "🔇 Mute",
@@ -618,7 +594,6 @@
     "panel_lock": "🔒 Lock group",
     "panel_unlock": "🔓 Unlock group",
     "panel_close": "❌ Close panel",
-
     "sec_links": "🔗 Links",
     "sec_mentions": "👤 Mentions",
     "sec_slow": "🐌 Slow",
@@ -635,14 +610,12 @@
     "sec_game": "🎮 Game",
     "sec_voice": "🎤 Voice",
     "sec_videonote": "🎥 Video-note",
-
     "sec_at_channel": "📢 Channel mention",
     "sec_tg_scheme": "🔗 tg:// links",
     "sec_button_links": "🔘 Buttons with links",
     "sec_emails": "📧 Email addresses",
     "sec_protected_any": "🛡️ Multi-protected",
     "sec_postbot": "🤖 PostBot pattern",
-
     "sec_banned_words": "🚫 Banned words",
     "sec_toggle_banned_words": "✅ Delete on / ❌ off",
     "banned_words_btn_on": "✅ Delete banned words: ON (tap to disable)",
@@ -690,7 +663,6 @@
     "sec_penalty_mute": "🔇 Mute",
     "sec_penalty_kick": "👢 Kick",
     "sec_penalty_restrict": "🔒 Restrict",
-
     "sched_min": "⏱️ Minutes",
     "sched_hour": "🕐 Hours",
     "sched_day": "📅 Days",
@@ -700,7 +672,6 @@
     "send_days_btn_short": "📅 Send days:",
     "send_time_btn": "🕐 Send time HH:MM:",
     "channel_schedule_title": "📅 Channel schedule",
-
     "security_title": "🔐 <b>Security</b>",
     "security_delete_section": "🗑️ <b>Auto-delete</b>",
     "security_advanced_section": "⚙️ <b>Advanced Security</b>",
@@ -714,7 +685,6 @@
     "security_enabled_short": "ON",
     "security_limit_short": "Max",
     "security_duration_short": "Duration",
-
     "sec_links_icon": "🔗",
     "sec_links_short": "Links",
     "sec_mentions_icon": "👤",
@@ -752,7 +722,6 @@
     "sec_reject_short": "Reject",
     "sec_warn_icon": "⚠️",
     "sec_warn_short": "Warn",
-
     "sec_at_channel_icon": "📢",
     "sec_at_channel_short": "Channel",
     "sec_tg_scheme_icon": "🔗",
@@ -765,7 +734,6 @@
     "sec_protected_any_short": "Protected",
     "sec_postbot_icon": "🤖",
     "sec_postbot_short": "PostBot",
-
     "security_penalties_icon": "🚫",
     "security_penalties_short": "Penalties",
     "security_warns_icon": "⚠️",
@@ -792,14 +760,12 @@
     "security_ban_short": "Ban",
     "security_restrict_icon": "🔒",
     "security_restrict_short": "Restrict",
-
     "unit_seconds": "s",
     "unit_minutes": "m",
     "unit_hours": "h",
     "unit_days": "d",
     "unit_months": "mo",
     "unit_messages_abbr": "msg",
-
     "ban_btn": "🚫 Ban",
     "mute_btn": "🔇 Mute",
     "kick_btn": "👢 Kick",
@@ -884,7 +850,6 @@
     "log_btn": "📋 Log",
     "activate_all_confirmation": "⚠️ Enable all security settings?",
     "deactivate_all_confirmation": "⚠️ Disable all security settings?",
-
     "penalty_set_success": "✅ Penalty set: {penalty_type}",
     "penalty_set_type": "✅ Penalty set: {type}",
     "duration_set_success": "✅ Duration set: {duration} sec.",
@@ -897,7 +862,6 @@
     "warn_penalty": "⚖️ Warn penalty",
     "penalty_duration": "⏱️ Penalty duration",
     "warn_penalty_set_type": "✅ Warn penalty set: {type}",
-
     "ban": "🚫 Ban",
     "mute": "🔇 Mute",
     "kick": "👢 Kick",
@@ -927,7 +891,6 @@
     "insufficient_permissions": "Insufficient permissions",
     "unknown_penalty_type": "Unknown penalty type",
     "moderation_usage": "📝 /{action} user_id [duration_in_minutes]",
-
     "send_max_length": "📏 Send max message length (0 = unlimited):",
     "send_penalty_minutes": "⏱️ Send penalty duration in minutes:",
     "send_violation_strikes": "📊 Send violations count:",
@@ -939,10 +902,8 @@
     "send_slow_mode_seconds": "⏱️ Send slow mode seconds:",
     "send_welcome_text": "📝 Send welcome text:",
     "send_goodbye_text": "📝 Send goodbye text:",
-
     "antiflood_penalty_set": "✅ Anti-flood penalty: {type}",
     "night_action_set": "✅ Night action: {type}",
-
     "strikes_count": "Violation count",
     "duration": "Duration",
     "messages_count": "Message count",
@@ -955,7 +916,6 @@
     "night_mode_settings": "🌙 Night mode settings:",
     "night_mode": "Night mode",
     "antiflood": "Anti-flood",
-
     "violation_link": "🚫 Links not allowed",
     "violation_mention": "🚫 Mentions not allowed",
     "violation_banned_word": "🚫 Banned word",
@@ -985,7 +945,6 @@
     "violation_delete_notice": "⏳ This message will be deleted in 10 seconds",
     "violation_generic": "🚫 Violation: {type}",
     "violation_penalty_applied": "🚨 {msg}",
-
     "penalty_header_ban": "🚫 <b>User banned</b>",
     "penalty_header_mute": "🔇 <b>User muted</b>",
     "penalty_header_kick": "👢 <b>User kicked</b>",
@@ -1000,21 +959,18 @@
     "penalty_label_by": "🛡️ <b>By:</b>",
     "penalty_no_reason": "No specific reason",
     "unknown_user": "User",
-
     "duration_seconds": "{seconds} sec",
     "duration_minutes": "{minutes} min",
     "duration_hours": "{hours} hour",
     "duration_hours_minutes": "{hours} hour(s) and {minutes} min",
     "duration_days": "{days} days",
     "duration_months": "{months} months",
-
     "antiflood_messages_title": "🔢 <b>Allowed Messages Count</b>",
     "antiflood_messages_current": "📊 <b>Current value:</b> <code>{count}</code> messages",
     "antiflood_messages_choose": "Choose the maximum messages during the time window:",
     "antiflood_seconds_title": "⏱️ <b>Time Window (seconds)</b>",
     "antiflood_seconds_current": "⏱️ <b>Current value:</b> <code>{count}</code> seconds",
     "antiflood_seconds_choose": "Choose the time window for counting messages:",
-
     "metrics_live_title": "📊 <b>Live Metrics</b>",
     "metrics_uptime": "⏱️ <b>Uptime:</b> {hours}h {minutes}m {seconds}s",
     "metrics_callbacks_section": "📞 <b>Callbacks</b>",
@@ -1047,7 +1003,6 @@
     "metrics_refresh_btn": "🔄 Refresh",
     "metrics_reset_btn": "♻️ Reset",
     "metrics_admin_btn": "📊 Live Metrics",
-
     "hidden_owner_usage": "📝 /register_hidden_owner <user_id>",
     "hidden_owner_added": "✅ Registered <code>{user_id}</code> as hidden owner",
     "hidden_owner_removed": "✅ Removed <code>{user_id}</code>",
@@ -1058,11 +1013,9 @@
     "hidden_unknown": "Unknown",
     "hidden_anonymous": "🕵️ Anonymous:",
     "hidden_real": "Real:",
-
     "set_min_interval_usage": "📝 /set_min_interval <minutes>",
     "min_interval_too_small": "❌ Minimum must be at least 1 minute",
     "min_interval_set": "✅ Minimum interval set to {val} minute(s)",
-
     "send_user_id": "❌ Send user ID",
     "send_user_id_ban": "🚫 Send user ID:",
     "send_user_id_mute": "🔇 Send user ID:",
@@ -1077,7 +1030,6 @@
     "pin_failed": "❌ Pin failed",
     "reply_to_pin": "❌ Reply to a message to pin it",
     "bot_no_pin_perm": "❌ Bot lacks permission to pin messages.",
-
     "mood_service_unavailable": "❌ Mood analysis service unavailable",
     "mood_unavailable": "❌ Service unavailable",
     "mood_analysis": "🎭 Mood analysis",
@@ -1087,7 +1039,6 @@
     "mood_negative": "😔 Negative",
     "mood_words": "📊 Words",
     "send_mood_text": "📝 Send the text to analyze:",
-
     "added_success": "✅ Added",
     "already_admin": "ℹ️ This user is already an admin",
     "add_failed": "❌ Failed to add",
@@ -1098,7 +1049,6 @@
     "invalid_user_id": "❌ Invalid user ID. Send a number only.\nExample: <code>123456789</code>",
     "user_not_found": "⚠️ This user is not registered in the bot yet.",
     "user_not_found_full": "❌ User not found",
-
     "invalid_number": "❌ Invalid number",
     "invalid_format": "❌ Invalid format",
     "invalid_time_format": "❌ Invalid time format (e.g. {time})",
@@ -1121,253 +1071,642 @@
     "error_occurred": "❌ An error occurred",
     "execution_failed": "❌ Execution failed",
     "send_failed": "❌ Send failed",
-
     "word_added": "✅ Word added: {word}",
     "word_exists": "❌ Word already exists",
     "mute_duration_set": "✅ Mute duration: {duration} min",
     "ban_duration_set": "✅ Ban duration: {duration} min",
     "restrict_duration_set": "✅ Restrict duration: {duration} min",
-
     "replies_work": "📚 Auto-replies working!",
-    "no_channels_for_publish_short_alt": "❌ No channels"
+    "no_channels_for_publish_short_alt": "❌ No channels",
+    "admin_health": "📊 Health Report",
+    "full_health_btn": "🏥 التشخيص الشامل",
+    "mb_panel": "🎛️ مدير البوتات",
+    "latency_btn": "🔬 اختبار الكمون"
   },
   "menus": {
     "main_menu": {
       "rows": [
-        ["ch_list", "groups"],
-        ["post_add", "post_pub"],
-        ["post_list", "post_rec"],
-        ["pub_all"],
-        ["plans", "subscribe"],
-        ["gift_plans", "redeem_gift"],
-        ["support", "developer"],
-        ["help", "language"],
-        ["trial", "contests"],
-        ["updates_channel_btn"],
-        ["settings"]
+        [
+          "ch_list",
+          "groups"
+        ],
+        [
+          "post_add",
+          "post_pub"
+        ],
+        [
+          "post_list",
+          "post_rec"
+        ],
+        [
+          "pub_all"
+        ],
+        [
+          "plans",
+          "subscribe"
+        ],
+        [
+          "gift_plans",
+          "redeem_gift"
+        ],
+        [
+          "support",
+          "developer"
+        ],
+        [
+          "help",
+          "language"
+        ],
+        [
+          "trial",
+          "contests"
+        ],
+        [
+          "updates_channel_btn"
+        ],
+        [
+          "settings"
+        ]
       ]
     },
     "settings": {
       "rows": [
-        ["toggle_auto", "toggle_rec"],
-        ["translation", "reminder"],
-        ["referral", "invoices"],
-        ["back"]
+        [
+          "toggle_auto",
+          "toggle_rec"
+        ],
+        [
+          "translation",
+          "reminder"
+        ],
+        [
+          "referral",
+          "invoices"
+        ],
+        [
+          "back"
+        ]
       ]
     },
     "plans": {
       "rows": [
-        ["buy_sub_1", "buy_sub_7"],
-        ["buy_sub_30", "buy_sub_90"],
-        ["buy_sub_365"],
-        ["gift_plans", "redeem_gift"],
-        ["back"]
+        [
+          "buy_sub_1",
+          "buy_sub_7"
+        ],
+        [
+          "buy_sub_30",
+          "buy_sub_90"
+        ],
+        [
+          "buy_sub_365"
+        ],
+        [
+          "gift_plans",
+          "redeem_gift"
+        ],
+        [
+          "back"
+        ]
       ]
     },
     "support": {
       "rows": [
-        ["support_ticket"],
-        ["back"]
+        [
+          "support_ticket"
+        ],
+        [
+          "back"
+        ]
       ]
     },
     "admin_panel": {
       "rows": [
-        ["admin_analytics"],
-        ["admin_metrics_live"],
-        ["admin_users", "admin_banned"],
-        ["admin_unban_all"],
-        ["admin_ban_user", "admin_unban_user"],
-        ["admin_channels", "admin_banned_ch"],
-        ["admin_activate_ch"],
-        ["admin_groups", "admin_banned_gr"],
-        ["admin_unban_gr"],
-        ["admin_add_admin", "admin_rem_admin"],
-        ["admin_list_admins"],
-        ["admin_ram", "admin_stats"],
-        ["admin_uptime"],
-        ["admin_metrics"],
-        ["admin_backup", "admin_restore"],
-        ["admin_upload_backup", "admin_show_backups"],
-        ["admin_update_ch_btn"],
-        ["admin_send_update", "admin_set_update_ch"],
-        ["admin_show_update"],
-        ["admin_force_sub", "admin_set_force"],
-        ["admin_disable_force"],
-        ["admin_broadcast"],
-        ["admin_tickets", "admin_del_tickets"],
-        ["admin_log_ch", "admin_set_log_ch"],
-        ["admin_replies"],
-        ["admin_add_reply", "admin_list_replies"],
-        ["admin_del_reply"],
-        ["admin_banned_words", "admin_add_banned"],
-        ["admin_list_banned", "admin_rem_banned"],
-        ["admin_create_contest", "admin_declare_winner"],
-        ["admin_declare_winner_sel", "admin_del_contest"],
-        ["admin_export_replies", "admin_import_replies"],
-        ["admin_import_github"],
-        ["admin_refresh_cache"],
-        ["admin_invoices", "admin_payment_logs"],
-        ["admin_grant_free"],
-        ["back"]
+        [
+          "admin_analytics"
+        ],
+        [
+          "admin_metrics_live"
+        ],
+        [
+          "admin_users",
+          "admin_banned"
+        ],
+        [
+          "admin_unban_all"
+        ],
+        [
+          "admin_ban_user",
+          "admin_unban_user"
+        ],
+        [
+          "admin_channels",
+          "admin_banned_ch"
+        ],
+        [
+          "admin_activate_ch"
+        ],
+        [
+          "admin_groups",
+          "admin_banned_gr"
+        ],
+        [
+          "admin_unban_gr"
+        ],
+        [
+          "admin_add_admin",
+          "admin_rem_admin"
+        ],
+        [
+          "admin_list_admins"
+        ],
+        [
+          "admin_ram",
+          "admin_stats"
+        ],
+        [
+          "admin_uptime"
+        ],
+        [
+          "admin_metrics"
+        ],
+        [
+          "admin_backup",
+          "admin_restore"
+        ],
+        [
+          "admin_upload_backup",
+          "admin_show_backups"
+        ],
+        [
+          "admin_update_ch_btn"
+        ],
+        [
+          "admin_send_update",
+          "admin_set_update_ch"
+        ],
+        [
+          "admin_show_update"
+        ],
+        [
+          "admin_force_sub",
+          "admin_set_force"
+        ],
+        [
+          "admin_disable_force"
+        ],
+        [
+          "admin_broadcast"
+        ],
+        [
+          "admin_tickets",
+          "admin_del_tickets"
+        ],
+        [
+          "admin_log_ch",
+          "admin_set_log_ch"
+        ],
+        [
+          "admin_replies"
+        ],
+        [
+          "admin_add_reply",
+          "admin_list_replies"
+        ],
+        [
+          "admin_del_reply"
+        ],
+        [
+          "admin_banned_words",
+          "admin_add_banned"
+        ],
+        [
+          "admin_list_banned",
+          "admin_rem_banned"
+        ],
+        [
+          "admin_create_contest",
+          "admin_declare_winner"
+        ],
+        [
+          "admin_declare_winner_sel",
+          "admin_del_contest"
+        ],
+        [
+          "admin_export_replies",
+          "admin_import_replies"
+        ],
+        [
+          "admin_import_github"
+        ],
+        [
+          "admin_refresh_cache"
+        ],
+        [
+          "admin_invoices",
+          "admin_payment_logs"
+        ],
+        [
+          "admin_grant_free"
+        ],
+        [
+          "back"
+        ]
       ]
     },
     "admin": {
       "rows": [
-        ["admin_users", "admin_banned"],
-        ["admin_unban_all"],
-        ["admin_channels", "admin_groups"],
-        ["admin_ban_user", "admin_unban_user"],
-        ["admin_grant_free", "admin_add_admin"],
-        ["admin_broadcast", "admin_invoices"],
-        ["admin_backup", "admin_restore"],
-        ["admin_ram", "admin_metrics"],
-        ["back"]
+        [
+          "admin_users",
+          "admin_banned"
+        ],
+        [
+          "admin_unban_all"
+        ],
+        [
+          "admin_channels",
+          "admin_groups"
+        ],
+        [
+          "admin_ban_user",
+          "admin_unban_user"
+        ],
+        [
+          "admin_grant_free",
+          "admin_add_admin"
+        ],
+        [
+          "admin_broadcast",
+          "admin_invoices"
+        ],
+        [
+          "admin_backup",
+          "admin_restore"
+        ],
+        [
+          "admin_ram",
+          "admin_metrics"
+        ],
+        [
+          "back"
+        ]
       ]
     },
     "analytics": {
       "rows": [
-        ["growth_30d_btn"],
-        ["top_channels_btn"],
-        ["publish_stats_btn"],
-        ["channels_rate_btn"],
-        ["subscriptions_btn"],
-        ["pool_live_btn"],
-        ["slow_queries_btn"],
-        ["export_excel_btn"],
-        ["refresh_btn"],
-        ["back"]
+        [
+          "growth_30d_btn"
+        ],
+        [
+          "top_channels_btn"
+        ],
+        [
+          "publish_stats_btn"
+        ],
+        [
+          "channels_rate_btn"
+        ],
+        [
+          "subscriptions_btn"
+        ],
+        [
+          "pool_live_btn"
+        ],
+        [
+          "slow_queries_btn"
+        ],
+        [
+          "export_excel_btn"
+        ],
+        [
+          "refresh_btn"
+        ],
+        [
+          "back"
+        ]
       ]
     },
     "security": {
       "rows": [
-        ["sec_links", "sec_mentions", "sec_forward"],
-        ["sec_video", "sec_audio", "sec_anim"],
-        ["sec_doc", "sec_sticker", "sec_service"],
-        ["sec_poll", "sec_game", "sec_videonote"],
-        ["sec_at_channel", "sec_tg_scheme"],
-        ["sec_button_links", "sec_emails"],
-        ["sec_protected_any", "sec_postbot"],
-        ["sec_flood", "sec_slow", "sec_night"],
-        ["sec_slow_mode_seconds"],
-        ["sec_welcome", "sec_goodbye"],
-        ["sec_welcome_text", "sec_goodbye_text"],
-        ["sec_approve_join", "sec_reject_join"],
-        ["sec_banned_words", "sec_nsfw"],
-        ["sec_maxlen", "sec_warn"],
-        ["sec_warn_count"],
-        ["sec_warn_penalty", "sec_warn_penalty_duration"],
-        ["sec_violation_penalties"],
-        ["sec_penalty", "sec_del_pen"],
-        ["sec_penalty_durations"],
-        ["sec_adv_act", "sec_act_log"],
-        ["sec_auto_reply_menu"],
-        ["log_channel_btn"],
-        ["sec_antiflood_settings", "sec_night_settings"],
-        ["sec_enable_all", "sec_disable_all"],
-        ["sec_close"]
+        [
+          "sec_links",
+          "sec_mentions",
+          "sec_forward"
+        ],
+        [
+          "sec_video",
+          "sec_audio",
+          "sec_anim"
+        ],
+        [
+          "sec_voice"
+        ],
+        [
+          "sec_doc",
+          "sec_sticker",
+          "sec_service"
+        ],
+        [
+          "sec_poll",
+          "sec_game",
+          "sec_videonote"
+        ],
+        [
+          "sec_at_channel",
+          "sec_tg_scheme"
+        ],
+        [
+          "sec_button_links",
+          "sec_emails"
+        ],
+        [
+          "sec_protected_any",
+          "sec_postbot"
+        ],
+        [
+          "sec_flood",
+          "sec_slow",
+          "sec_night"
+        ],
+        [
+          "sec_slow_mode_seconds"
+        ],
+        [
+          "sec_welcome",
+          "sec_goodbye"
+        ],
+        [
+          "sec_welcome_text",
+          "sec_goodbye_text"
+        ],
+        [
+          "sec_approve_join",
+          "sec_reject_join"
+        ],
+        [
+          "sec_banned_words",
+          "sec_nsfw"
+        ],
+        [
+          "sec_maxlen",
+          "sec_warn"
+        ],
+        [
+          "sec_warn_count"
+        ],
+        [
+          "sec_warn_penalty",
+          "sec_warn_penalty_duration"
+        ],
+        [
+          "sec_violation_penalties"
+        ],
+        [
+          "sec_penalty",
+          "sec_del_pen"
+        ],
+        [
+          "sec_penalty_durations"
+        ],
+        [
+          "sec_adv_act",
+          "sec_act_log"
+        ],
+        [
+          "sec_auto_reply_menu"
+        ],
+        [
+          "log_channel_btn"
+        ],
+        [
+          "sec_antiflood_settings",
+          "sec_night_settings"
+        ],
+        [
+          "sec_enable_all",
+          "sec_disable_all"
+        ],
+        [
+          "sec_close"
+        ]
       ]
     },
     "banned_words": {
       "rows": [
-        ["ban_add", "ban_list"],
-        ["ban_rem"],
-        ["sec_toggle_banned_words"],
-        ["back"]
+        [
+          "ban_add",
+          "ban_list"
+        ],
+        [
+          "ban_rem"
+        ],
+        [
+          "sec_toggle_banned_words"
+        ],
+        [
+          "back"
+        ]
       ]
     },
     "penalty": {
       "rows": [
-        ["pen_ban", "pen_mute"],
-        ["pen_kick", "pen_warn"],
-        ["back"]
+        [
+          "pen_ban",
+          "pen_mute"
+        ],
+        [
+          "pen_kick",
+          "pen_warn"
+        ],
+        [
+          "back"
+        ]
       ]
     },
     "advanced_actions": {
       "rows": [
-        ["act_ban", "act_mute"],
-        ["act_warn", "act_kick"],
-        ["act_restrict", "act_unban"],
-        ["act_pin"],
-        ["act_log"],
-        ["back"]
+        [
+          "act_ban",
+          "act_mute"
+        ],
+        [
+          "act_warn",
+          "act_kick"
+        ],
+        [
+          "act_restrict",
+          "act_unban"
+        ],
+        [
+          "act_pin"
+        ],
+        [
+          "act_log"
+        ],
+        [
+          "back"
+        ]
       ]
     },
     "auto_reply": {
       "rows": [
-        ["auto_reply_toggle", "auto_reply_admins"],
-        ["auto_reply_add", "auto_reply_del"],
-        ["auto_reply_list", "auto_reply_stats"],
-        ["auto_reply_reset"],
-        ["back"]
+        [
+          "auto_reply_toggle",
+          "auto_reply_admins"
+        ],
+        [
+          "auto_reply_add",
+          "auto_reply_del"
+        ],
+        [
+          "auto_reply_list",
+          "auto_reply_stats"
+        ],
+        [
+          "auto_reply_reset"
+        ],
+        [
+          "back"
+        ]
       ]
     },
     "auto_reply_manage": {
       "rows": [
-        ["auto_reply_toggle", "auto_reply_admins"],
-        ["auto_reply_add", "auto_reply_del"],
-        ["auto_reply_list", "auto_reply_stats"],
-        ["auto_reply_reset"],
-        ["back"]
+        [
+          "auto_reply_toggle",
+          "auto_reply_admins"
+        ],
+        [
+          "auto_reply_add",
+          "auto_reply_del"
+        ],
+        [
+          "auto_reply_list",
+          "auto_reply_stats"
+        ],
+        [
+          "auto_reply_reset"
+        ],
+        [
+          "back"
+        ]
       ]
     },
     "translation": {
       "rows": [
-        ["trans_off"],
-        ["back"]
+        [
+          "trans_off"
+        ],
+        [
+          "back"
+        ]
       ]
     },
     "referral": {
       "rows": [
-        ["ref_claim", "ref_list"],
-        ["back"]
+        [
+          "ref_claim",
+          "ref_list"
+        ],
+        [
+          "back"
+        ]
       ]
     },
     "reminder": {
       "rows": [
-        ["rem_sub", "rem_daily"],
-        ["rem_weekly", "rem_days"],
-        ["back"]
+        [
+          "rem_sub",
+          "rem_daily"
+        ],
+        [
+          "rem_weekly",
+          "rem_days"
+        ],
+        [
+          "back"
+        ]
       ]
     },
     "contests": {
       "rows": [
-        ["contest_winners"],
-        ["back"]
+        [
+          "contest_winners"
+        ],
+        [
+          "back"
+        ]
       ]
     },
     "panel": {
       "rows": [
-        ["panel_lock", "panel_unlock"],
-        ["panel_close"]
+        [
+          "panel_lock",
+          "panel_unlock"
+        ],
+        [
+          "panel_close"
+        ]
       ]
     },
     "channel_settings": {
       "rows": [
-        ["sched_min", "sched_hour"],
-        ["sched_day", "sched_time"],
-        ["back"]
+        [
+          "sched_min",
+          "sched_hour"
+        ],
+        [
+          "sched_day",
+          "sched_time"
+        ],
+        [
+          "back"
+        ]
       ]
     },
     "antiflood_settings": {
       "rows": [
-        ["sec_set_antiflood_messages", "sec_set_antiflood_seconds"],
-        ["sec_set_antiflood_penalty"],
-        ["sec_antiflood_duration"],
-        ["back"]
+        [
+          "sec_set_antiflood_messages",
+          "sec_set_antiflood_seconds"
+        ],
+        [
+          "sec_set_antiflood_penalty"
+        ],
+        [
+          "sec_antiflood_duration"
+        ],
+        [
+          "back"
+        ]
       ]
     },
     "night_settings": {
       "rows": [
-        ["sec_set_night_start", "sec_set_night_end"],
-        ["sec_set_night_action"],
-        ["sec_night_duration"],
-        ["back"]
+        [
+          "sec_set_night_start",
+          "sec_set_night_end"
+        ],
+        [
+          "sec_set_night_action"
+        ],
+        [
+          "sec_night_duration"
+        ],
+        [
+          "back"
+        ]
       ]
     },
     "violation_penalties": {
       "rows": [
-        ["sec_set_violation_strikes", "sec_set_violation_duration"],
-        ["back"]
+        [
+          "sec_set_violation_strikes",
+          "sec_set_violation_duration"
+        ],
+        [
+          "back"
+        ]
       ]
     }
   }

@@ -1804,6 +1804,153 @@ class CommandHandlers:
         )
 
     @staticmethod
+    async def _do_broadcast(update, context, text: str) -> None:
+        """v5.7.36 v3: Broadcast with report."""
+        admin_id = update.effective_user.id if update.effective_user else 0
+        admin_chat = update.effective_chat.id if update.effective_chat else admin_id
+
+        status_msg = None
+        try:
+            status_msg = await safe_send(
+                context.bot, admin_chat,
+                "⏳ <b>Broadcasting...</b>",
+                parse_mode='HTML',
+            )
+        except Exception as e:
+            logger.warning("_do_broadcast status: %s", e)
+
+        sent_ok = 0
+        sent_fail = 0
+        skipped = 0
+        total = 0
+        batch_delay = 0.05
+        batch_size = 30
+        batch_count = 0
+        progress_interval = 100
+
+        try:
+            async for user_row in DB.iter_all_users(batch_size=500):
+                uid = user_row.get("user_id")
+                banned = user_row.get("banned", 0)
+                if not uid or banned:
+                    skipped += 1
+                    continue
+                total += 1
+                try:
+                    await safe_send(
+                        context.bot, uid, text,
+                        parse_mode='HTML',
+                    )
+                    sent_ok += 1
+                except Exception:
+                    sent_fail += 1
+                batch_count += 1
+                if batch_count >= batch_size:
+                    await asyncio.sleep(batch_delay)
+                    batch_count = 0
+                if total % progress_interval == 0:
+                    try:
+                        prog_text = (
+                            "⏳ <b>Broadcasting...</b>\n"
+                            f"📊 Processed: <b>{total}</b>\n"
+                            f"✅ Sent: <b>{sent_ok}</b> | ❌ Failed: <b>{sent_fail}</b>"
+                        )
+                        if status_msg:
+                            try:
+                                await status_msg.edit_text(prog_text, parse_mode='HTML')
+                            except Exception:
+                                pass
+                    except Exception:
+                        pass
+        except Exception as e:
+            logger.error("_do_broadcast iter: %s", e, exc_info=True)
+
+        report = (
+            "✅ <b>Broadcast Complete</b>\n\n"
+            f"📤 Sent: <b>{sent_ok}</b>\n"
+            f"❌ Failed: <b>{sent_fail}</b>\n"
+            f"⏭️ Skipped: <b>{skipped}</b>\n"
+            f"📊 Total: <b>{total}</b>"
+        )
+
+        try:
+            await safe_send(
+                context.bot, admin_chat, report,
+                parse_mode='HTML',
+            )
+        except Exception as e:
+            logger.error("_do_broadcast report: %s", e)
+
+        if status_msg:
+            try:
+                await status_msg.edit_text(report, parse_mode='HTML')
+            except Exception:
+                pass
+
+        logger.info(
+            "BROADCAST REPORT: ok=%d fail=%d skip=%d total=%d",
+            sent_ok, sent_fail, skipped, total,
+        )
+
+    @staticmethod
+    async def health(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """v5.7.37: Health report."""
+        user_id = update.effective_user.id if update.effective_user else 0
+        if not CONFIG.is_developer(user_id):
+            return
+        try:
+            import psutil
+            import time as _time
+            proc = psutil.Process()
+            mem_info = proc.memory_info()
+            mem_mb = mem_info.rss / (1024 * 1024)
+            cpu_pct = proc.cpu_percent(interval=0.5)
+            uptime_s = int(_time.monotonic() - _BOT_METRICS.get("started_at", _time.monotonic()))
+            uptime_h = uptime_s // 3600
+            uptime_m = (uptime_s % 3600) // 60
+            pool_stats = {}
+            try:
+                pool = getattr(DB, "_pool", None)
+                if pool:
+                    pool_stats["size"] = getattr(pool, "get_size", lambda: "?")()
+                    pool_stats["free"] = getattr(pool, "get_idle_size", lambda: "?")()
+            except Exception:
+                pool_stats = {"size": "?", "free": "?"}
+            bg_count = 0
+            try:
+                bg_count = len([t for t in asyncio.all_tasks() if not t.done()])
+            except Exception:
+                pass
+            posts_ok = _BOT_METRICS.get("posts_success", 0)
+            posts_fail = _BOT_METRICS.get("posts_failed", 0)
+            cmds = _BOT_METRICS.get("commands_total", 0)
+            pings = _BOT_METRICS.get("pings_total", 0)
+            ping_min = _BOT_METRICS.get("ping_min_ms", "?")
+            ping_max = _BOT_METRICS.get("ping_max_ms", "?")
+            report = (
+                "📊 <b>Health Report</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                f"💾 Memory: <b>{mem_mb:.1f}MB</b>\n"
+                f"⚙️ CPU: <b>{cpu_pct:.1f}%</b>\n"
+                f"⏱ Uptime: <b>{uptime_h}h {uptime_m}m</b>\n"
+                f"💾 DB Pool: <b>{pool_stats.get('free', '?')}/{pool_stats.get('size', '?')}</b>\n"
+                f"⚙️ BG Tasks: <b>{bg_count}</b> active\n"
+                "━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                f"✅ Posts OK: <b>{posts_ok}</b> | ❌ Fail: <b>{posts_fail}</b>\n"
+                f"⏱ Commands: <b>{cmds}</b> | Pings: <b>{pings}</b>\n"
+                f"📏 Ping: min=<b>{ping_min}ms</b> max=<b>{ping_max}ms</b>"
+            )
+            try:
+                await safe_send(
+                    context.bot, update.effective_chat.id, report,
+                    parse_mode='HTML',
+                )
+            except Exception:
+                pass
+        except Exception as e:
+            logger.error("health command: %s", e, exc_info=True)
+
+    @staticmethod
     async def set_force(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         user_id = update.effective_user.id
         if not CONFIG.is_developer(user_id):

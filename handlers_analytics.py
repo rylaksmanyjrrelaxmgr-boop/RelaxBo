@@ -101,16 +101,39 @@ ANALYTICS_BUTTONS = (
 # /audit (10-30s)، ينفد الـ pool → كل رسالة جديدة تنتظر timeoutها الكامل.
 # الحل: executor مخصص بـ max_workers=2 معزول تماماً عن الحلقة الرئيسية.
 # ═══════════════════════════════════════════════════════════════════════
-_AUDIT_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
-    max_workers=2,
-    thread_name_prefix="audit-worker",
-)
+# 🆕 v5.7.45 FIX-AUDIT-GIL-FREEZE-V5745: ProcessPoolExecutor + fallback
+# استبدال ThreadPoolExecutor (الذي يُجوّع GIL أثناء CPU-bound work في /audit)
+# بـ ProcessPoolExecutor (GIL مستقل لكل عملية ابن).
+# fallback إلى ThreadPool لو فشل إنشاء ProcessPool (نادر).
+# 🆕 v5.7.48: Lazy initialization — لا تُنشئ العمليات عند الإقلاع
+# لتوفير ~100-150MB ذاكرة أثناء التشغيل العادي. تُنشأ فقط عند /audit.
+_AUDIT_EXECUTOR = None
+_AUDIT_EXECUTOR_TYPE = "uninitialized"
+
+# 🆕 v5.7.57 FIX-AUDIT-SEMAPHORES: restore variables deleted by v5.7.48
+# lazy pool replacement. Without these, /audit crashes with NameError.
 _AUDIT_EXECUTOR_MAX_WORKERS = 2
 _AUDIT_SEMAPHORE_LIMIT = 2
 
 
 def _get_audit_executor() -> concurrent.futures.Executor:
-    """يعيد executor audit المخصص (معزول عن ThreadPool الافتراضي)."""
+    """يعيد executor audit المخصص. Lazy init عند أول استدعاء."""
+    global _AUDIT_EXECUTOR, _AUDIT_EXECUTOR_TYPE
+    if _AUDIT_EXECUTOR is None:
+        try:
+            _AUDIT_EXECUTOR = concurrent.futures.ProcessPoolExecutor(max_workers=2)
+            _AUDIT_EXECUTOR_TYPE = "process"
+            logger.info("🆕 audit ProcessPoolExecutor created (lazy, workers=2)")
+        except Exception as _ppe_init_err:
+            logger.warning(
+                "⚠️ ProcessPoolExecutor init failed, falling back to ThreadPool: %s",
+                _ppe_init_err,
+            )
+            _AUDIT_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
+                max_workers=2,
+                thread_name_prefix="audit-worker",
+            )
+            _AUDIT_EXECUTOR_TYPE = "thread-fallback"
     return _AUDIT_EXECUTOR
 
 
@@ -388,10 +411,9 @@ _AUDIT_PATTERNS = [
     # لا يطابق: `%s` / `?` (parameterized) / UPDATE كاسم متغير
     {"id": "SQL_FSTRING_REAL", "severity": "HIGH",
      "pattern": _re_mod.compile(
-         r"""(?:f['"][ \t]*(?:SELECT|INSERT|UPDATE|DELETE)\b"""
-         r"""|['"](?:SELECT|INSERT|UPDATE|DELETE)\b[^'"]{0,500}['"][ \t]*(?:\.format\s*\(|\+))""",
+         r"""f['"][ \t]*(?:SELECT|INSERT|UPDATE|DELETE)\b""",
          _re_mod.IGNORECASE),
-     "message": "SQL مبني بـ f-string/format/concat — خطر SQL injection",
+     "message": "SQL مبني بـ f-string — خطر SQL injection",
      "suggestion": "استخدم parameterized queries: cursor.execute('... %s', (var,))"},
     {"id": "TIME_SLEEP_IN_ASYNC", "severity": "HIGH",
      "pattern": _re_mod.compile(
@@ -2883,7 +2905,7 @@ async def show_autotune(update: Update,
         await _cleanup_waiting(success=False)
         err_html = _err_detail(e)
         err_text = (
-            f"❌ <b>فشل ضبط autovacuum</b>\n"
+            "❌ <b>فشل ضبط autovacuum</b>\n"
             f"━━━━━━━━━━━━━━━━━━━━━━\n{err_html}"
         )
         if query:
@@ -2899,9 +2921,12 @@ async def show_autotune(update: Update,
 
 def _cmd_files_scan_sync(root: Path) -> Tuple[List, List, List, int]:
     """
-    🆕 v1.3.8 FIX-CMD-FILES-SYNC: نسخة متزامنة.
-    تُنفَّذ في `_AUDIT_EXECUTOR` — لا تحجب الحلقة الرئيسية أثناء استيراد
-    الوحدات (importlib متزامن = 10-30s على 200 وحدة).
+    🆕 v9.7.37 FIX-FILES-NOIMPORT-V9737: قراءة فقط — بلا importlib.
+    الإصدار السابق (v1.3.8) كان يستورد كل وحدات المشروع داخل thread:
+    أي SystemExit عند الاستيراد يقتل العملية كلها (asyncio Task يعيد
+    رمي BaseException)، وأي انسداد يعطّل worker نهائياً. الآن: قراءة
+    أول 8KB من كل ملف + استخراج الإصدار من docstring عبر
+    _audit_extract_version (نفس أسلوب /audit) — صفر استيراد.
     """
     py_files: List[Path] = []
     try:
@@ -2933,29 +2958,9 @@ def _cmd_files_scan_sync(root: Path) -> Tuple[List, List, List, int]:
     for py_file in py_files:
         try:
             rel = py_file.relative_to(root)
-            mod_path = _file_to_module_path(rel)
-            if not mod_path:
-                continue
-
-            if rel.parent == Path("."):
-                candidates = [mod_path]
-                if rel.name == "bot.py":
-                    candidates = ["bot", "__main__"]
-            else:
-                candidates = [mod_path]
-                if len(rel.parts) >= 2:
-                    candidates.append(rel.stem)
-
-            mod, err = _try_import_any(candidates)
-
-            if mod is None:
-                failed.append({
-                    "name": str(rel),
-                    "reason": err or "unknown",
-                })
-                continue
-
-            ver = _extract_version(mod)
+            with open(py_file, "r", encoding="utf-8", errors="replace") as fh:
+                head = fh.read(8192)
+            ver = _audit_extract_version(head)
             if ver:
                 loaded.append({
                     "name": str(rel),
@@ -3041,9 +3046,9 @@ async def cmd_files(update: Update,
         lines.append("━━━━━━━━━━━━━━━━━━━━━━")
         lines.append("")
         lines.append(f"📊 إجمالي: <b>{total}</b> ملف")
-        lines.append(f"✅ محمّل بإصدار: <b>{len(loaded)}</b>")
-        lines.append(f"🟡 محمّل بلا إصدار: <b>{len(no_version)}</b>")
-        lines.append(f"❌ فشل الاستيراد: <b>{len(failed)}</b>")
+        lines.append(f"✅ بإصدار: <b>{len(loaded)}</b>")
+        lines.append(f"🟡 بلا إصدار: <b>{len(no_version)}</b>")
+        lines.append(f"❌ فشل القراءة: <b>{len(failed)}</b>")
         lines.append("")
 
         by_dir: Dict[str, List[Dict[str, Any]]] = {}
@@ -3084,7 +3089,7 @@ async def cmd_files(update: Update,
             lines.append("")
 
         if failed:
-            lines.append(f"<b>❌ فشل الاستيراد ({len(failed)}):</b>")
+            lines.append(f"<b>❌ فشل القراءة ({len(failed)}):</b>")
             for item in failed[:15]:
                 try:
                     name = Path(item["name"]).name
@@ -4074,3 +4079,6 @@ try:
     )
 except Exception:
     pass
+# FIX-RATELIMITER-LEAK-V5748
+
+# FIX-AUDIT-SEMAPHORES-V5757

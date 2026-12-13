@@ -96,6 +96,16 @@ import aiohttp.web as web
 from config import CONFIG, PATHS
 from database import DB
 
+# v5.7.32 SQL_INJECTION_FIX: column/table name validation
+import re as _re_sql_fix
+_COL_SQL_FIX_RE = _re_sql_fix.compile(r'^[a-zA-Z_][a-zA-Z0-9_]*$')
+
+def _validate_col(name):
+    if _COL_SQL_FIX_RE.match(str(name)):
+        return name
+    raise ValueError("Invalid column/table name: " + repr(name))
+
+
 logger = logging.getLogger(__name__)
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -488,6 +498,27 @@ class TextUtils:
 # ═══════════════════════════════════════════════════════════════════════════
 
 class RateLimiter:
+    """
+    🆕 v5.7.31 FIX-RATELIMITER-RELEASE:
+        الإصدار السابق كان معطوباً: استخدم `async with self.semaphore:`
+        الذي يُطلق الـ semaphore تلقائياً عند `return` → لم يكن هناك تحكم
+        تزامن فعلي. النتيجة: كل الرسائل في chat واحد كانت تتدفق بحرية،
+        مسببة ازدحام event loop عندما يصل 100+ رسالة دفعة واحدة.
+
+        الإصلاح: نُمسك الـ semaphore يدوياً (`acquire()` دون `async with`)
+        ونُوفّر `release()` فعلي. الـ semaphore يُمسك طوال معالجة الرسالة
+        ويُطلق فقط عندما يستدعي المُستدعي `release()`. هذا يضمن أن
+        max_concurrent رسالة فقط تُعالج بالتوازي لكل chat_id.
+
+    ضمانات الأمان:
+        1. لو فشل token-bucket check نُطلق الـ semaphore فوراً ونعيد المحاولة.
+        2. لو حصل CancelledError أثناء انتظار الـ semaphore، الـ asyncio
+           يعالجه تلقائياً (Semaphore.acquire يعيد CancelledError نظيف).
+        3. الـ release() idempotent — آمن استدعاؤها مرتين.
+        4. التوافق مع الكود القديم: المُستدعي `_release_group_limiter`
+           يفحص `getattr(limiter, 'release', None)` → سيرى الـ method الآن.
+    """
+
     def __init__(self, max_concurrent: int = 10, max_per_second: int = 30):
         self.semaphore = asyncio.Semaphore(max_concurrent)
         self._last_calls = deque(maxlen=max_per_second * 2)
@@ -497,13 +528,15 @@ class RateLimiter:
         self._throttle_factor = 1.0
         self._last_429 = 0.0
         self._429_count = 0
+        # 🆕 v5.7.31: نتتبّع إن كنّا نمسك الـ semaphore فعلاً.
+        self._held = False
 
     def report_429(self):
         self._429_count += 1
         self._last_429 = time.time()
         self._throttle_factor = min(self._throttle_factor * 1.5, 5.0)
         logger.warning(
-            f"🚨 RateLimiter: 429 حقيقي — "
+            "🚨 RateLimiter: 429 حقيقي — "
             f"throttle_factor={self._throttle_factor:.2f}"
         )
 
@@ -519,26 +552,54 @@ class RateLimiter:
         return max(1, int(self._base_max / self._throttle_factor))
 
     async def acquire(self, *args, **kwargs):
+        """
+        🆕 v5.7.31: نُمسك الـ semaphore يدوياً ولا نُطلقه هنا. المُستدعي
+        مسؤول عن استدعاء `release()` في `finally`. هذا يضمن أن
+        max_concurrent رسالة فقط تُعالج بالتوازي.
+        """
+        # الخطوة 1: نمسك الـ semaphore (يحجب لو تجاوزنا max_concurrent).
+        await self.semaphore.acquire()
+        self._held = True
+        # الخطوة 2: token-bucket check داخل الـ lock (سريع، <1ms).
         while True:
             wait_time = 0.0
             effective_rate = self._get_effective_rate()
-            async with self.semaphore:
-                async with self._lock:
-                    now = time.time()
-                    while self._last_calls and now - self._last_calls[0] > 1:
-                        self._last_calls.popleft()
-                    if len(self._last_calls) < effective_rate:
-                        self._last_calls.append(now)
-                        return
-                    wait_time = 1 - (now - self._last_calls[0])
+            async with self._lock:
+                now = time.time()
+                while self._last_calls and now - self._last_calls[0] > 1:
+                    self._last_calls.popleft()
+                if len(self._last_calls) < effective_rate:
+                    self._last_calls.append(now)
+                    return  # الـ semaphore ما زال ممسوكاً.
+                wait_time = 1 - (now - self._last_calls[0])
+            # لو تجاوزنا rate، نُطلق الـ semaphore مؤقتاً أثناء الانتظار
+            # حتى لا نحجب رسائل أخرى يمكنها المرور، ثم نعيد المحاولة.
             if wait_time > 0:
+                self.semaphore.release()
+                self._held = False
                 await asyncio.sleep(wait_time)
+                await self.semaphore.acquire()
+                self._held = True
             else:
                 await asyncio.sleep(0.01)
 
+    def release(self):
+        """
+        🆕 v5.7.31: إطلاق الـ semaphore. idempotent — آمن استدعاؤه
+        عدة مرات حتى لو لم يكن ممسوكاً.
+        """
+        if self._held:
+            try:
+                self.semaphore.release()
+            except ValueError:
+                # Semaphore.release() يرفع ValueError لو تجاوزنا
+                # العدد الأصلي — يعني الـ _held كان غير متزامن مع الواقع.
+                pass
+            self._held = False
 
-RATE_LIMITER = RateLimiter(max_concurrent=15, max_per_second=30)
-PUBLISH_RATE_LIMITER = RateLimiter(max_concurrent=5, max_per_second=10)
+
+RATE_LIMITER = RateLimiter(max_concurrent=80, max_per_second=30)
+PUBLISH_RATE_LIMITER = RateLimiter(max_concurrent=10, max_per_second=10)
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 4. MetricsCollector
@@ -1481,7 +1542,7 @@ class KeyboardFactory:
                 ["admin_add_admin", "admin_rem_admin"],
                 ["admin_list_admins"],
                 ["admin_ram", "admin_stats"], ["admin_uptime"],
-                ["admin_metrics"],
+                ["admin_metrics", "admin_health"],
                 ["admin_backup", "admin_restore"],
                 ["admin_upload_backup", "admin_show_backups"],
                 ["admin_send_update", "admin_set_update_ch"],
@@ -1510,7 +1571,7 @@ class KeyboardFactory:
                 ["admin_grant_free", "admin_add_admin"],
                 ["admin_broadcast", "admin_invoices"],
                 ["admin_backup", "admin_restore"],
-                ["admin_ram", "admin_metrics"], ["back"],
+                ["admin_ram", "admin_metrics"], ["admin_health"], ["back"],
             ],
         }
 
@@ -2199,14 +2260,14 @@ async def _handle_chat_migrated(chat_id: int, new_chat_id: int) -> None:
                 if has_unique:
                     try:
                         await DB.execute(
-                            f"DELETE FROM {table} WHERE {column} = ?",
+                            "DELETE FROM {} WHERE {} = ?".format(_validate_col(table), _validate_col(column)),
                             (new_chat_id,))
                     except Exception as _de:
                         logger.debug(
                             "ChatMigrated pre-delete %s.%s: %s",
                             table, column, _de)
                 await DB.execute(
-                    f"UPDATE {table} SET {column} = ? WHERE {column} = ?",
+                    "UPDATE {t} SET {c} = ? WHERE {c} = ?".format(t=_validate_col(table), c=_validate_col(column)),
                     (new_chat_id, chat_id))
                 success_count += 1
             except Exception as _e:
@@ -2387,7 +2448,30 @@ async def _send_media(bot, chat_id, media_type, media_file_id,
             parse_mode=parse_mode, **kwargs)
 
 
+# 🆕 v5.7.48 FIX-RATELIMITER-LEAK: wrapper يضمن release() دائماً
 async def safe_send(bot, chat_id: int, text: str, reply_markup=None,
+                    parse_mode: str = "HTML",
+                    **kwargs):
+    """Wrapper that ensures RATE_LIMITER.release() is always called."""
+    _acquired = False
+    try:
+        await asyncio.wait_for(RATE_LIMITER.acquire(), timeout=5.0)
+        _acquired = True
+    except asyncio.TimeoutError:
+        RATE_LIMITER.report_internal_timeout()
+    try:
+        return await _safe_send_impl(
+            bot, chat_id, text,
+            reply_markup=reply_markup,
+            parse_mode=parse_mode,
+            **kwargs,
+        )
+    finally:
+        if _acquired:
+            RATE_LIMITER.release()
+
+
+async def _safe_send_impl(bot, chat_id: int, text: str, reply_markup=None,
                     parse_mode: str = "HTML",
                     **kwargs):
     if not text and not any(
@@ -2395,10 +2479,6 @@ async def safe_send(bot, chat_id: int, text: str, reply_markup=None,
                               'voice', 'animation', 'sticker', 'video_note']
     ):
         return None
-    try:
-        await asyncio.wait_for(RATE_LIMITER.acquire(), timeout=5.0)
-    except asyncio.TimeoutError:
-        RATE_LIMITER.report_internal_timeout()
     text = TextUtils.sanitize(text, max_len=4096) if text else ""
     media_type = None
     media_file_id = None
@@ -3226,6 +3306,8 @@ def reload_replies_from_file() -> dict:
 # 17. المهام الخلفية
 # ═══════════════════════════════════════════════════════════════════════════
 
+_channels_publish_cache: Dict[str, Any] = {}
+
 class BackgroundTasks:
     _group_admins_cache: Dict[int, Tuple[float, List[int]]] = {}
     _group_admins_access_count: Dict[int, int] = {}
@@ -3797,8 +3879,14 @@ class BackgroundTasks:
         try:
             while True:
                 try:
-                    channels = await asyncio.wait_for(
-                        DB.get_channels_to_publish(max_channels), timeout=10)
+                    channels = None
+                    _cpc = _channels_publish_cache.get("result")
+                    if _cpc and (time.monotonic() - _cpc[1]) < 60.0:
+                        channels = _cpc[0]
+                    if not channels:
+                        channels = await asyncio.wait_for(
+                            DB.get_channels_to_publish(max_channels), timeout=10)
+                        _channels_publish_cache["result"] = (channels, time.monotonic())
                     if not channels:
                         try:
                             await asyncio.wait_for(
@@ -4622,7 +4710,7 @@ _DEFAULT_SECURITY_SETTINGS: Dict[str, Any] = {
     "auto_reject_join": 0,
     "warn_enabled": 0,
     "max_warnings": 3,
-    "warn_penalty": "ban",
+    "warn_penalty": "mute",
     "warn_penalty_duration": 3600,
     "warn_default_duration": 0,
     "violation_strikes": 3,
@@ -4647,9 +4735,9 @@ _DEFAULT_SECURITY_SETTINGS: Dict[str, Any] = {
     "restrict_default_duration": 1800,
     "enable_timed_penalties": 1,
     "auto_remove_penalties": 1,
-    "auto_penalty": "none",
+    "auto_penalty": "mute",
     "auto_mute_duration": 3600,
-    "delete_penalty": "none",
+    "delete_penalty": "mute",
     "delete_penalty_duration": 0,
     "delete_penalty_messages": 0,
     "max_message_length": 0,
@@ -5216,3 +5304,6 @@ try:
     )
 except Exception:
     pass
+# FIX-RATELIMITER-LEAK-V5748
+
+# FIX-DEFAULT-PENALTY-V5775

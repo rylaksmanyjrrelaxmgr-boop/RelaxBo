@@ -36,6 +36,16 @@ from pathlib import Path
 from urllib.parse import urlparse
 from typing import Dict, List, Any, Optional, Tuple
 
+# v5.7.32 SQL_INJECTION_FIX: column/table name validation
+import re as _re_sql_fix
+_COL_SQL_FIX_RE = _re_sql_fix.compile(r'^[a-zA-Z_][a-zA-Z0-9_]*$')
+
+def _validate_col(name):
+    if _COL_SQL_FIX_RE.match(str(name)):
+        return name
+    raise ValueError("Invalid column/table name: " + repr(name))
+
+
 logger = logging.getLogger(__name__)
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -538,7 +548,7 @@ async def _check_column_exists(db, table: str, column: str) -> bool:
                 "AND table_schema = DATABASE()",
                 (table, column)))
         else:
-            rows = await db.fetchall(f"PRAGMA table_info({table})")
+            rows = await db.fetchall("PRAGMA table_info({})".format(_validate_col(table)))
             return any(r.get("name") == column for r in (rows or []))
     except Exception:
         return False
@@ -578,8 +588,8 @@ async def _inspect_schema_integrity(db) -> None:
     if missing_opt:
         _warn(
             f"جداول اختيارية مفقودة ({len(missing_opt)}): "
-            f"{', '.join(missing_opt[:6])}"
-            f"{'...' if len(missing_opt) > 6 else ''}"
+            "{}"
+            f"{'...' if len(missing_opt) > 6 else ''}".format(', '.join(missing_opt[:6]))
         )
 
 
@@ -812,34 +822,34 @@ async def _inspect_managed_bots_anomalies(db) -> None:
 
     orphan = await _safe_count(
         db,
-        f"SELECT COUNT(*) FROM {kws_table} k "
-        f"WHERE NOT EXISTS (SELECT 1 FROM {bots_table} b WHERE b.id = k.bot_id)")
+        "SELECT COUNT(*) FROM {} k "
+        "WHERE NOT EXISTS (SELECT 1 FROM {} b WHERE b.bot_id = k.bot_id)".format(kws_table, bots_table))
     if orphan > 0:
         _err(f"{orphan} كلمة لبوت غير موجود (orphan FK)")
 
     empty_kw = await _safe_count(
         db,
-        f"SELECT COUNT(*) FROM {kws_table} "
-        "WHERE keyword IS NULL OR TRIM(keyword) = ''")
+        "SELECT COUNT(*) FROM {} "
+        "WHERE keyword IS NULL OR TRIM(keyword) = ''".format(kws_table))
     if empty_kw > 0:
         _err(f"{empty_kw} كلمة مفتاحية فارغة")
 
     empty_reply = await _safe_count(
         db,
-        f"SELECT COUNT(*) FROM {kws_table} "
-        "WHERE reply IS NULL OR TRIM(reply) = ''")
+        "SELECT COUNT(*) FROM {} "
+        "WHERE reply IS NULL OR TRIM(reply) = ''".format(kws_table))
     if empty_reply > 0:
         _warn(f"{empty_reply} كلمة مفتاحية برد فارغ")
 
     bots = await _safe_fetch(
-        db, f"SELECT id, username FROM {bots_table} ORDER BY id ASC")
+        db, "SELECT bot_id, name FROM {} ORDER BY bot_id ASC".format(bots_table))
     for b in bots:
-        bid = b.get("id")
+        bid = b.get("bot_id")
         if bid is None:
             continue
         kws = await _safe_fetch(
             db,
-            f"SELECT keyword FROM {kws_table} WHERE bot_id = {_ph(1)}",
+            "SELECT keyword FROM {} WHERE bot_id = {}".format(kws_table, _ph(1)),
             (bid,))
         kw_list = [str(k.get("keyword") or "") for k in kws]
 
@@ -899,7 +909,7 @@ async def _inspect_settings_anomalies(db) -> None:
     for key in ("tables_hash", "bootstrap_hash"):
         try:
             val = await db.fetchval(
-                f"SELECT value FROM settings WHERE key = {_ph(1)}",
+                "SELECT value FROM settings WHERE key = {}".format(_ph(1)),
                 (key,))
             if not val or not str(val).strip():
                 _warn(
@@ -1146,21 +1156,21 @@ def _get_multi_db_warnings(configured: List[Dict[str, Any]]) -> List[str]:
         if len(vars_list) > 1:
             warnings.append(
                 f"⚠️ <b>تكرار</b>: <code>{_esc(key)}</code> "
-                f"مُعرّف في: <code>{_esc(', '.join(vars_list))}</code> → نفس DB"
+                "مُعرّف في: <code>{}</code> → نفس DB".format(_esc(', '.join(vars_list)))
             )
     providers = set(c["provider"] for c in configured
                     if c["provider"] not in ("unknown", "sqlite_local", "local"))
     if len(providers) > 1:
         warnings.append(
             f"⚠️ <b>مزودون متعددون</b>: "
-            f"<code>{_esc(', '.join(sorted(providers)))}</code> "
-            f"— تأكد أن البوت يستخدم الصحيح"
+            "<code>{}</code> "
+            f"— تأكد أن البوت يستخدم الصحيح".format(_esc(', '.join(sorted(providers))))
         )
     types = {c["db_type"] for c in configured if c["db_type"] and c["db_type"] != "sqlite"}
     if len(types) > 1:
         warnings.append(
             f"⚠️ <b>أنواع DB مختلفة</b>: "
-            f"<code>{_esc(', '.join(sorted(types)))}</code>"
+            "<code>{}</code>".format(_esc(', '.join(sorted(types))))
         )
     if not any(c["is_active"] for c in configured):
         warnings.append(
@@ -1752,7 +1762,7 @@ async def _probe_db_latency(*, force: bool = False, socket_timeout: float = 5.0)
             except Exception as e:
                 logger.debug(f"_detect_users_pk_col: {e}")
         result["users_pk_col"] = pk_col
-        pk_sql_pg = f'SELECT 1 FROM users WHERE {pk_col} = $1 LIMIT 1'
+        pk_sql_pg = 'SELECT 1 FROM users WHERE {} = $1 LIMIT 1'.format(pk_col)
         pk_sql_mysql = "SELECT 1 FROM users WHERE user_id = %s LIMIT 1"
         try:
             if db_type == "postgres":
@@ -3244,7 +3254,7 @@ async def preview_maintenance() -> Dict[str, Any]:
             continue
         try:
             where_sql = _build_cleanup_where(db_type, col, days, extra_where)
-            row = await db.fetchone(f"SELECT COUNT(*) AS cnt FROM {tbl} WHERE {where_sql}")
+            row = await db.fetchone("SELECT COUNT(*) AS cnt FROM {} WHERE {}".format(_validate_col(tbl), where_sql))
             cnt = int((row or {}).get("cnt") or 0)
             entry['count'] = cnt
             total += cnt
@@ -3299,7 +3309,7 @@ async def run_maintenance() -> Dict[str, Any]:
                 continue
         try:
             where_sql = _build_cleanup_where(db_type, col, days, extra_where)
-            r = await db.execute(f"DELETE FROM {tbl} WHERE {where_sql}")
+            r = await db.execute("DELETE FROM {} WHERE {}".format(_validate_col(tbl), where_sql))
             result['deletions'][tbl] = int(r or 0)
         except Exception as e:
             logger.warning(f"run_maintenance delete({tbl}): {e}")
@@ -3445,7 +3455,7 @@ def format_maintenance_result(result: Dict[str, Any]) -> str:
     protected = result.get('protected', [])
     if protected:
         lines.append(f"🔒 <b>محمية ({len(protected)}):</b>")
-        lines.append(f"  <i>{', '.join(protected[:6])}"
+        lines.append("  <i>{}".format(', '.join(protected[:6]))
                      + ("..." if len(protected) > 6 else "") + "</i>")
         lines.append("")
     vacuum = (result.get('vacuum', {}) if isinstance(result, dict) else {})
@@ -4098,7 +4108,7 @@ async def _build_sections(*, include_probes: bool = True) -> List[str]:
     s1.append(f"📋 <b>Schema:</b> {_esc(meta.get('current_schema', '?'))}")
     schemas = meta.get("schemas", [])
     if schemas:
-        s1.append(f"📋 <b>Schemas:</b> {_esc(', '.join(schemas))}")
+        s1.append("📋 <b>Schemas:</b> {}".format(_esc(', '.join(schemas))))
     s1.append(f"🗃️ <b>Database:</b> {_esc(meta.get('database_name', '?'))}")
     s1.append("")
     score_icon = "🟢" if score >= 80 else ("🟡" if score >= 60 else "🔴")

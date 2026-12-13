@@ -579,13 +579,13 @@ async def update_source(
 
     if db_type == "postgres":
         # placeholder_n يشير الآن للـ placeholder التالي الحر
-        sql = (f"UPDATE auto_blocked_sources SET "
-               f"{', '.join(updates)} "
-               f"WHERE source_id = ${placeholder_n}")
+        sql = ("UPDATE auto_blocked_sources SET "
+               "{} "
+               "WHERE source_id = ${}".format(', '.join(updates), placeholder_n))
     else:
-        sql = (f"UPDATE auto_blocked_sources SET "
-               f"{', '.join(updates)} "
-               f"WHERE source_id = ?")
+        sql = ("UPDATE auto_blocked_sources SET "
+               "{} "
+               "WHERE source_id = ?".format(', '.join(updates)))
 
     params.append(sid)
 

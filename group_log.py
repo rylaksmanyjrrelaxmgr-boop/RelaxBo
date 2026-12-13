@@ -400,7 +400,7 @@ class GroupLog:
             chat_id_int = int(chat_id)
         except (TypeError, ValueError):
             logger.warning(
-                f"set_private: chat_id غير صالح ({chat_id!r}) — "
+                "Set_private: chat_id non-valid (" + repr(chat_id) + ") -- "
                 f"يجب أن يكون رقم قناة (مثل -1001234567890) لا "
                 f"username. لتعيين @username استخدمه من لوحة الأدمن."
             )
@@ -454,12 +454,12 @@ class GroupLog:
                 )
                 result['ok'] = True
             except Exception as ie:
-                logger.warning(f"set_private insert fallback: {ie}")
+                logger.warning("Set_private insert fallback: " + str(ie))
 
             self.invalidate(group_id)
             return result
         except Exception as e:
-            logger.error(f"set_private({group_id}, {chat_id_int}): {e}")
+            logger.error("Set_private(" + str(group_id) + ", " + str(chat_id_int) + "): " + str(e))
             return result
 
     async def unset_private(self, group_id: int) -> bool:
@@ -485,8 +485,8 @@ class GroupLog:
         try:
             placeholders = ",".join(["?"] * len(group_ids))
             n = await self.db.execute(
-                f"UPDATE bot_groups SET log_channel_id = NULL "
-                f"WHERE chat_id IN ({placeholders})",
+                "UPDATE bot_groups SET log_channel_id = NULL "
+                "WHERE chat_id IN ({})".format(placeholders),
                 tuple(group_ids),
             )
             for gid in group_ids:
@@ -534,7 +534,7 @@ class GroupLog:
                             f"({LEGACY_LOG_KEY}) — CANONICAL موجود"
                         )
                     except Exception as _e:
-                        logger.debug(f"delete legacy: {_e}")
+                        logger.debug("remove legacy: " + str(_e))
                 return
             if legacy:
                 # 🔄 ترحيل: انسخ ثم احذف
@@ -648,9 +648,9 @@ class GroupLog:
             chat_id_int = int(chat_id)
         except (TypeError, ValueError):
             logger.warning(
-                f"set_global: chat_id غير صالح ({chat_id!r}) — "
+                "Set_global: chat_id non-valid (" + repr(chat_id) + ") -- "
                 f"يجب أن يكون رقم قناة. لـ @username: احفظه كنص "
-                f"في settings مباشرة أو حوّله لـ ID أولاً."
+                "في settings مباشرة أو حوّله لـ ID أولاً."
             )
             return False
 
@@ -668,7 +668,7 @@ class GroupLog:
                     (LEGACY_LOG_KEY,),
                 )
             except Exception as _e:
-                logger.debug(f"set_global delete legacy: {_e}")
+                logger.debug("Set_global remove legacy: " + str(_e))
 
             self.invalidate_global()
 
@@ -680,7 +680,7 @@ class GroupLog:
             )
             return True
         except Exception as e:
-            logger.error(f"set_global: {e}")
+            logger.error("Set_global: " + str(e))
             return False
 
     async def unset_global(self) -> bool:

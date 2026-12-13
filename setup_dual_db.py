@@ -27,6 +27,16 @@ import logging
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
+# v5.7.32 SQL_INJECTION_FIX: column/table name validation
+import re as _re_sql_fix
+_COL_SQL_FIX_RE = _re_sql_fix.compile(r'^[a-zA-Z_][a-zA-Z0-9_]*$')
+
+def _validate_col(name):
+    if _COL_SQL_FIX_RE.match(str(name)):
+        return name
+    raise ValueError("Invalid column/table name: " + repr(name))
+
+
 try:
     from dotenv import load_dotenv
     load_dotenv()
@@ -190,7 +200,7 @@ async def try_logical_replication() -> bool:
                 f"ALTER SUBSCRIPTION {SUBSCRIPTION_NAME} DISABLE")
             await sec_conn.execute(
                 f"ALTER SUBSCRIPTION {SUBSCRIPTION_NAME} "
-                f"SET (slot_name = NONE)")
+                "SET (slot_name = NONE)")
             await sec_conn.execute(
                 f"DROP SUBSCRIPTION IF EXISTS {SUBSCRIPTION_NAME}")
         except Exception:
@@ -232,8 +242,8 @@ async def _ensure_sync_state_table(sec_conn):
 
 async def _get_last_sync(sec_conn, table: str) -> datetime:
     row = await sec_conn.fetchrow(
-        f"SELECT last_sync FROM {SYNC_STATE_TABLE} "
-        f"WHERE table_name = $1", table)
+        "SELECT last_sync FROM {} "
+        "WHERE table_name = $1".format(SYNC_STATE_TABLE), table)
     if row and row["last_sync"]:
         # نعيدها aware دائمًا، وسنحوّلها حسب نوع العمود
         return _to_aware_utc(row["last_sync"])
@@ -278,7 +288,7 @@ async def sync_table(pri_conn, sec_conn, table: str, full: bool = False):
 
         if not ts_col or full:
             rows = await pri_conn.fetch(
-                f"SELECT * FROM {table} LIMIT {SYNC_BATCH_SIZE}")
+                "SELECT * FROM {} LIMIT {}".format(_validate_col(table), SYNC_BATCH_SIZE))
         else:
             # نحدّد نوع العمود: timestamp بدون منطقة زمنية
             # أو timestamptz معها
@@ -294,10 +304,10 @@ async def sync_table(pri_conn, sec_conn, table: str, full: bool = False):
                 since_param = _to_naive_utc(since)
 
             rows = await pri_conn.fetch(
-                f"SELECT * FROM {table} "
-                f"WHERE {ts_col} > $1 "
-                f"ORDER BY {ts_col} ASC "
-                f"LIMIT {SYNC_BATCH_SIZE}",
+                "SELECT * FROM {} "
+                "WHERE {} > $1 "
+                "ORDER BY {} ASC "
+                "LIMIT {}".format(_validate_col(table), ts_col, SYNC_BATCH_SIZE),
                 since_param)
 
         if not rows:
@@ -313,16 +323,16 @@ async def sync_table(pri_conn, sec_conn, table: str, full: bool = False):
                 f"{c} = EXCLUDED.{c}" for c in cols
                 if c not in pk_cols) or f"{pk_cols[0]} = EXCLUDED.{pk_cols[0]}"
             sql = (
-                f"INSERT INTO {table} ({cols_csv}) "
-                f"VALUES ({placeholders}) "
-                f"ON CONFLICT ({conflict_cols}) "
-                f"DO UPDATE SET {set_clause}"
+                "INSERT INTO {} ({}) "
+                "VALUES ({}) "
+                "ON CONFLICT ({}) "
+                "DO UPDATE SET {}".format(_validate_col(table), cols_csv, placeholders, conflict_cols, set_clause)
             )
         else:
             sql = (
-                f"INSERT INTO {table} ({cols_csv}) "
-                f"VALUES ({placeholders}) "
-                f"ON CONFLICT DO NOTHING"
+                "INSERT INTO {} ({}) "
+                "VALUES ({}) "
+                "ON CONFLICT DO NOTHING".format(_validate_col(table), cols_csv, placeholders)
             )
 
         # نحوّل قيم datetime لكل عمود بحسب نوعه في القاعدة الهدف
@@ -417,7 +427,7 @@ async def cmd_setup():
     logger.info(
         f"   🕒 سيُنسخ كل {SYNC_INTERVAL_SEC} ثانية.\n"
         f"   ▶️ لتشغيل العامل الدائم: "
-        f"python setup_dual_db.py worker")
+        "python setup_dual_db.py worker")
     await do_full_sync()
 
 
@@ -488,14 +498,14 @@ async def cmd_teardown():
                 f"ALTER SUBSCRIPTION {SUBSCRIPTION_NAME} DISABLE")
             await sec.execute(
                 f"ALTER SUBSCRIPTION {SUBSCRIPTION_NAME} "
-                f"SET (slot_name = NONE)")
+                "SET (slot_name = NONE)")
             await sec.execute(
                 f"DROP SUBSCRIPTION IF EXISTS {SUBSCRIPTION_NAME}")
             logger.info("   ✅ حُذفت subscription")
         except Exception as e:
             logger.debug(f"subscription drop: {e}")
         try:
-            await sec.execute(f"DROP TABLE IF EXISTS {SYNC_STATE_TABLE}")
+            await sec.execute("DROP TABLE IF EXISTS {}".format(SYNC_STATE_TABLE))
         except Exception:
             pass
         await sec.close()

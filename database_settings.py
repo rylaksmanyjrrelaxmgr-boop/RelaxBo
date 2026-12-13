@@ -20,7 +20,7 @@ database_settings.py - دوال الإعدادات العامة (v7.7.34)
         الآن: helper موحّد يُبطل:
           • settings_cache.invalidate_bot_settings(key)
           • internal_cache.invalidate(key)
-          • internal_cache.invalidate(f"setting_{key}")
+          • internal_cache.invalidate("setting_" + str(key))
 
     🟠 FIX-SET-3 (IMPORTANT): get_log_channel auto-heal — إبطال شامل
         السبب: v7.7.33 auto-heal كان يُبطل settings_cache فقط.
@@ -262,7 +262,7 @@ class SettingsMixin:
         المستويات:
           1) settings_cache.invalidate_bot_settings(key)
           2) internal_cache.invalidate(key)
-          3) internal_cache.invalidate(f"setting_{key}")
+          3) internal_cache.invalidate("setting_" + str(key))
         """
         # 1) settings_cache
         if getattr(self, "CACHE_AVAILABLE", False):
@@ -280,7 +280,7 @@ class SettingsMixin:
         try:
             ic = getattr(self, "internal_cache", None)
             if ic is not None:
-                for _k in (key, f"setting_{key}"):
+                for _k in (key, "setting_" + str(key)):
                     try:
                         await ic.invalidate(_k)
                     except Exception:
@@ -490,7 +490,7 @@ class SettingsMixin:
                         return cached
             except Exception as e:
                 logger.debug(
-                    f"settings_cache.get_bot_setting failed: {e}"
+                    "Settings_cache.get_bot_Setting failed: " + str(e)
                 )
 
         # 2) DB query
@@ -498,8 +498,8 @@ class SettingsMixin:
             key_col = _q("key")
             value_col = _q("value")
             query = self._prepare_settings_query(
-                f"SELECT {value_col} FROM settings "
-                f"WHERE {key_col} = ?"
+                "SELECT {} FROM settings "
+                "WHERE {} = ?".format(value_col, key_col)
             )
             result = await self.fetchval(query, (key,), default=None)
         except Exception as e:
@@ -528,7 +528,7 @@ class SettingsMixin:
                     )
             except Exception as e:
                 logger.debug(
-                    f"settings_cache.set_bot_setting failed: {e}"
+                    "Settings_cache.Set_bot_Setting failed: " + str(e)
                 )
 
         return result if result is not None else default
@@ -582,8 +582,8 @@ class SettingsMixin:
             value_col = _q("value")
 
             query = self._prepare_settings_query(
-                f"SELECT {key_col}, {value_col} FROM settings "
-                f"WHERE {key_col} IN ({placeholders})"
+                "SELECT {}, {} FROM settings "
+                "WHERE {} IN ({})".format(key_col, value_col, placeholders)
             )
             rows = await self.fetchall(query, tuple(missing_keys))
 
@@ -647,27 +647,27 @@ class SettingsMixin:
 
             if db_type == "postgres":
                 query = self._prepare_settings_query(
-                    f"INSERT INTO settings ({key_col}, {value_col}) "
-                    f"VALUES (?, ?) "
-                    f"ON CONFLICT ({key_col}) DO UPDATE "
-                    f"SET {value_col} = EXCLUDED.{value_col}"
+                    "INSERT INTO settings ({k}, {v}) "
+                    "VALUES (?, ?) "
+                    "ON CONFLICT ({k}) DO UPDATE "
+                    "SET {k} = EXCLUDED.{v}".format(k=key_col, v=value_col)
                 )
                 result = await self.execute(query, (key, value))
 
             elif db_type == "mysql":
                 query = self._prepare_settings_query(
-                    f"INSERT INTO settings ({key_col}, {value_col}) "
-                    f"VALUES (?, ?) "
-                    f"ON DUPLICATE KEY UPDATE "
-                    f"{value_col} = VALUES({value_col})"
+                    "INSERT INTO settings ({k}, {v}) "
+                    "VALUES (?, ?) "
+                    "ON DUPLICATE KEY UPDATE "
+                    "{k} = VALUES({v})".format(k=key_col, v=value_col)
                 )
                 result = await self.execute(query, (key, value))
 
             else:  # SQLite
                 query = self._prepare_settings_query(
-                    f"INSERT OR REPLACE INTO settings "
+                    "INSERT OR REPLACE INTO settings "
                     f"({key_col}, {value_col}) "
-                    f"VALUES (?, ?)"
+                    "VALUES (?, ?)"
                 )
                 result = await self.execute(query, (key, value))
 
@@ -715,29 +715,29 @@ class SettingsMixin:
             db_type = _get_db_type()
 
             update_query = self._prepare_settings_query(
-                f"UPDATE settings SET {value_col} = ? "
-                f"WHERE {key_col} = ?"
+                "UPDATE settings SET {} = ? "
+                "WHERE {} = ?".format(value_col, key_col)
             )
             updated = await self.execute(update_query, (value, key))
 
             if not updated:
                 if db_type == "mysql":
                     insert_sql = self._prepare_settings_query(
-                        f"INSERT INTO settings ({key_col}, {value_col}) "
-                        f"VALUES (?, ?) "
-                        f"ON DUPLICATE KEY UPDATE "
-                        f"{value_col} = VALUES({value_col})"
+                        "INSERT INTO settings ({}, {}) "
+                        "VALUES (?, ?) "
+                        "ON DUPLICATE KEY UPDATE "
+                        "{} = VALUES({})".format(key_col, value_col)
                     )
                 elif db_type == "postgres":
                     insert_sql = self._prepare_settings_query(
-                        f"INSERT INTO settings ({key_col}, {value_col}) "
-                        f"VALUES (?, ?) "
-                        f"ON CONFLICT ({key_col}) DO NOTHING"
+                        "INSERT INTO settings ({}, {}) "
+                        "VALUES (?, ?) "
+                        "ON CONFLICT ({}) DO NOTHING".format(key_col, value_col)
                     )
                 else:  # SQLite
                     insert_sql = self._prepare_settings_query(
-                        f"INSERT OR IGNORE INTO settings "
-                        f"({key_col}, {value_col}) VALUES (?, ?)"
+                        "INSERT OR IGNORE INTO settings "
+                        "({}, {}) VALUES (?, ?)".format(key_col, value_col)
                     )
                 await self.execute(insert_sql, (key, value))
 
@@ -833,8 +833,8 @@ class SettingsMixin:
             key_col = _q("key")
             value_col = _q("value")
             heal_query = self._prepare_settings_query(
-                f"UPDATE settings SET {value_col} = '' "
-                f"WHERE {key_col} = 'log_channel_id'"
+                "UPDATE settings SET {} = '' "
+                "WHERE {} = 'log_channel_id'".format(value_col, key_col)
             )
             await self.execute(heal_query)
 
@@ -874,7 +874,7 @@ class SettingsMixin:
                 await self._invalidate_log_channel_caches()
             except Exception as e:
                 logger.debug(
-                    f"set_log_channel invalidate: {e}"
+                    "Set_log_channel invalidate: " + str(e)
                 )
         return result
 

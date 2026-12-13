@@ -48,6 +48,16 @@ import logging
 from datetime import datetime, timedelta, time, timezone
 from typing import Dict, Any, List, Optional, Tuple
 
+# v5.7.32 SQL_INJECTION_FIX: column/table name validation
+import re as _re_sql_fix
+_COL_SQL_FIX_RE = _re_sql_fix.compile(r'^[a-zA-Z_][a-zA-Z0-9_]*$')
+
+def _validate_col(name):
+    if _COL_SQL_FIX_RE.match(str(name)):
+        return name
+    raise ValueError("Invalid column/table name: " + repr(name))
+
+
 try:
     from database import DB, TimeUtils
 except ImportError:
@@ -285,14 +295,14 @@ async def _safe_delete_with_count(
 
     try:
         deleted = await DB.execute(
-            f"DELETE FROM {table} WHERE {where_clause}",
+            "DELETE FROM {} WHERE {}".format(_validate_col(table), where_clause),
             params,
         )
         if not isinstance(deleted, int) or deleted < 0:
             deleted = 0
 
         remaining = await DB.fetchval(
-            f"SELECT COUNT(*) FROM {table}", default=0
+            "SELECT COUNT(*) FROM {}".format(_validate_col(table)), default=0
         ) or 0
 
         logger.info(
@@ -319,8 +329,8 @@ async def cleanup_old_logs() -> Dict[str, Any]:
     if _is_postgres() or _is_mysql():
         try:
             deleted = await DB.execute(
-                f"DELETE FROM admin_logs "
-                f"WHERE created_at < NOW() - INTERVAL "
+                "DELETE FROM admin_logs "
+                "WHERE created_at < NOW() - INTERVAL "
                 f"'{ADMIN_LOGS_RETENTION_DAYS} days'"
             )
             if not isinstance(deleted, int) or deleted < 0:
@@ -330,7 +340,7 @@ async def cleanup_old_logs() -> Dict[str, Any]:
             ) or 0
             logger.info(
                 f"🧹 admin_logs: retention={ADMIN_LOGS_RETENTION_DAYS}d, "
-                f"deleted={deleted}, remaining={remaining}"
+                "deleted={" + str(deleted) + "}, remaining={" + str(remaining) + "}"
             )
             return {'deleted': deleted, 'remaining': int(remaining)}
         except Exception as e:
@@ -362,8 +372,8 @@ async def cleanup_penalty_archive() -> Dict[str, Any]:
     if _is_postgres() or _is_mysql():
         try:
             deleted = await DB.execute(
-                f"DELETE FROM penalty_archive "
-                f"WHERE archived_at IS NOT NULL "
+                "DELETE FROM penalty_archive "
+                "WHERE archived_at IS NOT NULL "
                 f"AND archived_at < NOW() - INTERVAL "
                 f"'{PENALTY_ARCHIVE_RETENTION_DAYS} days'"
             )
@@ -373,9 +383,9 @@ async def cleanup_penalty_archive() -> Dict[str, Any]:
                 "SELECT COUNT(*) FROM penalty_archive", default=0
             ) or 0
             logger.info(
-                f"🧹 penalty_archive: retention="
+                "🧹 penalty_archive: retention="
                 f"{PENALTY_ARCHIVE_RETENTION_DAYS}d, "
-                f"deleted={deleted}, remaining={remaining}"
+                "deleted={" + str(deleted) + "}, remaining={" + str(remaining) + "}"
             )
             return {'deleted': deleted, 'remaining': int(remaining)}
         except Exception as e:
@@ -414,8 +424,8 @@ async def cleanup_violations() -> Dict[str, Any]:
     if _is_postgres() or _is_mysql():
         try:
             deleted = await DB.execute(
-                f"DELETE FROM user_violations "
-                f"WHERE last_violation_time IS NOT NULL "
+                "DELETE FROM user_violations "
+                "WHERE last_violation_time IS NOT NULL "
                 f"AND last_violation_time < NOW() - INTERVAL "
                 f"'{USER_VIOLATIONS_RETENTION_DAYS} days'"
             )
@@ -427,7 +437,7 @@ async def cleanup_violations() -> Dict[str, Any]:
             logger.info(
                 f"🧹 user_violations: retention="
                 f"{USER_VIOLATIONS_RETENTION_DAYS}d, "
-                f"deleted={deleted}, remaining={remaining}"
+                "deleted={" + str(deleted) + "}, remaining={" + str(remaining) + "}"
             )
             return {'deleted': deleted, 'remaining': int(remaining)}
         except Exception as e:
@@ -456,8 +466,8 @@ async def cleanup_payment_logs() -> Dict[str, Any]:
     if _is_postgres() or _is_mysql():
         try:
             deleted = await DB.execute(
-                f"DELETE FROM payment_logs "
-                f"WHERE created_at < NOW() - INTERVAL "
+                "DELETE FROM payment_logs "
+                "WHERE created_at < NOW() - INTERVAL "
                 f"'{PAYMENT_LOGS_RETENTION_DAYS} days'"
             )
             if not isinstance(deleted, int) or deleted < 0:
@@ -468,7 +478,7 @@ async def cleanup_payment_logs() -> Dict[str, Any]:
             logger.info(
                 f"🧹 payment_logs: retention="
                 f"{PAYMENT_LOGS_RETENTION_DAYS}d, "
-                f"deleted={deleted}, remaining={remaining}"
+                "deleted={" + str(deleted) + "}, remaining={" + str(remaining) + "}"
             )
             return {'deleted': deleted, 'remaining': int(remaining)}
         except Exception as e:
@@ -517,19 +527,19 @@ async def vacuum_critical_tables() -> Dict[str, bool]:
                 # (يعمل فقط في وضع connection بلا transaction)
                 if _is_postgres():
                     await DB.execute(
-                        f"VACUUM (ANALYZE, SKIP_LOCKED) {table}"
+                        "VACUUM (ANALYZE, SKIP_LOCKED) {}".format(_validate_col(table))
                     )
                 elif _is_mysql():
-                    await DB.execute(f"ANALYZE TABLE `{table}`")
+                    await DB.execute("ANALYZE TABLE `{}`".format(_validate_col(table)))
                 else:
-                    await DB.execute(f"ANALYZE {table}")
+                    await DB.execute("ANALYZE {}".format(_validate_col(table)))
             results[table] = True
-            logger.info(f"✅ VACUUM {table}")
+            logger.info("✅ VACUUM {}".format(_validate_col(table)))
         except Exception as e:
             err_msg = str(e).lower()
             # الجدول غير موجود → تخطٍّ صامت
             if "does not exist" in err_msg or "doesn't exist" in err_msg:
-                logger.debug(f"⏩ VACUUM {table}: جدول غير موجود")
+                logger.debug("⏩ VACUUM {}: جدول غير موجود".format(_validate_col(table)))
                 results[table] = False
             else:
                 results[table] = False

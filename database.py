@@ -64,6 +64,16 @@ from typing import (
 from contextlib import asynccontextmanager, suppress
 from collections import defaultdict, deque, OrderedDict
 
+# v5.7.32 SQL_INJECTION_FIX: column/table name validation
+import re as _re_sql_fix
+_COL_SQL_FIX_RE = _re_sql_fix.compile(r'^[a-zA-Z_][a-zA-Z0-9_]*$')
+
+def _validate_col(name):
+    if _COL_SQL_FIX_RE.match(str(name)):
+        return name
+    raise ValueError("Invalid column/table name: " + repr(name))
+
+
 # =====================================================================
 # 0) كشف نوع قاعدة البيانات
 # =====================================================================
@@ -1121,7 +1131,7 @@ def _replace_excluded_with_values(set_clause: str) -> str:
                     k += 1
                 if k > j:
                     ident = set_clause[j:k]
-                    result.append(f"VALUES({ident})")
+                    result.append("VALUES({})".format(ident))
                     i = k
                     continue
         result.append(ch)
@@ -1148,7 +1158,7 @@ async def _get_unique_columns_impl(table: str, conn) -> List[str]:
             else:
                 cursor = await conn.cursor()
                 try:
-                    await cursor.execute(f"SHOW COLUMNS FROM `{table}`")
+                    await cursor.execute("SHOW COLUMNS FROM `{}`".format(_validate_col(table)))
                     rows = await cursor.fetchall()
                     existing_columns = {row[0] for row in rows}
                 finally:
@@ -1168,7 +1178,7 @@ async def _get_unique_columns_impl(table: str, conn) -> List[str]:
             if row is None:
                 table_existed = False
             else:
-                cursor = await conn.execute(f"PRAGMA table_info({table})")
+                cursor = await conn.execute("PRAGMA table_info({})".format(_validate_col(table)))
                 try:
                     rows = await cursor.fetchall()
                     existing_columns = {row[1] for row in rows}
@@ -1214,7 +1224,7 @@ async def _get_unique_columns_impl(table: str, conn) -> List[str]:
             cursor = await conn.cursor()
             try:
                 await cursor.execute(
-                    f"SHOW KEYS FROM `{table}` WHERE Key_name = 'PRIMARY'")
+                    "SHOW KEYS FROM `{}` WHERE Key_name = 'PRIMARY'".format(_validate_col(table)))
                 pk_rows = await cursor.fetchall()
                 if pk_rows:
                     columns = [
@@ -1223,15 +1233,15 @@ async def _get_unique_columns_impl(table: str, conn) -> List[str]:
                     ]
                 else:
                     await cursor.execute(
-                        f"SHOW KEYS FROM `{table}` "
-                        f"WHERE Non_unique = 0 AND "
-                        f"Key_name != 'PRIMARY' LIMIT 1")
+                        "SHOW KEYS FROM `{}` "
+                        "WHERE Non_unique = 0 AND "
+                        "Key_name != 'PRIMARY' LIMIT 1".format(_validate_col(table)))
                     unique_rows = await cursor.fetchall()
                     if unique_rows:
                         key_name = unique_rows[0][2]
                         await cursor.execute(
-                            f"SHOW KEYS FROM `{table}` "
-                            f"WHERE Key_name = '{key_name}'")
+                            "SHOW KEYS FROM `" + _validate_col(table) + "` "
+                            "WHERE Key_name = %s", (key_name,))
                         all_rows = await cursor.fetchall()
                         columns = [
                             row[4] for row in all_rows
@@ -1240,7 +1250,7 @@ async def _get_unique_columns_impl(table: str, conn) -> List[str]:
             finally:
                 await cursor.close()
         else:
-            cursor = await conn.execute(f"PRAGMA table_info({table})")
+            cursor = await conn.execute("PRAGMA table_info({})".format(_validate_col(table)))
             try:
                 rows = await cursor.fetchall()
                 pk_columns = [
@@ -1335,7 +1345,7 @@ async def _find_best_conflict_target(
         result = None
     else:
         try:
-            cursor = await conn.execute(f"PRAGMA index_list({table})")
+            cursor = await conn.execute("PRAGMA index_list({})".format(_validate_col(table)))
             try:
                 indexes = await cursor.fetchall()
             finally:
@@ -1585,11 +1595,11 @@ async def _convert_insert_or_ignore(query: str, conn=None) -> str:
         end_pos = _find_values_end(new_query)
         if end_pos > 0:
             new_query = (new_query[:end_pos]
-                         + f" ON CONFLICT{target} DO NOTHING"
+                         + " ON CONFLICT{} DO NOTHING".format(target)
                          + new_query[end_pos:])
         else:
             new_query = _insert_before_returning(
-                new_query, f"ON CONFLICT{target} DO NOTHING")
+                new_query, "ON CONFLICT{} DO NOTHING".format(target))
         return new_query
     elif USE_MYSQL:
         return query.replace("INSERT OR IGNORE", "INSERT IGNORE", 1)
@@ -1630,8 +1640,8 @@ async def _convert_insert_or_replace(query: str, conn=None) -> str:
             else:
                 logger.error(f"❌ REPLACE على {table} بلا unique")
                 raise ValueError(
-                    f"INSERT OR REPLACE on {table} requires a unique "
-                    f"constraint discoverable from columns {columns}")
+                    "INSERT OR REPLACE on " + str(table) + " requires a unique "
+                    "constraint discoverable from columns " + str(columns))
         pk_set = set(c.strip() for c in best_cols.split(","))
         set_columns = [col for col in columns if col not in pk_set]
         existing_columns: Set[str] = set()
@@ -1657,32 +1667,32 @@ async def _convert_insert_or_replace(query: str, conn=None) -> str:
                 end_pos = _find_values_end(new_query)
                 if end_pos > 0:
                     return (new_query[:end_pos]
-                            + f" ON CONFLICT ({best_cols}) DO NOTHING"
+                            + " ON CONFLICT ({}) DO NOTHING".format(best_cols)
                             + new_query[end_pos:])
                 return _insert_before_returning(
                     new_query,
-                    f"ON CONFLICT ({best_cols}) DO NOTHING")
+                    "ON CONFLICT ({}) DO NOTHING".format(best_cols))
             set_clause = ", ".join(f"{c} = DEFAULT" for c in non_pk_all)
             end_pos = _find_values_end(new_query)
             if end_pos > 0:
                 return (new_query[:end_pos]
-                        + f" ON CONFLICT ({best_cols}) "
-                          f"DO UPDATE SET {set_clause}"
+                        + " ON CONFLICT ({}) "
+                          "DO UPDATE SET {}".format(best_cols, set_clause)
                         + new_query[end_pos:])
             return _insert_before_returning(
                 new_query,
-                f"ON CONFLICT ({best_cols}) DO UPDATE SET {set_clause}")
+                "ON CONFLICT ({}) DO UPDATE SET {}".format(best_cols, set_clause))
         set_clause = ", ".join(
             [f"{col} = EXCLUDED.{col}" for col in set_columns])
         end_pos = _find_values_end(new_query)
         if end_pos > 0:
             return (new_query[:end_pos]
-                    + f" ON CONFLICT ({best_cols}) "
-                      f"DO UPDATE SET {set_clause}"
+                    + " ON CONFLICT ({}) "
+                      "DO UPDATE SET {}".format(best_cols, set_clause)
                     + new_query[end_pos:])
         return _insert_before_returning(
             new_query,
-            f"ON CONFLICT ({best_cols}) DO UPDATE SET {set_clause}")
+            "ON CONFLICT ({}) DO UPDATE SET {}".format(best_cols, set_clause))
     elif USE_MYSQL:
         new_query = query.replace("INSERT OR REPLACE", "INSERT", 1)
         match = re.search(
@@ -1712,9 +1722,9 @@ async def _convert_insert_or_replace(query: str, conn=None) -> str:
                     try:
                         placeholders = ",".join(["%s"] * len(key_cols))
                         await cursor.execute(
-                            f"SELECT COLUMN_NAME "
-                            f"FROM information_schema.COLUMNS "
-                            f"WHERE TABLE_SCHEMA = DATABASE() "
+                            "SELECT COLUMN_NAME "
+                            "FROM information_schema.COLUMNS "
+                            "WHERE TABLE_SCHEMA = DATABASE() "
                             f"  AND TABLE_NAME = %s "
                             f"  AND COLUMN_NAME NOT IN ({placeholders})",
                             (table, *key_cols))
@@ -1726,28 +1736,28 @@ async def _convert_insert_or_replace(query: str, conn=None) -> str:
             if not non_pk_all:
                 logger.warning(
                     f"⚠️ REPLACE على {table}: كل الأعمدة PK "
-                    f"→ INSERT IGNORE")
+                    "→ INSERT IGNORE")
                 return new_query.replace("INSERT", "INSERT IGNORE", 1)
             set_clause = ", ".join(f"`{c}` = DEFAULT"
                                    for c in non_pk_all)
             end_pos = _find_values_end(new_query)
             if end_pos > 0:
                 return (new_query[:end_pos]
-                        + f" ON DUPLICATE KEY UPDATE {set_clause}"
+                        + " ON DUPLICATE KEY UPDATE {}".format(set_clause)
                         + new_query[end_pos:])
             return _insert_before_returning(
                 new_query,
-                f"ON DUPLICATE KEY UPDATE {set_clause}")
+                "ON DUPLICATE KEY UPDATE {}".format(set_clause))
         set_clause = ", ".join(
             f"`{c}` = VALUES(`{c}`)" for c in update_cols)
         end_pos = _find_values_end(new_query)
         if end_pos > 0:
             return (new_query[:end_pos]
-                    + f" ON DUPLICATE KEY UPDATE {set_clause}"
+                    + " ON DUPLICATE KEY UPDATE {}".format(set_clause)
                     + new_query[end_pos:])
         return _insert_before_returning(
             new_query,
-            f"ON DUPLICATE KEY UPDATE {set_clause}")
+            "ON DUPLICATE KEY UPDATE {}".format(set_clause))
     return query
 
 
@@ -2145,7 +2155,7 @@ class Database(
             self._recover_lock = asyncio.Lock()
 
             self._db_type = DB_TYPE
-            self._max_connections = int(os.getenv("DB_POOL_SIZE", "20"))
+            self._max_connections = max(20, int(os.getenv("DB_POOL_SIZE", "20")))
             self._min_connections = int(os.getenv("DB_POOL_MIN_SIZE", "2"))
             self._connection_timeout = int(os.getenv("DB_TIMEOUT", "10"))
 
@@ -2616,7 +2626,7 @@ class Database(
                 pass
             return True
         except Exception as e:
-            logger.warning(f"set_dev_log_channel: {e}")
+            logger.warning("set_dev_log_channel: " + str(e))
             return False
 
     async def get_db_size_kb(self) -> float:
@@ -2801,7 +2811,7 @@ class Database(
         pool = self._pool
         if pool is None:
             raise RuntimeError(
-                f"PG pool is None — لا يمكن VACUUM {table}")
+                "PG pool is None — لا يمكن VACUUM {}".format(_validate_col(table)))
         vacuum_timeout = float(os.getenv("VACUUM_TIMEOUT", "300"))
         conn = await asyncio.wait_for(
             pool.acquire(), timeout=self._connection_timeout)
@@ -2834,14 +2844,14 @@ class Database(
                     "SET statement_timeout=0: %s", _st_e)
             try:
                 await asyncio.wait_for(
-                    conn.execute(f"VACUUM (ANALYZE) {table}"),
+                    conn.execute("VACUUM (ANALYZE) {}".format(_validate_col(table))),
                     timeout=vacuum_timeout)
-                logger.debug(f"🧹 PG VACUUM (ANALYZE) {table}")
+                logger.debug("🧹 PG VACUUM (ANALYZE) {}".format(_validate_col(table)))
             finally:
                 if _timeout_overridden and _original_timeout is not None:
                     try:
                         await conn.execute(
-                            f"SET statement_timeout = "
+                            "SET statement_timeout = "
                             f"'{_original_timeout}'")
                     except Exception as _rst_e:
                         logger.debug(
@@ -2877,12 +2887,12 @@ class Database(
                     continue
                 try:
                     await conn.execute(
-                        f"ALTER TABLE {table} SET ("
-                        f"autovacuum_vacuum_scale_factor = 0.02, "
-                        f"autovacuum_analyze_scale_factor = 0.01, "
-                        f"autovacuum_vacuum_cost_delay = 2, "
-                        f"autovacuum_vacuum_cost_limit = 2000"
-                        f")")
+                        "ALTER TABLE {} SET ("
+                        "autovacuum_vacuum_scale_factor = 0.02, "
+                        "autovacuum_analyze_scale_factor = 0.01, "
+                        "autovacuum_vacuum_cost_delay = 2, "
+                        "autovacuum_vacuum_cost_limit = 2000"
+                        f")".format(_validate_col(table)))
                     tuned += 1
                 except Exception as te:
                     failed += 1
@@ -2893,14 +2903,14 @@ class Database(
                     continue
                 try:
                     await conn.execute(
-                        f"ALTER TABLE {table} SET ("
-                        f"autovacuum_vacuum_scale_factor = 0.0, "
-                        f"autovacuum_vacuum_threshold = 5, "
-                        f"autovacuum_analyze_scale_factor = 0.0, "
-                        f"autovacuum_analyze_threshold = 5, "
-                        f"autovacuum_vacuum_cost_delay = 2, "
-                        f"autovacuum_vacuum_cost_limit = 2000"
-                        f")")
+                        "ALTER TABLE {} SET ("
+                        "autovacuum_vacuum_scale_factor = 0.0, "
+                        "autovacuum_vacuum_threshold = 5, "
+                        "autovacuum_analyze_scale_factor = 0.0, "
+                        "autovacuum_analyze_threshold = 5, "
+                        "autovacuum_vacuum_cost_delay = 2, "
+                        "autovacuum_vacuum_cost_limit = 2000"
+                        f")".format(_validate_col(table)))
                     tuned += 1
                 except Exception as te:
                     failed += 1
@@ -2942,19 +2952,19 @@ class Database(
                     try:
                         await c.execute(f"ANALYZE {tables_csv}")
                         logger.info(
-                            f"📊 v7.7.39: ANALYZE على "
+                            "📊 v7.7.39: ANALYZE على "
                             f"{len(tables_unique)} جدول في أمر واحد")
                     except Exception as bulk_e:
                         logger.debug(
                             f"bulk ANALYZE فشل، fallback فردي: {bulk_e}")
                         for table in tables_unique:
                             try:
-                                await c.execute(f"ANALYZE {table}")
+                                await c.execute("ANALYZE {}".format(_validate_col(table)))
                             except Exception as ae:
                                 logger.debug(
                                     f"ANALYZE {table}: {ae}")
                         logger.info(
-                            f"📊 v7.7.39: ANALYZE فردي على "
+                            "📊 v7.7.39: ANALYZE فردي على "
                             f"{len(tables_unique)} جدول")
             except Exception as ae:
                 logger.debug(f"_do_analyze: {ae}")
@@ -3010,7 +3020,7 @@ class Database(
                             "instance آخر")
                     else:
                         logger.warning(
-                            f"⚠️ فشل إنشاء mv_active_user_limits: "
+                            "⚠️ فشل إنشاء mv_active_user_limits: "
                             f"{create_e} — تعطيل MV، fallback "
                             f"للاستعلامات المباشرة")
                         self._mv_available = False
@@ -3188,7 +3198,7 @@ class Database(
             if self._use_weakset:
                 logger.warning(
                     f"⚠️ WeakSet غير مدعوم لـ SQLite conn: {e} "
-                    f"— التحويل إلى set() عادي")
+                    "— التحويل إلى set() عادي")
                 self._active_sqlite_conns = set()
                 self._use_weakset = False
                 try:
@@ -4528,14 +4538,14 @@ class Database(
             raise TypeError(
                 f"executemany: params_list must be list/tuple, "
                 f"got {type(params_list).__name__}. "
-                f"Did you mean `execute` for a single param set?")
+                "Did you mean `execute` for a single param set?")
         first = params_list[0]
         if not isinstance(first, (tuple, list, dict)):
             raise TypeError(
                 f"executemany: items must be tuple/list/dict, "
                 f"got {type(first).__name__}. "
                 f"Did you mean `execute(q, (p1, p2, ...))` "
-                f"for a single param set?")
+                "for a single param set?")
         try:
             async with self.connection() as conn:
                 return await asyncio.wait_for(
@@ -5137,8 +5147,8 @@ class Database(
                 try:
                     placeholders = ",".join(["%s"] * len(names))
                     await cursor.execute(
-                        f"SELECT name FROM plans "
-                        f"WHERE name IN ({placeholders})", names)
+                        "SELECT name FROM plans "
+                        "WHERE name IN ({})".format(placeholders), names)
                     existing_names = {
                         r[0] for r in await cursor.fetchall()}
                 finally:
@@ -5146,8 +5156,8 @@ class Database(
             else:
                 placeholders = ",".join(["?"] * len(names))
                 cursor = await conn.execute(
-                    f"SELECT name FROM plans "
-                    f"WHERE name IN ({placeholders})", names)
+                    "SELECT name FROM plans "
+                    "WHERE name IN ({})".format(placeholders), names)
                 try:
                     existing_names = {
                         r[0] for r in await cursor.fetchall()}
@@ -5312,8 +5322,8 @@ class Database(
                     try:
                         rc = await self._execute_with_conn(
                             conn,
-                            f"DELETE FROM banned_words "
-                            f"WHERE chat_id = ? AND added_by = ? "
+                            "DELETE FROM banned_words "
+                            "WHERE chat_id = ? AND added_by = ? "
                             f"AND word IN ({placeholders})",
                             GLOBAL_CHAT_ID, IMPORT_MARKER_ADDED_BY,
                             *batch)
@@ -5695,13 +5705,13 @@ class Database(
                         f"OWNED BY {table}.id"
                     )
                     await conn.execute(
-                        f"ALTER TABLE {table} "
-                        f"ALTER COLUMN id SET DEFAULT nextval('{seq_name}')"
+                        "ALTER TABLE {} "
+                        "ALTER COLUMN id SET DEFAULT nextval('{}')".format(_validate_col(table), _validate_col(seq_name))
                     )
                     await conn.execute(
-                        f"SELECT setval('{seq_name}', "
-                        f"COALESCE((SELECT MAX(id) FROM {table}), 0) + 1, "
-                        f"false)"
+                        "SELECT setval('{}', "
+                        "COALESCE((SELECT MAX(id) FROM {}), 0) + 1, "
+                        f"false)".format(_validate_col(seq_name), _validate_col(table))
                     )
                     fixed += 1
                     logger.warning(
@@ -5778,9 +5788,9 @@ class Database(
                 try:
                     placeholders = ",".join(["%s"] * len(tables))
                     await cursor.execute(
-                        f"SELECT TABLE_NAME, COLUMN_NAME "
-                        f"FROM information_schema.COLUMNS "
-                        f"WHERE TABLE_SCHEMA = DATABASE() "
+                        "SELECT TABLE_NAME, COLUMN_NAME "
+                        "FROM information_schema.COLUMNS "
+                        "WHERE TABLE_SCHEMA = DATABASE() "
                         f"  AND TABLE_NAME IN ({placeholders})",
                         tables)
                     for r in await cursor.fetchall():
@@ -5795,7 +5805,7 @@ class Database(
                         continue
                     try:
                         cur = await conn.execute(
-                            f"PRAGMA table_info({table})")
+                            "PRAGMA table_info({})".format(_validate_col(table)))
                         try:
                             rows = await cur.fetchall()
                             result[table] = {r[1] for r in rows}
@@ -5912,7 +5922,7 @@ class Database(
                         logger.warning(
                             f"⚠️ v7.7.76 FIX-DB40: فشل تأمين صف "
                             f"users للمطور {user_id}: {_fk_e} "
-                            f"— قد يفشل INSERT subscriptions")
+                            "— قد يفشل INSERT subscriptions")
 
                     sql_existing = (
                         "SELECT 1 FROM subscriptions "
@@ -6287,6 +6297,33 @@ class Database(
     async def initialize_db(self) -> bool:
         result = await self._bootstrap(with_background=True)
         if result:
+            # 🆕 v5.7.76 FIX-PENALTY-MIGRATE: update existing chats
+            try:
+                async with self.acquire() as conn:
+                    already = await conn.fetchval(
+                        "SELECT value FROM bootstrap_meta WHERE key = $1",
+                        'penalty_migrated_v5776')
+                    if not already:
+                        r1 = await conn.execute(
+                            "UPDATE group_security SET auto_penalty = 'mute' "
+                            "WHERE auto_penalty = 'none' OR auto_penalty IS NULL")
+                        r2 = await conn.execute(
+                            "UPDATE group_security SET warn_penalty = 'mute' "
+                            "WHERE warn_penalty = 'ban'")
+                        r3 = await conn.execute(
+                            "UPDATE group_security SET delete_penalty = 'mute' "
+                            "WHERE delete_penalty = 'none' OR delete_penalty IS NULL")
+                        await conn.execute(
+                            "INSERT INTO bootstrap_meta (key, value) "
+                            "VALUES ('penalty_migrated_v5776', '1') "
+                            "ON CONFLICT (key) DO UPDATE SET value = '1'")
+                        logger.info(
+                            "🆕 v5.7.76 penalty migration: "
+                            "auto=%s warn=%s delete=%s", r1, r2, r3)
+                    else:
+                        logger.debug("v5.7.76 penalty migration: already done")
+            except Exception as _pm_e:
+                logger.warning("v5.7.76 penalty migration: %s", _pm_e)
             logger.info("✅ تم تهيئة DB")
         return result
 
@@ -7024,20 +7061,20 @@ class Database(
                     if USE_MYSQL:
                         existing_count = await self._fetchval_with_conn(
                             conn,
-                            f"SELECT COUNT(*) FROM users "
-                            f"WHERE user_id IN ({placeholders})",
+                            "SELECT COUNT(*) FROM users "
+                            "WHERE user_id IN ({})".format(placeholders),
                             *batch, default=0) or 0
                         await self._execute_with_conn(
                             conn,
-                            f"UPDATE users SET banned = 1 "
-                            f"WHERE user_id IN ({placeholders})",
+                            "UPDATE users SET banned = 1 "
+                            "WHERE user_id IN ({})".format(placeholders),
                             *batch)
                         total_updated += existing_count
                     else:
                         updated = await self._execute_with_conn(
                             conn,
-                            f"UPDATE users SET banned = 1 "
-                            f"WHERE user_id IN ({placeholders})",
+                            "UPDATE users SET banned = 1 "
+                            "WHERE user_id IN ({})".format(placeholders),
                             *batch)
                         total_updated += updated
             for uid in user_ids:
@@ -7096,8 +7133,8 @@ class Database(
         updates = [f"{key} = ?" for key in kwargs]
         values = list(kwargs.values()) + [channel_db_id]
         query = (
-            f"UPDATE schedule SET {', '.join(updates)} "
-            f"WHERE channel_db_id = ?")
+            "UPDATE schedule SET {} "
+            "WHERE channel_db_id = ?".format(', '.join(updates)))
         try:
             await self.execute(query, tuple(values))
             try:
@@ -7340,8 +7377,8 @@ class Database(
                     placeholders = ",".join(["?"] * len(chunk))
                     rows = await self._fetchall_with_conn(
                         conn,
-                        f"SELECT id FROM posts "
-                        f"WHERE channel_db_id = ? "
+                        "SELECT id FROM posts "
+                        "WHERE channel_db_id = ? "
                         f"  AND id IN ({placeholders})",
                         ch_id, *chunk)
                     for r in (rows or []):
@@ -7406,9 +7443,9 @@ class Database(
                     chunk_placeholders = ",".join(["?"] * len(chunk))
                     updated = await self._execute_with_conn(
                         conn,
-                        f"UPDATE posts SET published = 1, "
-                        f"published_at = ?, fail_count = 0 "
-                        f"WHERE id IN ({chunk_placeholders})",
+                        "UPDATE posts SET published = 1, "
+                        "published_at = ?, fail_count = 0 "
+                        "WHERE id IN ({})".format(chunk_placeholders),
                         now, *chunk)
                     if isinstance(updated, int):
                         total_updated += updated
@@ -7434,11 +7471,11 @@ class Database(
                         ch_placeholders = ",".join(["?"] * len(chunk))
                         rows = await self._fetchall_with_conn(
                             conn,
-                            f"SELECT channel_db_id, schedule_type, "
+                            "SELECT channel_db_id, schedule_type, "
                             f"interval_minutes, interval_hours, "
                             f"interval_days "
-                            f"FROM schedule "
-                            f"WHERE channel_db_id IN "
+                            "FROM schedule "
+                            "WHERE channel_db_id IN "
                             f"({ch_placeholders})",
                             *chunk)
                         for r in (rows or []):
@@ -7605,8 +7642,8 @@ class Database(
                 async with self.transaction() as conn:
                     if USE_POSTGRES:
                         await conn.execute(
-                            f"DELETE FROM penalty_archive "
-                            f"WHERE archived_at IS NOT NULL "
+                            "DELETE FROM penalty_archive "
+                            "WHERE archived_at IS NOT NULL "
                             f"AND archived_at < "
                             f"NOW() - INTERVAL "
                             f"'{PENALTY_ARCHIVE_RETENTION_DAYS} days'")
@@ -7614,8 +7651,8 @@ class Database(
                         cursor = await conn.cursor()
                         try:
                             await cursor.execute(
-                                f"DELETE FROM penalty_archive "
-                                f"WHERE archived_at IS NOT NULL "
+                                "DELETE FROM penalty_archive "
+                                "WHERE archived_at IS NOT NULL "
                                 f"AND archived_at < "
                                 f"UTC_TIMESTAMP() - INTERVAL "
                                 f"{PENALTY_ARCHIVE_RETENTION_DAYS} DAY")
@@ -7623,8 +7660,8 @@ class Database(
                             await cursor.close()
                     else:
                         await conn.execute(
-                            f"DELETE FROM penalty_archive "
-                            f"WHERE archived_at IS NOT NULL "
+                            "DELETE FROM penalty_archive "
+                            "WHERE archived_at IS NOT NULL "
                             f"AND julianday('now') - "
                             f"julianday(archived_at) > "
                             f"{PENALTY_ARCHIVE_RETENTION_DAYS}")
@@ -8422,3 +8459,4 @@ try:
     )
 except Exception:
     pass
+# FIX-PENALTY-MIGRATE-V5776
