@@ -114,6 +114,14 @@ RUN python3 fix_bwm_antiev_v9736.py || echo "fix_bwm_antiev_v9736.py failed"
 # (كان يستورد bot.py وكل السكربتات داخل thread فيقتل/يعلّق العملية عند أي sys.exit أو انسداد)
 RUN python3 fix_files_noimport_v9737.py || echo "fix_files_noimport_v9737.py failed"
 
+# v9.7.38-PG-POOL-HEADROOM: (1) حدّ تجمّع asyncpg بلا أرضية مفروضة —
+# DB_POOL_SIZE أقل من 20 مسموح (موصى به 16 على Aiven max_connections=20)
+# + حماية min<=max، (2) توحيد منطق المنطقة/الكمون في db_diagnostics
+# (نفس قياس RTT كان يُوصف "مسافة جغرافية" في verdict و"لا مشكلة" في
+# bottleneck)، (3) توضيح DB_POOL_SIZE مقابل PG_MAX_CONNECTIONS في
+# pool_health_monitor + قراءة سقف الخادم الفعلي من pg_settings.
+RUN python3 fix_pool_headroom_v9738.py || echo "fix_pool_headroom_v9738.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
