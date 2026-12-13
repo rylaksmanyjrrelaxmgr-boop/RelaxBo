@@ -608,7 +608,7 @@ def _safe_add_column_sql(table: str, col_name: str, col_def: str) -> str:
         raise ValueError(f"unsafe column name in ADD COLUMN: {col_name!r}")
     if not _is_valid_column_def(col_def):
         raise ValueError(f"unsafe column def in ADD COLUMN: {col_def!r}")
-    return f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}"
+    return "ALTER TABLE " + table + " ADD COLUMN " + col_name + " " + col_def
 
 
 def _is_advanced_index(cols: str) -> bool:

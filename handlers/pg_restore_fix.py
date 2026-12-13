@@ -336,13 +336,13 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
                 if not _is_valid_ident(t):
                     continue  # 🆕 تخطي أسماء الجداول غير الآمنة
                 cols = [r[1] for r in con.execute(
-                    f"PRAGMA table_info({_qi(t)})")]
+                    "PRAGMA table_info(" + _qi(t) + ")")]
                 cols = [c for c in cols if _is_valid_ident(c)]
                 if not cols:
                     continue
                 rows = [tuple(r) for r in con.execute(
-                    f"SELECT {', '.join(_qi(c) for c in cols)} "
-                    f"FROM {_qi(t)}")]
+                    "SELECT " + ", ".join(_qi(c) for c in cols) +
+                    " FROM " + _qi(t))]
                 data[t] = (cols, rows)
             return data
         finally:
@@ -393,10 +393,10 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
                     copied[t] = 0
                     continue
                 convs = [_make_converter(pgcols[c]) for c in use_cols]
-                sql = (f"INSERT INTO {_qi(t)} ("
-                      f"{', '.join(_qi(c) for c in use_cols)}) VALUES ("
-                      f"{', '.join('$' + str(i + 1) for i in range(len(use_cols)))})"
-                      )
+                sql = ("INSERT INTO " + _qi(t) + " ("
+                       + ", ".join(_qi(c) for c in use_cols) + ") VALUES ("
+                       + ", ".join("$" + str(i + 1) for i in range(len(use_cols)))
+                       + ")")
                 n = 0
                 for i in range(0, len(rows), _COPY_CHUNK):
                     chunk = rows[i:i + _COPY_CHUNK]
@@ -437,7 +437,7 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
                         if not seq:
                             continue
                         mx = await conn.fetchval(
-                            f"SELECT MAX({_qi(col)}) FROM {_qi(t)}")
+                            "SELECT MAX(" + _qi(col) + ") FROM " + _qi(t))
                         if mx is not None:
                             await conn.execute(
                                 "SELECT setval($1, $2, true)", seq, int(mx))
@@ -450,7 +450,7 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
         for t in common:
             try:
                 pg_n = await conn.fetchval(
-                    f"SELECT COUNT(*) FROM {_qi(t)}")
+                    "SELECT COUNT(*) FROM " + _qi(t))
             except Exception:
                 pg_n = -1
             sq_n = len(data[t][1])

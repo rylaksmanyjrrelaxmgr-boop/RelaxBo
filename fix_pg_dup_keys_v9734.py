@@ -227,7 +227,7 @@ async def _repair_missing_key_constraints_postgres(conn, logger) -> int:
                     idx_n = e["name"]
                     if not _is_valid_index_name(idx_n):
                         continue
-                    await conn.execute(f"DROP INDEX IF EXISTS {idx_n}")
+                    await conn.execute("DROP INDEX IF EXISTS " + idx_n)
                     invalid_dropped += 1
                 except Exception as de:
                     if logger:
@@ -237,38 +237,39 @@ async def _repair_missing_key_constraints_postgres(conn, logger) -> int:
         try:
             # 1) حذف الصفوف المكررة (نُبقي الأحدث: أكبر ctid)
             deleted = await conn.fetchval(
-                f"WITH d AS ("
-                f"  DELETE FROM {table} WHERE ctid IN ("
-                f"    SELECT ctid FROM ("
-                f"      SELECT ctid, ROW_NUMBER() OVER ("
-                f"        PARTITION BY {cols_sql} ORDER BY ctid DESC) rn"
-                f"      FROM {table}"
-                f"    ) x WHERE rn > 1"
-                f"  ) RETURNING 1"
-                f") SELECT COUNT(*) FROM d"
+                ("WITH d AS ("
+                 "  DELETE FROM {t} WHERE ctid IN ("
+                 "    SELECT ctid FROM ("
+                 "      SELECT ctid, ROW_NUMBER() OVER ("
+                 "        PARTITION BY {c} ORDER BY ctid DESC) rn"
+                 "      FROM {t}"
+                 "    ) x WHERE rn > 1"
+                 "  ) RETURNING 1"
+                 ") SELECT COUNT(*) FROM d").format(t=table, c=cols_sql)
             )
             dups_removed += int(deleted or 0)
 
             # 2) PRIMARY KEY يرفض NULL — احذف الصفوف ذات المفتاح الفارغ
             if kind == "PRIMARY KEY":
                 null_del = await conn.fetchval(
-                    f"WITH d AS ("
-                    f"  DELETE FROM {table} WHERE "
-                    + " OR ".join(f"{c} IS NULL" for c in cols) +
-                    f"  RETURNING 1"
-                    f") SELECT COUNT(*) FROM d"
+                    ("WITH d AS ("
+                     "  DELETE FROM {t} WHERE {nulls}"
+                     "  RETURNING 1"
+                     ") SELECT COUNT(*) FROM d").format(
+                        t=table,
+                        nulls=" OR ".join(c + " IS NULL" for c in cols))
                 )
                 dups_removed += int(null_del or 0)
 
             # 3) أضف القيد
             if kind == "PRIMARY KEY":
-                name = f"{table}_pkey"
-                stmt = (f"ALTER TABLE {table} ADD CONSTRAINT {name} "
-                        f"PRIMARY KEY ({cols_sql})")
+                name = table + "_pkey"
+                stmt = ("ALTER TABLE " + table + " ADD CONSTRAINT " + name +
+                        " PRIMARY KEY (" + cols_sql + ")")
             else:
-                name = f"{table}_{'_'.join(cols)}_key"
-                stmt = (f"ALTER TABLE {table} ADD CONSTRAINT {name} "
-                        f"UNIQUE ({cols_sql})")
+                name = table + "_" + "_".join(cols) + "_key"
+                stmt = ("ALTER TABLE " + table + " ADD CONSTRAINT " + name +
+                        " UNIQUE (" + cols_sql + ")")
             await conn.execute(stmt)
             repaired += 1
             if logger:
