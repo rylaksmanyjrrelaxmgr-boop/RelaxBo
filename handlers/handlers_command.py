@@ -1143,11 +1143,8 @@ class CommandHandlers:
 
         _t = time.monotonic()
         try:
-            user_exists = await DB.fetchval(
-                "SELECT 1 FROM users WHERE user_id = ?", (user_id,)
-            )
-            if not user_exists:
-                await DB.register_user(user_id, username, first_name)
+            await DB._ensure_user_exists(
+                user_id, username, first_name, auto_register=True)
         except Exception as e:
             logger.warning(f"register_user check failed: {e}")
             try:
