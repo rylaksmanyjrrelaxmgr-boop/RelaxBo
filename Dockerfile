@@ -107,6 +107,9 @@ RUN python3 fix_pg_dup_keys_v9734.py || echo "fix_pg_dup_keys_v9734.py failed"
 # v9.7.35-UPLOAD-RESTORE: النسخ المرفوعة على PostgreSQL تظهر في قائمة الاستعادة
 RUN python3 fix_pg_upload_v9735.py || echo "fix_pg_upload_v9735.py failed"
 
+# v9.7.36-BWM-ANTIEVASION: سد تجاوزات فلتر الكلمات (تطويل/مسافات-فواصل/تشكيل/ZWS/توحيد الحروف) + سطر BANNED-HIT
+RUN python3 fix_bwm_antiev_v9736.py || echo "fix_bwm_antiev_v9736.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
