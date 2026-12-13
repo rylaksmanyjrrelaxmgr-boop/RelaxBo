@@ -586,6 +586,31 @@ def _is_valid_index_name(name: str) -> bool:
     return bool(re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", name))
 
 
+def _is_valid_column_def(defn: str) -> bool:
+    """تحقق أن تعريف عمود (نوع + DEFAULT) آمن — يمنع حقن SQL عبر col_def."""
+    if not defn or not isinstance(defn, str):
+        return False
+    # يسمح فقط: أحرف، أرقام، مسافات، أقواس، اقتباس مفرد، فاصلة، نقطة،
+    # شرطة، يساوي — يكفي لكل أنواع الأعمدة في *_NEW_COLUMNS.
+    return bool(re.match(r"^[A-Za-z0-9_ \-()'\".,=]+$", defn))
+
+
+def _safe_add_column_sql(table: str, col_name: str, col_def: str) -> str:
+    """يبني عبارة ALTER TABLE ... ADD COLUMN بعد التحقق من المُعرّفات.
+
+    يرفع ValueError إذا كان table أو col_name غير صالحين، أو col_def
+    يحتوي أحرفاً غير آمنة. الاستدعاءات تستخدم table/col_name من ثوابت
+    ثابتة، لكن هذا التحقق يحمي ضد أي تعديل مستقبلي للثوابت.
+    """
+    if not _is_valid_index_name(table):
+        raise ValueError(f"unsafe table name in ADD COLUMN: {table!r}")
+    if not _is_valid_index_name(col_name):
+        raise ValueError(f"unsafe column name in ADD COLUMN: {col_name!r}")
+    if not _is_valid_column_def(col_def):
+        raise ValueError(f"unsafe column def in ADD COLUMN: {col_def!r}")
+    return "ALTER TABLE " + table + " ADD COLUMN " + col_name + " " + col_def
+
+
 def _is_advanced_index(cols: str) -> bool:
     if not cols:
         return False
@@ -2490,6 +2515,226 @@ async def _run_maintenance_mysql(conn, logger):
             logger.warning(f"⚠️ _run_maintenance_mysql: {e}")
         return 0
 
+# ═════════════════════════════════════════════════════════════════════
+# 🆕 v9.7.34-PG-KEY-REPAIR: مواصفات قيود المفاتيح المتوقعة + دالة الإصلاح
+# =====================================================================
+# السبب: قاعدة هُجّرت من SQLite قد تفقد قيود PRIMARY KEY/UNIQUE (مثل
+# group_security.chat_id) فتتراكم صفوف مكررة ويفشل إنشاء group_security_pkey
+# عند الاستعادة (psql: ERROR: could not create unique index "group_security_pkey"
+# DETAIL: Key (chat_id)=(...) is duplicated). الإصلاح هنا يجري في كل إقلاع.
+# ═════════════════════════════════════════════════════════════════════
+
+# (table, kind, columns) — مطابقة لقائمة CREATE TABLE في
+# create_tables_postgres (45 جدولاً). فهرس idx_posts_unique التعبيري
+# مستثنى عمداً (تعبيرات COALESCE لا تُدار هنا).
+PG_KEY_CONSTRAINTS = (
+    ("schema_version", "PRIMARY KEY", ["version"]),
+    ("users", "PRIMARY KEY", ["user_id"]),
+    ("users", "UNIQUE", ["referral_code"]),
+    ("user_channels", "PRIMARY KEY", ["id"]),
+    ("user_channels", "UNIQUE", ["user_id", "channel_id"]),
+    ("posts", "PRIMARY KEY", ["id"]),
+    ("schedule", "PRIMARY KEY", ["channel_db_id"]),
+    ("last_publish", "PRIMARY KEY", ["channel_db_id"]),
+    ("bot_groups", "PRIMARY KEY", ["chat_id"]),
+    ("chat_locks", "PRIMARY KEY", ["chat_id"]),
+    ("user_groups_link", "PRIMARY KEY", ["user_id", "chat_id"]),
+    ("group_admins", "PRIMARY KEY", ["chat_id", "user_id"]),
+    ("hidden_owner_groups", "PRIMARY KEY", ["chat_id", "owner_id"]),
+    ("hidden_admins", "PRIMARY KEY", ["chat_id", "admin_id"]),
+    ("anonymous_admins", "PRIMARY KEY", ["chat_id", "anonymous_id"]),
+    ("group_security", "PRIMARY KEY", ["chat_id"]),
+    ("banned_words", "PRIMARY KEY", ["id"]),
+    ("banned_words", "UNIQUE", ["word", "chat_id"]),
+    ("auto_replies", "PRIMARY KEY", ["chat_id", "keyword"]),
+    ("auto_reply_settings", "PRIMARY KEY", ["chat_id"]),
+    ("support_tickets", "PRIMARY KEY", ["id"]),
+    ("bot_admins", "PRIMARY KEY", ["user_id"]),
+    ("bot_addition_log", "PRIMARY KEY", ["id"]),
+    ("settings", "PRIMARY KEY", ["key"]),
+    ("referrals", "PRIMARY KEY", ["id"]),
+    ("referrals", "UNIQUE", ["referrer_id", "referred_id"]),
+    ("referral_rewards", "PRIMARY KEY", ["user_id"]),
+    ("user_reminder_settings", "PRIMARY KEY", ["user_id"]),
+    ("user_translation", "PRIMARY KEY", ["user_id"]),
+    ("contests", "PRIMARY KEY", ["id"]),
+    ("contest_participants", "PRIMARY KEY", ["id"]),
+    ("contest_participants", "UNIQUE", ["user_id", "contest_id"]),
+    ("contest_winners", "PRIMARY KEY", ["id"]),
+    ("admin_logs", "PRIMARY KEY", ["id"]),
+    ("user_warnings", "PRIMARY KEY", ["user_id", "chat_id"]),
+    ("user_violations", "PRIMARY KEY", ["user_id", "chat_id"]),
+    ("group_rules", "PRIMARY KEY", ["chat_id"]),
+    ("user_messages", "PRIMARY KEY", ["user_id", "chat_id"]),
+    ("scheduled_posts", "PRIMARY KEY", ["id"]),
+    ("sentiment_history", "PRIMARY KEY", ["id"]),
+    ("plans", "PRIMARY KEY", ["id"]),
+    ("plans", "UNIQUE", ["name"]),
+    ("subscriptions", "PRIMARY KEY", ["id"]),
+    ("invoices", "PRIMARY KEY", ["id"]),
+    ("invoices", "UNIQUE", ["number"]),
+    ("payment_logs", "PRIMARY KEY", ["id"]),
+    ("user_penalties", "PRIMARY KEY", ["id"]),
+    ("violation_penalties", "PRIMARY KEY", ["chat_id", "violation_type"]),
+    ("gift_codes", "PRIMARY KEY", ["id"]),
+    ("gift_codes", "UNIQUE", ["code"]),
+    ("user_points", "PRIMARY KEY", ["user_id"]),
+    ("penalty_archive", "PRIMARY KEY", ["id"]),
+    ("auto_blocked_sources", "PRIMARY KEY", ["source_id"]),
+)
+
+
+async def _repair_missing_key_constraints_postgres(conn, logger) -> int:
+    """🆕 v9.7.34-PG-KEY-REPAIR: إعادة بناء قيود PK/UNIQUE المفقودة.
+
+    قواعد هُجّرت من SQLite قد تفقد قيود المفاتيح فتتراكم صفوف مكررة
+    (chat_id واحد بعدة صفوف) ويفشل بناء group_security_pkey عند
+    الاستعادة. يعمل في كل إقلاع (idempotent):
+      1) يجلب الجداول والفهارس الحالية من pg_index.
+      2) لكل قيد مفقود: يحذف الصفوف المكررة (يبقي الأحدث ctid) ثم يضيف
+         القيد. فهرس UNIQUE غير صالح (INVALID) لنفس الأعمدة يُحذف أولاً.
+    يعيد عدد القيود التي أُضيفت.
+    """
+    try:
+        tables = {
+            r["tablename"] for r in await conn.fetch(
+                "SELECT tablename FROM pg_tables "
+                "WHERE schemaname = current_schema()")
+        }
+        if not tables:
+            return 0
+
+        idx_rows = await conn.fetch("""
+            SELECT t.relname AS tbl,
+                   i.indisprimary AS is_pk,
+                   i.indisunique AS is_uniq,
+                   i.indisvalid AS is_valid,
+                   c.relname AS idx_name,
+                   (SELECT string_agg(a.attname, ',' ORDER BY k.ord)
+                      FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
+                      JOIN pg_attribute a
+                        ON a.attrelid = t.oid AND a.attnum = k.attnum
+                   ) AS cols
+            FROM pg_index i
+            JOIN pg_class c ON c.oid = i.indexrelid
+            JOIN pg_class t ON t.oid = i.indrelid
+            JOIN pg_namespace n ON n.oid = t.relnamespace
+            WHERE n.nspname = current_schema()
+        """)
+    except Exception as e:
+        if logger:
+            logger.warning(f"⚠️ v9.7.34 key-repair introspect: {e}")
+        return 0
+
+    existing = {}
+    for r in idx_rows:
+        tbl = r["tbl"]
+        cols = [c.strip() for c in (r["cols"] or "").split(",") if c.strip()]
+        existing.setdefault(tbl, []).append({
+            "is_pk": bool(r["is_pk"]),
+            "is_uniq": bool(r["is_uniq"]),
+            "is_valid": bool(r["is_valid"]),
+            "name": r["idx_name"],
+            "cols": cols,
+        })
+
+    repaired = 0
+    dups_removed = 0
+    invalid_dropped = 0
+
+    for table, kind, cols in PG_KEY_CONSTRAINTS:
+        if table not in tables:
+            continue
+        # 🆕 FIX-SQL-INJECTION: تحقق من المُعرّفات قبل بناء SQL
+        if not _is_valid_index_name(table):
+            if logger:
+                logger.warning(f"⚠️ v9.7.34: skip unsafe table name: {table!r}")
+            continue
+        if not all(_is_valid_index_name(c) for c in cols):
+            if logger:
+                logger.warning(f"⚠️ v9.7.34: skip unsafe cols on {table}: {cols}")
+            continue
+        want = set(cols)
+        matches = [e for e in existing.get(table, [])
+                   if set(e["cols"]) == want
+                   and (e["is_pk"] if kind == "PRIMARY KEY" else e["is_uniq"])]
+
+        if any(e["is_valid"] for e in matches):
+            continue  # القيد موجود وصالح — لا شيء لنفعله
+
+        # فهرس موجود لكنه INVALID → احذفه ثم أضف القيد الصحيح
+        for e in matches:
+            if not e["is_valid"]:
+                try:
+                    idx_n = e["name"]
+                    if not _is_valid_index_name(idx_n):
+                        continue
+                    await conn.execute("DROP INDEX IF EXISTS " + idx_n)
+                    invalid_dropped += 1
+                except Exception as de:
+                    if logger:
+                        logger.debug(f"⚠️ drop invalid {e['name']}: {de}")
+
+        cols_sql = ", ".join(cols)
+        try:
+            # 1) حذف الصفوف المكررة (نُبقي الأحدث: أكبر ctid)
+            deleted = await conn.fetchval(
+                ("WITH d AS ("
+                 "  DELETE FROM {t} WHERE ctid IN ("
+                 "    SELECT ctid FROM ("
+                 "      SELECT ctid, ROW_NUMBER() OVER ("
+                 "        PARTITION BY {c} ORDER BY ctid DESC) rn"
+                 "      FROM {t}"
+                 "    ) x WHERE rn > 1"
+                 "  ) RETURNING 1"
+                 ") SELECT COUNT(*) FROM d").format(t=table, c=cols_sql)
+            )
+            dups_removed += int(deleted or 0)
+
+            # 2) PRIMARY KEY يرفض NULL — احذف الصفوف ذات المفتاح الفارغ
+            if kind == "PRIMARY KEY":
+                null_del = await conn.fetchval(
+                    ("WITH d AS ("
+                     "  DELETE FROM {t} WHERE {nulls}"
+                     "  RETURNING 1"
+                     ") SELECT COUNT(*) FROM d").format(
+                        t=table,
+                        nulls=" OR ".join(c + " IS NULL" for c in cols))
+                )
+                dups_removed += int(null_del or 0)
+
+            # 3) أضف القيد
+            if kind == "PRIMARY KEY":
+                name = table + "_pkey"
+                stmt = ("ALTER TABLE " + table + " ADD CONSTRAINT " + name +
+                        " PRIMARY KEY (" + cols_sql + ")")
+            else:
+                name = table + "_" + "_".join(cols) + "_key"
+                stmt = ("ALTER TABLE " + table + " ADD CONSTRAINT " + name +
+                        " UNIQUE (" + cols_sql + ")")
+            await conn.execute(stmt)
+            repaired += 1
+            if logger:
+                logger.info(
+                    f"🔧 v9.7.34: أُضيف القيد {name} على {table} "
+                    f"(حُذف {int(deleted or 0)} صف مكرر)"
+                )
+        except Exception as e:
+            if logger:
+                logger.warning(
+                    f"⚠️ v9.7.34: فشل قيد {kind} على "
+                    f"{table}({cols_sql}): {e}"
+                )
+
+    if logger and (repaired or dups_removed or invalid_dropped):
+        logger.info(
+            f"✅ v9.7.34 key-repair: قيود أُضيفت={repaired}، "
+            f"صفوف مكررة حُذفت={dups_removed}، "
+            f"فهارس غير صالحة حُذفت={invalid_dropped}"
+        )
+    return repaired
+
+
 
 # =====================================================================
 # Migrations — إضافة أعمدة مفقودة
@@ -2537,9 +2782,8 @@ async def _migrate_missing_columns_sqlite(conn, logger):
         checked += 1
         try:
             await conn.execute(
-                f"ALTER TABLE group_security "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("group_security", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2556,9 +2800,8 @@ async def _migrate_missing_columns_sqlite(conn, logger):
         checked += 1
         try:
             await conn.execute(
-                f"ALTER TABLE contests "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("contests", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2577,9 +2820,8 @@ async def _migrate_missing_columns_sqlite(conn, logger):
         checked += 1
         try:
             await conn.execute(
-                f"ALTER TABLE user_channels "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("user_channels", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2599,9 +2841,8 @@ async def _migrate_missing_columns_sqlite(conn, logger):
         checked += 1
         try:
             await conn.execute(
-                f"ALTER TABLE banned_words "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("banned_words", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2620,9 +2861,8 @@ async def _migrate_missing_columns_sqlite(conn, logger):
         checked += 1
         try:
             await conn.execute(
-                f"ALTER TABLE auto_replies "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("auto_replies", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2668,9 +2908,8 @@ async def _migrate_missing_columns_postgres(conn, logger):
                 continue
 
             await conn.execute(
-                f"ALTER TABLE group_security "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("group_security", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2695,9 +2934,8 @@ async def _migrate_missing_columns_postgres(conn, logger):
                 continue
 
             await conn.execute(
-                f"ALTER TABLE contests "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("contests", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2728,9 +2966,8 @@ async def _migrate_missing_columns_postgres(conn, logger):
                 continue
 
             await conn.execute(
-                f"ALTER TABLE user_channels "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("user_channels", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2758,9 +2995,8 @@ async def _migrate_missing_columns_postgres(conn, logger):
                 continue
 
             await conn.execute(
-                f"ALTER TABLE banned_words "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("banned_words", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2788,9 +3024,8 @@ async def _migrate_missing_columns_postgres(conn, logger):
                 continue
 
             await conn.execute(
-                f"ALTER TABLE auto_replies "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("auto_replies", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2855,9 +3090,8 @@ async def _migrate_missing_columns_mysql(conn, logger):
                 continue
 
             await conn.execute(
-                f"ALTER TABLE group_security "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("group_security", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2892,9 +3126,8 @@ async def _migrate_missing_columns_mysql(conn, logger):
                 continue
 
             await conn.execute(
-                f"ALTER TABLE contests "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("contests", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2935,9 +3168,8 @@ async def _migrate_missing_columns_mysql(conn, logger):
                 continue
 
             await conn.execute(
-                f"ALTER TABLE user_channels "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("user_channels", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -2978,9 +3210,8 @@ async def _migrate_missing_columns_mysql(conn, logger):
                 continue
 
             await conn.execute(
-                f"ALTER TABLE banned_words "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("banned_words", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -3021,9 +3252,8 @@ async def _migrate_missing_columns_mysql(conn, logger):
                 continue
 
             await conn.execute(
-                f"ALTER TABLE auto_replies "
-                f"ADD COLUMN {col_name} {col_def}"
-            )
+                _safe_add_column_sql("auto_replies", col_name, col_def)
+                )
             added += 1
             if logger:
                 logger.info(
@@ -4656,6 +4886,9 @@ async def create_tables_postgres(
 
         await _ensure_auto_blocked_table_postgres(conn, logger)
 
+        # 🆕 v9.7.34-PG-KEY-REPAIR: إصلاح قيود المفاتيح المفقودة (كل إقلاع)
+        await _repair_missing_key_constraints_postgres(conn, logger)
+
         if do_heavy:
             if logger:
                 logger.info(
@@ -5334,6 +5567,9 @@ async def create_tables_postgres(
     """)
 
     await _ensure_auto_blocked_table_postgres(conn, logger)
+
+    # 🆕 v9.7.34-PG-KEY-REPAIR: إصلاح قيود المفاتيح المفقودة (كل إقلاع)
+    await _repair_missing_key_constraints_postgres(conn, logger)
 
     await _migrate_missing_columns_postgres(conn, logger)
     await _drop_deprecated_indexes_postgres(

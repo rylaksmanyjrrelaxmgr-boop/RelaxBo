@@ -81,6 +81,14 @@ def _qi(name: str) -> str:
     return '"' + str(name).replace('"', '""') + '"'
 
 
+def _is_valid_ident(name: str) -> bool:
+    """تحقق أن المُعرّف آمن (أحرف/أرقام/شرطة سفلية فقط) قبل استخدامه في SQL."""
+    if not name or not isinstance(name, str):
+        return False
+    import re as _re
+    return bool(_re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", name))
+
+
 def _find_tool(base_name: str):
     """نفس منطق _find_pg_tool: psql / pg_restore بإصدارات متعددة."""
     for candidate in (base_name,
@@ -310,6 +318,141 @@ def _read_head(path: Path, n: int = 512) -> bytes:
         return f.read(n)
 
 
+# ── 🆕 v9.7.34-DEDUP: مفاتيح dedupe + تنظيف الصفوف المكررة ─────────
+_TAB = chr(9)                     # فاصل الحقول في صيغة COPY النصية
+_NL = chr(10)                     # سطر جديد
+_NULLMARK = chr(92) + "N"         # NULL في صيغة COPY النصية
+_ENDMARK = chr(92) + "."           # نهاية COPY block
+
+
+def _key_specs() -> dict:
+    """🆕 v9.7.34: {table: [[cols...], ...]} — مفاتيح كل جدول المتوقعة
+    (PRIMARY KEY/UNIQUE من database_tables.PG_KEY_CONSTRAINTS)."""
+    try:
+        from database_tables import PG_KEY_CONSTRAINTS
+        specs = {}
+        for table, _kind, cols in PG_KEY_CONSTRAINTS:
+            specs.setdefault(table, []).append(list(cols))
+        return specs
+    except Exception:
+        return {
+            "group_security": [["chat_id"]],
+            "auto_reply_settings": [["chat_id"]],
+            "chat_locks": [["chat_id"]],
+            "group_rules": [["chat_id"]],
+            "bot_groups": [["chat_id"]],
+            "banned_words": [["word", "chat_id"]],
+            "auto_replies": [["chat_id", "keyword"]],
+            "user_groups_link": [["user_id", "chat_id"]],
+            "group_admins": [["chat_id", "user_id"]],
+            "user_warnings": [["user_id", "chat_id"]],
+            "user_violations": [["user_id", "chat_id"]],
+            "violation_penalties": [["chat_id", "violation_type"]],
+        }
+
+
+def _parse_copy_header(line: str):
+    """تفكيك سطر 'COPY public.t (cols...) FROM stdin;' — بلا regex."""
+    s = line.strip()
+    tail = " FROM stdin;"
+    if not (s.startswith("COPY ") and s.endswith(tail)):
+        return None
+    body = s[len("COPY "):-len(tail)].strip()
+    lp = body.find(" (")
+    if lp < 0:
+        return None
+    tbl = body[:lp].strip()
+    if tbl.startswith("public."):
+        tbl = tbl[len("public."):]
+    colspec = body[lp + 1:].strip()
+    if not (colspec.startswith("(") and colspec.endswith(")")):
+        return None
+    cols = [c.strip().strip('"')
+            for c in colspec[1:-1].split(",")]
+    return tbl, cols
+
+
+def _dedupe_rows(rows, colnames, spec_list):
+    """حذف الصفوف المكررة (نُبقي الأخير) لكل مفتاح في spec_list.
+
+    صفوف NULL المفتاح لا تُعتبر مكررة (UNIQUE يسمح بتعددها).
+    يعيد (الصفوف المُبقاة، عدد المحذوفات)."""
+    kept = rows
+    removed = 0
+    for cols in spec_list:
+        try:
+            idxs = [colnames.index(c) for c in cols]
+        except ValueError:
+            continue
+        seen = {}
+        out = []
+        for row in kept:
+            key = []
+            null_key = False
+            for i in idxs:
+                v = row[i] if i < len(row) else None
+                if v is None or v == _NULLMARK:
+                    null_key = True
+                    break
+                key.append(v)
+            if null_key:
+                out.append(row)
+                continue
+            k = tuple(key)
+            if k in seen:
+                out[seen[k]] = None     # الصف الأقدم يُسقط — الأخير يبقى
+                removed += 1
+            seen[k] = len(out)
+            out.append(row)
+        kept = [r for r in out if r is not None]
+    return kept, removed
+
+
+def _dedupe_plain_sql_file(src: Path, dst: Path) -> int:
+    """🆕 v9.7.34-DEDUP: يمر على ملف pg_dump نصي وينظف COPY blocks
+    للجداول ذات مفاتيح (نُبقي الصف الأخير لكل مفتاح).
+    الخطوط الأخرى تُمرَّر كما هي. يعيد عدد الصفوف المحذوفة."""
+    specs = _key_specs()
+    removed_total = 0
+    fin = open(src, "r", encoding="utf-8", errors="surrogateescape")
+    fout = open(dst, "w", encoding="utf-8", errors="surrogateescape")
+    try:
+        table = None
+        colnames = []
+        spec_list = []
+        rows = []
+        for line in fin:
+            if table is None:
+                parsed = _parse_copy_header(line)
+                if parsed and parsed[0] in specs:
+                    table, colnames = parsed
+                    spec_list = specs[table]
+                    rows = []
+                fout.write(line)
+                continue
+            stripped = line.rstrip(_NL)
+            if stripped == _ENDMARK:
+                kept, removed = _dedupe_rows(
+                    rows, colnames, spec_list)
+                removed_total += removed
+                for r in kept:
+                    fout.write(_TAB.join(r) + _NL)
+                fout.write(line)
+                table = None
+                continue
+            rows.append(stripped.split(_TAB))
+    finally:
+        try:
+            fin.close()
+        except Exception:
+            pass
+        try:
+            fout.close()
+        except Exception:
+            pass
+    return removed_total
+
+
 # ═════════════════════════════════════════════════════════
 # 1) استعادة ملف SQLite داخل PostgreSQL (data-only)
 # ═════════════════════════════════════════════════════════
@@ -325,17 +468,38 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
                 "WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
             data = {}
             for t in tables:
+                if not _is_valid_ident(t):
+                    continue  # 🆕 تخطي أسماء الجداول غير الآمنة
                 cols = [r[1] for r in con.execute(
-                    f"PRAGMA table_info({_qi(t)})")]
+                    "PRAGMA table_info(" + _qi(t) + ")")]
+                cols = [c for c in cols if _is_valid_ident(c)]
+                if not cols:
+                    continue
                 rows = [tuple(r) for r in con.execute(
-                    f"SELECT {', '.join(_qi(c) for c in cols)} "
-                    f"FROM {_qi(t)}")]
+                    "SELECT " + ", ".join(_qi(c) for c in cols) +
+                    " FROM " + _qi(t))]
                 data[t] = (cols, rows)
             return data
         finally:
             con.close()
 
     data = await asyncio.to_thread(_load_sqlite)
+
+    # 🆕 v9.7.34-DEDUP: حذف الصفوف المكررة حسب مفاتيح الجداول —
+    # ملفات SQLite القديمة قد تحمل تكرارات (group_security وغيره)
+    # تكسر PRIMARY KEY عند النسخ إلى PostgreSQL.
+    dedup_removed = 0
+    _specs = _key_specs()
+    for _t, (_cols_sql, _rows) in list(data.items()):
+        _spec_list = _specs.get(_t)
+        if not _spec_list or not _rows:
+            continue
+        _kept, _removed = _dedupe_rows(
+            [list(r) for r in _rows], list(_cols_sql), _spec_list)
+        if _removed:
+            data[_t] = (_cols_sql, [tuple(r) for r in _kept])
+            dedup_removed += _removed
+
     conn = None
     try:
         conn = await asyncpg.connect(
@@ -374,15 +538,16 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
             for t in common:
                 cols_sql, rows = data[t]
                 pgcols = pg_cols[t]
-                use_cols = [c for c in cols_sql if c in pgcols]
+                use_cols = [c for c in cols_sql
+                            if c in pgcols and _is_valid_ident(c)]
                 if not use_cols:
                     copied[t] = 0
                     continue
                 convs = [_make_converter(pgcols[c]) for c in use_cols]
-                sql = (f"INSERT INTO {_qi(t)} ("
-                      f"{', '.join(_qi(c) for c in use_cols)}) VALUES ("
-                      f"{', '.join('$' + str(i + 1) for i in range(len(use_cols)))})"
-                      )
+                sql = ("INSERT INTO " + _qi(t) + " ("
+                       + ", ".join(_qi(c) for c in use_cols) + ") VALUES ("
+                       + ", ".join("$" + str(i + 1) for i in range(len(use_cols)))
+                       + ")")
                 n = 0
                 for i in range(0, len(rows), _COPY_CHUNK):
                     chunk = rows[i:i + _COPY_CHUNK]
@@ -412,6 +577,8 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
                         "AND tc.table_schema = current_schema() "
                         "AND tc.table_name = $1", t)]
                     for col in pk_cols:
+                        if not _is_valid_ident(col):
+                            continue
                         dtype = (pg_cols.get(t) or {}).get(col, "")
                         if "int" not in dtype and dtype != "smallint":
                             continue
@@ -421,7 +588,7 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
                         if not seq:
                             continue
                         mx = await conn.fetchval(
-                            f"SELECT MAX({_qi(col)}) FROM {_qi(t)}")
+                            "SELECT MAX(" + _qi(col) + ") FROM " + _qi(t))
                         if mx is not None:
                             await conn.execute(
                                 "SELECT setval($1, $2, true)", seq, int(mx))
@@ -434,7 +601,7 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
         for t in common:
             try:
                 pg_n = await conn.fetchval(
-                    f"SELECT COUNT(*) FROM {_qi(t)}")
+                    "SELECT COUNT(*) FROM " + _qi(t))
             except Exception:
                 pg_n = -1
             sq_n = len(data[t][1])
@@ -444,6 +611,9 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
                       if a != b and b >= 0]
 
         parts = []
+        if dedup_removed:
+            parts.append(
+                f"🧹 صفوف مكررة حُذفت من النسخة: {dedup_removed}")
         parts.append(f"🗂️ الجداول: {len(common)}"
                       + (f" (متخطاة: {len(skipped)})" if skipped else ""))
         parts.append(f"📊 الصفوف: {sum(copied.values())}")
@@ -475,8 +645,39 @@ async def _restore_plain_sql(sql_path: Path, dsn: str) -> dict:
         return _err("psql غير موجود — ثبّت postgresql-client "
                     "(موجود في Dockerfile: postgresql-client-18)",
                     mode="plain_sql")
+
+    # 🆕 v9.7.34-DEDUP: تنظيف الصفوف المكررة داخل COPY blocks أولاً —
+    # نسخ pg_dump لقاعدة هُجّرت من SQLite قد تحمل تكرارات
+    # (group_security وغيره) فيفشل بناء group_security_pkey في psql.
+    tmp_dedup = None
+    target = sql_path
+    removed = 0
+    try:
+        fd, tmp_name = tempfile.mkstemp(prefix="dedup_", suffix=".sql")
+        os.close(fd)
+        tmp_dedup = Path(tmp_name)
+        removed = await asyncio.to_thread(
+            _dedupe_plain_sql_file, sql_path, tmp_dedup)
+        if removed:
+            target = tmp_dedup
+        else:
+            try:
+                tmp_dedup.unlink()
+            except Exception:
+                pass
+            tmp_dedup = None
+    except Exception as e:
+        logger.warning(f"⚠️ dedupe pre-pass: {e} — psql على الملف الأصلي")
+        if tmp_dedup is not None:
+            try:
+                tmp_dedup.unlink()
+            except Exception:
+                pass
+        tmp_dedup = None
+        removed = 0
+
     cmd = [psql, dsn, "-X", "-v", "ON_ERROR_STOP=1",
-           "-f", str(sql_path)]
+           "-f", str(target)]
     proc = await asyncio.create_subprocess_exec(
         *cmd, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE)
@@ -485,13 +686,27 @@ async def _restore_plain_sql(sql_path: Path, dsn: str) -> dict:
             proc.communicate(), timeout=_TOOL_TIMEOUT_SECONDS)
     except asyncio.TimeoutError:
         proc.kill()
+        if tmp_dedup is not None:
+            try:
+                tmp_dedup.unlink()
+            except Exception:
+                pass
         return _err("انتهت مهلة psql", mode="plain_sql")
-    if proc.returncode != 0:
+    ok = proc.returncode == 0
+    if tmp_dedup is not None:
+        try:
+            tmp_dedup.unlink()
+        except Exception:
+            pass
+    if not ok:
         return _err((stderr or b"").decode(errors="replace")[-400:],
                     mode="plain_sql")
+    detail = "📄 استعادة نسخة pg_dump (SQL) عبر psql — نجحت."
+    if removed:
+        detail += f" — حُذف {removed} صف مكرر من النسخة قبل الاستعادة."
     return {"ok": True, "mode": "plain_sql", "tables": [],
             "rows": 0, "verify": None,
-            "detail": "📄 استعادة نسخة pg_dump (SQL) عبر psql — نجحت.",
+            "detail": detail,
             "error": None}
 
 

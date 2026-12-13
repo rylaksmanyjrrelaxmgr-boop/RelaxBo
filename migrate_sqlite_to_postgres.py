@@ -311,7 +311,7 @@ class Migrator:
                 continue
             if self.args.skip and r["name"] in self.args.skip:
                 continue
-            pragmas = self.src.execute(f'PRAGMA table_info("{r["name"]}")').fetchall()
+            pragmas = self.src.execute('PRAGMA table_info("' + r["name"] + '")').fetchall()
             cols, extra, without_rowid = parse_create_table(r["sql"] or "")
             if cols is None:
                 self.warnings.append(f"تعذر تفكيك DDL للجدول {r['name']} — تجاهلته")
@@ -368,14 +368,14 @@ class Migrator:
                 defs.append(line)
             if t.composite_pk:
                 defs.append("PRIMARY KEY (" + ", ".join(q(x) for x in t.composite_pk) + ")")
-            ddl.append(f"CREATE TABLE {q(t.name)} (\n    " + ",\n    ".join(defs) + "\n);")
+            ddl.append("CREATE TABLE " + q(t.name) + " (\n    " + ",\n    ".join(defs) + "\n);")
         return ddl
 
     def create_tables(self):
         cur = self.dst.cursor()
         if self.args.drop:
             for t in reversed(self.tables):
-                cur.execute(f"DROP TABLE IF EXISTS {q(t.name)} CASCADE;")
+                cur.execute("DROP TABLE IF EXISTS " + q(t.name) + " CASCADE;")
         for stmt in self.build_ddl():
             try:
                 cur.execute(stmt)
@@ -442,9 +442,9 @@ class Migrator:
         any_conv = any(c is not None for c in convs)
 
         collist = ", ".join(q(c) for c in use_cols)
-        insert = f"INSERT INTO {q(t.name)} ({collist}) VALUES %s"
+        insert = "INSERT INTO " + q(t.name) + " (" + collist + ") VALUES %s"
 
-        select = f'SELECT {", ".join(q(c) for c in use_cols)} FROM {q(t.name)}'
+        select = "SELECT " + ", ".join(q(c) for c in use_cols) + " FROM " + q(t.name)
         cur_out = self.dst.cursor()
         total = 0
         t0 = time.time()
@@ -513,7 +513,7 @@ class Migrator:
                 cname = f"fk_{t.name}_{i}"
                 try:
                     cur.execute(
-                        f"ALTER TABLE {q(t.name)} ADD CONSTRAINT {q(cname)} {fk};")
+                        "ALTER TABLE " + q(t.name) + " ADD CONSTRAINT " + q(cname) + " " + fk + ";")
                     self.dst.commit()
                     self.stats["fks_ok"] += 1
                 except psycopg2.Error as e:
@@ -537,13 +537,21 @@ class Migrator:
             if not m:
                 continue
             seq = m.group(1)
+            # 🆕 FIX-SQL-INJECTION: تحقق من المُعرّفات قبل بناء SQL
+            if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_.]*", tbl or ""):
+                continue
+            if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", col or ""):
+                continue
+            if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_.]*", seq or ""):
+                continue
             try:
-                cur.execute(f'SELECT COALESCE(MAX({q(col)}), 0) FROM {q(tbl)}')
+                cur.execute("SELECT COALESCE(MAX(" + q(col) + "), 0) FROM " + q(tbl))
                 mx = cur.fetchone()[0]
                 if mx and mx > 0:
-                    cur.execute(f"SELECT setval('{seq}', {int(mx)}, true);")
+                    # parameterized — seq و mx كقيم وليس نصاً مدمجاً
+                    cur.execute("SELECT setval(%s, %s, true)", (seq, int(mx)))
                 else:
-                    cur.execute(f"SELECT setval('{seq}', 1, false);")
+                    cur.execute("SELECT setval(%s, 1, false)", (seq,))
                 self.dst.commit()
                 fixed += 1
             except psycopg2.Error:
@@ -557,12 +565,12 @@ class Migrator:
         all_ok = True
         pg_tables = {t.name for t in self.tables if self.pg_columns_of(t.name)}
         for t in self.tables:
-            s = self.src.execute(f'SELECT COUNT(*) FROM {q(t.name)}').fetchone()[0]
+            s = self.src.execute("SELECT COUNT(*) FROM " + q(t.name)).fetchone()[0]
             if t.name not in pg_tables:
                 lines.append(t.name.ljust(28) + str(s).rjust(10) + "--".rjust(12)
                              + "   غير موجود في الهدف")
                 continue
-            cur.execute(f"SELECT COUNT(*) FROM {q(t.name)}")
+            cur.execute("SELECT COUNT(*) FROM " + q(t.name))
             p = cur.fetchone()[0]
             ok = (s == p)
             all_ok = all_ok and ok
@@ -619,7 +627,7 @@ class Migrator:
             cur = self.dst.cursor()
             for t in self.tables:
                 if self.pg_columns_of(t.name):
-                    cur.execute(f"TRUNCATE TABLE {q(t.name)} CASCADE;")
+                    cur.execute("TRUNCATE TABLE " + q(t.name) + " CASCADE;")
             self.dst.commit()
         for t in self.tables:
             self.copy_table(t)
