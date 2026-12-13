@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-migrate_sqlite_to_postgres.py
-=============================
+migrate_sqlite_to_postgres.py (v1.0.0)
+======================================
 ترحيل نسخة SQLite الاحتياطية إلى PostgreSQL — مبني خصيصاً لمشروع RelaxBo،
 لكنه يعمل مع أي ملف SQLite 3 عام.
 

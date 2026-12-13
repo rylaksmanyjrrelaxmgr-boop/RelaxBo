@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-db_audit_indexes.py — فحص حي للفهارس بين الكود وقاعدة البيانات (v1.0).
+db_audit_indexes.py — فحص حي للفهارس بين الكود وقاعدة البيانات (v1.0.0).
 
 يقارن الفهارس المُعرَّفة في الكود (database_tables.py / database.py /
 database_migrations.py) مع الفهارس الفعلية في قاعدة البيانات الحية،
