@@ -62,6 +62,16 @@ import os
 import re
 from datetime import datetime, timezone, timedelta
 
+# v5.7.32 SQL_INJECTION_FIX: column/table name validation
+import re as _re_sql_fix
+_COL_SQL_FIX_RE = _re_sql_fix.compile(r'^[a-zA-Z_][a-zA-Z0-9_]*$')
+
+def _validate_col(name):
+    if _COL_SQL_FIX_RE.match(str(name)):
+        return name
+    raise ValueError("Invalid column/table name: " + repr(name))
+
+
 # =====================================================================
 # 0. ثوابت
 # =====================================================================
@@ -427,6 +437,9 @@ COMMON_INDEXES = [
      "auto_blocked_sources(hit_count DESC)"),
     ("auto_blocked_sources", "idx_auto_blocked_last_seen",
      "auto_blocked_sources(last_seen DESC)"),
+
+    ("auto_reply_settings", "idx_auto_reply_settings_chat",
+     "auto_reply_settings(chat_id)"),
 
     # ─── group_security (2) ───
     # 🆕 v7.9.16: idx_group_security_chat أُعيد كـ PRIMARY لأن كل
@@ -1104,8 +1117,8 @@ async def _dehypertable_one_postgres(
         # فك ضغط chunks (إن كانت مضغوطة)
         try:
             await conn.execute(
-                f"SELECT decompress_chunk(c, true) "
-                f"FROM show_chunks('{table}') c"
+                "SELECT decompress_chunk(c, true) "
+                "FROM show_chunks('{}') c".format(_validate_col(table))
             )
         except Exception as _de:
             if logger:
@@ -1113,19 +1126,19 @@ async def _dehypertable_one_postgres(
 
         # نسخ ونقل داخل transaction واحد
         async with conn.transaction():
-            await conn.execute(f"DROP TABLE IF EXISTS {tmp}")
+            await conn.execute("DROP TABLE IF EXISTS {}".format(_validate_col(tmp)))
             await conn.execute(
-                f"CREATE TABLE {tmp} (LIKE {table} INCLUDING ALL)"
+                "CREATE TABLE {} (LIKE {} INCLUDING ALL)".format(_validate_col(tmp), _validate_col(table))
             )
             await conn.execute(
-                f"INSERT INTO {tmp} SELECT * FROM {table}"
+                "INSERT INTO {} SELECT * FROM {}".format(_validate_col(tmp), _validate_col(table))
             )
 
             orig = await conn.fetchval(
-                f"SELECT COUNT(*) FROM {table}"
+                "SELECT COUNT(*) FROM {}".format(_validate_col(table))
             )
             new = await conn.fetchval(
-                f"SELECT COUNT(*) FROM {tmp}"
+                "SELECT COUNT(*) FROM {}".format(_validate_col(tmp))
             )
 
             if int(orig or 0) != int(new or 0):
@@ -1133,9 +1146,9 @@ async def _dehypertable_one_postgres(
                     f"row count mismatch: orig={orig}, new={new}"
                 )
 
-            await conn.execute(f"DROP TABLE {table} CASCADE")
+            await conn.execute("DROP TABLE {} CASCADE".format(_validate_col(table)))
             await conn.execute(
-                f"ALTER TABLE {tmp} RENAME TO {table}"
+                "ALTER TABLE {} RENAME TO {}".format(_validate_col(tmp), _validate_col(table))
             )
 
         # ════════════════════════════════════════════════════════════════
@@ -1176,14 +1189,14 @@ async def _dehypertable_one_postgres(
                     f"OWNED BY {table}.id"
                 )
                 await conn.execute(
-                    f"ALTER TABLE {table} "
-                    f"ALTER COLUMN id SET DEFAULT "
-                    f"nextval('{seq_name}')"
+                    "ALTER TABLE {} "
+                    "ALTER COLUMN id SET DEFAULT "
+                    "nextval('{}')".format(_validate_col(table), _validate_col(seq_name))
                 )
                 await conn.execute(
-                    f"SELECT setval('{seq_name}', "
-                    f"COALESCE((SELECT MAX(id) FROM {table}), 0) + 1, "
-                    f"false)"
+                    "SELECT setval('{}', "
+                    "COALESCE((SELECT MAX(id) FROM {}), 0) + 1, "
+                    f"false)".format(_validate_col(seq_name), _validate_col(table))
                 )
                 if logger:
                     logger.warning(
@@ -1209,7 +1222,7 @@ async def _dehypertable_one_postgres(
         if logger:
             logger.error(f"❌ DEHYPERTABLE {table}: {e}")
         try:
-            await conn.execute(f"DROP TABLE IF EXISTS {tmp}")
+            await conn.execute("DROP TABLE IF EXISTS {}".format(_validate_col(tmp)))
         except Exception:
             pass
         return False
@@ -1752,7 +1765,7 @@ async def _cleanup_old_admin_logs_mysql(conn, logger):
             try:
                 await cursor.execute(
                     "DELETE FROM admin_logs "
-                    f"ORDER BY id ASC "
+                    "ORDER BY id ASC "
                     f"LIMIT {to_delete}"
                 )
                 deleted = cursor.rowcount or 0
@@ -1814,12 +1827,12 @@ async def _tune_autovacuum_postgres(conn, logger):
             continue
         try:
             await conn.execute(
-                f"ALTER TABLE {tbl} SET ("
-                f"autovacuum_vacuum_scale_factor = 0.05, "
-                f"autovacuum_vacuum_threshold = 10, "
-                f"autovacuum_analyze_scale_factor = 0.02, "
-                f"autovacuum_analyze_threshold = 10"
-                f")"
+                "ALTER TABLE {} SET ("
+                "autovacuum_vacuum_scale_factor = 0.05, "
+                "autovacuum_vacuum_threshold = 10, "
+                "autovacuum_analyze_scale_factor = 0.02, "
+                "autovacuum_analyze_threshold = 10"
+                f")".format(_validate_col(tbl))
             )
             tuned += 1
         except Exception as e:
@@ -1835,12 +1848,12 @@ async def _tune_autovacuum_postgres(conn, logger):
             continue
         try:
             await conn.execute(
-                f"ALTER TABLE {tbl} SET ("
-                f"autovacuum_vacuum_scale_factor = 0.1, "
-                f"autovacuum_vacuum_threshold = 50, "
-                f"autovacuum_analyze_scale_factor = 0.05, "
-                f"autovacuum_analyze_threshold = 50"
-                f")"
+                "ALTER TABLE {} SET ("
+                "autovacuum_vacuum_scale_factor = 0.1, "
+                "autovacuum_vacuum_threshold = 50, "
+                "autovacuum_analyze_scale_factor = 0.05, "
+                "autovacuum_analyze_threshold = 50"
+                f")".format(_validate_col(tbl))
             )
             tuned += 1
         except Exception as e:
@@ -1865,8 +1878,8 @@ async def _ensure_all_indexes_exist_sqlite(conn, logger):
         all_names = [n for _, n, _ in COMMON_INDEXES]
         placeholders = ",".join(["?"] * len(all_names))
         cursor = await conn.execute(
-            f"SELECT name FROM sqlite_master "
-            f"WHERE type='index' AND name IN ({placeholders})",
+            "SELECT name FROM sqlite_master "
+            "WHERE type='index' AND name IN ({})".format(placeholders),
             tuple(all_names),
         )
         try:
@@ -2026,7 +2039,7 @@ async def _quick_analyze_postgres(conn, logger):
             if not _is_valid_index_name(tbl):
                 continue
             try:
-                await conn.execute(f"ANALYZE {tbl}")
+                await conn.execute("ANALYZE {}".format(_validate_col(tbl)))
                 done += 1
             except Exception as e:
                 if logger:
@@ -2278,8 +2291,8 @@ async def _run_maintenance_postgres(
                         skipped_busy += 1
                         if logger:
                             logger.debug(
-                                f"⏩ FIX-C12d: تخطي VACUUM {tbl} "
-                                f"(استعلام نشط)"
+                                "⏩ FIX-C12d: تخطي VACUUM {} "
+                                f"(استعلام نشط)".format(_validate_col(tbl))
                             )
                         continue
                 except Exception:
@@ -2298,12 +2311,12 @@ async def _run_maintenance_postgres(
 
             try:
                 if in_transaction:
-                    await conn.execute(f'ANALYZE "{tbl}"')
+                    await conn.execute('ANALYZE "{}"'.format(_validate_col(tbl)))
                     analyzed += 1
                 elif is_mv:
                     if pg_version >= 14:
                         try:
-                            await conn.execute(f'VACUUM "{tbl}"')
+                            await conn.execute('VACUUM "{}"'.format(_validate_col(tbl)))
                             done += 1
                         except Exception as _ve:
                             if logger:
@@ -2311,7 +2324,7 @@ async def _run_maintenance_postgres(
                                     f"⚠️ VACUUM MV {tbl}: {_ve}"
                                 )
                     try:
-                        await conn.execute(f'ANALYZE "{tbl}"')
+                        await conn.execute('ANALYZE "{}"'.format(_validate_col(tbl)))
                         analyzed += 1
                     except Exception as _ae:
                         if logger:
@@ -2320,7 +2333,7 @@ async def _run_maintenance_postgres(
                             )
                 else:
                     await conn.execute(
-                        f"VACUUM (ANALYZE, SKIP_LOCKED) {tbl}"
+                        "VACUUM (ANALYZE, SKIP_LOCKED) {}".format(_validate_col(tbl))
                     )
                     done += 1
             except Exception as e:
@@ -2476,7 +2489,7 @@ async def _run_maintenance_mysql(conn, logger):
             if not _is_valid_index_name(tbl):
                 continue
             try:
-                await conn.execute(f"ANALYZE TABLE `{tbl}`")
+                await conn.execute("ANALYZE TABLE `{}`".format(_validate_col(tbl)))
                 done += 1
             except Exception as e:
                 if logger:
@@ -2826,7 +2839,7 @@ async def _migrate_missing_columns_sqlite(conn, logger):
             if logger:
                 logger.info(
                     f"✅ SQLite: أُضيف عمود {col_name} "
-                    f"(user_channels — Soft Delete)"
+                    "(user_channels — Soft Delete)"
                 )
         except Exception as e:
             err = str(e).lower()
@@ -2972,7 +2985,7 @@ async def _migrate_missing_columns_postgres(conn, logger):
             if logger:
                 logger.info(
                     f"✅ PG: أُضيف عمود {col_name} "
-                    f"(user_channels — Soft Delete)"
+                    "(user_channels — Soft Delete)"
                 )
         except Exception as e:
             if logger:
@@ -3174,7 +3187,7 @@ async def _migrate_missing_columns_mysql(conn, logger):
             if logger:
                 logger.info(
                     f"✅ MySQL: أُضيف عمود {col_name} "
-                    f"(user_channels — Soft Delete)"
+                    "(user_channels — Soft Delete)"
                 )
         except Exception as e:
             if logger:
@@ -3362,8 +3375,8 @@ async def _cleanup_stale_links_sqlite(conn, logger):
     try:
         placeholders = ",".join(["?"] * len(CLEANUP_ANONYMOUS_BOT_IDS))
         cursor = await conn.execute(
-            f"DELETE FROM anonymous_admins "
-            f"WHERE anonymous_id IN ({placeholders})",
+            "DELETE FROM anonymous_admins "
+            "WHERE anonymous_id IN ({})".format(placeholders),
             CLEANUP_ANONYMOUS_BOT_IDS,
         )
         try:
@@ -3448,8 +3461,8 @@ async def _cleanup_stale_links_mysql(conn, logger):
         try:
             placeholders = ",".join(["%s"] * len(CLEANUP_ANONYMOUS_BOT_IDS))
             await cursor.execute(
-                f"DELETE FROM anonymous_admins "
-                f"WHERE anonymous_id IN ({placeholders})",
+                "DELETE FROM anonymous_admins "
+                "WHERE anonymous_id IN ({})".format(placeholders),
                 CLEANUP_ANONYMOUS_BOT_IDS,
             )
             cleaned_anon = cursor.rowcount or 0
@@ -3479,8 +3492,8 @@ async def _verify_critical_indexes_sqlite(conn, logger):
     try:
         placeholders = ",".join(["?"] * len(CRITICAL_INDEX_NAMES))
         cursor = await conn.execute(
-            f"SELECT name FROM sqlite_master "
-            f"WHERE type='index' AND name IN ({placeholders})",
+            "SELECT name FROM sqlite_master "
+            "WHERE type='index' AND name IN ({})".format(placeholders),
             tuple(CRITICAL_INDEX_NAMES),
         )
         try:
@@ -3623,9 +3636,9 @@ async def _fetch_existing_indexes_mysql(conn, tables):
         cursor = await conn.cursor()
         placeholders = ",".join(["%s"] * len(tables))
         await cursor.execute(
-            f"SELECT DISTINCT TABLE_NAME, INDEX_NAME "
-            f"FROM information_schema.statistics "
-            f"WHERE TABLE_SCHEMA = DATABASE() "
+            "SELECT DISTINCT TABLE_NAME, INDEX_NAME "
+            "FROM information_schema.statistics "
+            "WHERE TABLE_SCHEMA = DATABASE() "
             f"AND TABLE_NAME IN ({placeholders})",
             tuple(tables),
         )
@@ -3641,7 +3654,7 @@ async def _fetch_existing_indexes_mysql(conn, tables):
             try:
                 cursor = await conn.cursor()
                 try:
-                    await cursor.execute(f"SHOW INDEX FROM `{table}`")
+                    await cursor.execute("SHOW INDEX FROM `{}`".format(_validate_col(table)))
                     rows = await cursor.fetchall()
                     for r in rows:
                         existing.add((table, r[2]))
@@ -3726,8 +3739,8 @@ async def _ensure_index_definitions_match_sqlite(conn, logger):
             return
         placeholders = ",".join(["?"] * len(names))
         cursor = await conn.execute(
-            f"SELECT name, sql FROM sqlite_master "
-            f"WHERE type='index' AND name IN ({placeholders})",
+            "SELECT name, sql FROM sqlite_master "
+            "WHERE type='index' AND name IN ({})".format(placeholders),
             tuple(names),
         )
         try:
@@ -3789,7 +3802,7 @@ async def _ensure_index_definitions_match_mysql(conn, logger):
             try:
                 cursor = await conn.cursor()
                 try:
-                    await cursor.execute(f"SHOW INDEX FROM `{table}`")
+                    await cursor.execute("SHOW INDEX FROM `{}`".format(_validate_col(table)))
                     rows = await cursor.fetchall()
                 finally:
                     try:
@@ -3889,8 +3902,8 @@ async def _drop_deprecated_indexes_sqlite(conn, logger):
     try:
         placeholders = ",".join(["?"] * len(DEPRECATED_INDEXES))
         cursor = await conn.execute(
-            f"SELECT name FROM sqlite_master "
-            f"WHERE type='index' AND name IN ({placeholders})",
+            "SELECT name FROM sqlite_master "
+            "WHERE type='index' AND name IN ({})".format(placeholders),
             tuple(DEPRECATED_INDEXES),
         )
         try:
@@ -6408,8 +6421,8 @@ try:
         f"FIX-BROKEN-HYPERTABLES=on (dehypertable 4 tables)",
         f"FIX-IDX-AR-USAGE=on (removed)",
         f"FIX-REDUNDANT-INDEXES=on (removed 21)",
-        f"FIX-MV-ANALYZE-1/2/3=✅",
-        f"FIX-DSS-CREATE delete_spam_score-added=✅",
+        "FIX-MV-ANALYZE-1/2/3=✅",
+        "FIX-DSS-CREATE delete_spam_score-added=✅",
         f"FIX-TEXT-HASH-DEFAULT text_hash-DEFAULT-''=✅",
         f"FIX-WELCOME-DEFAULTS welcome/goodbye-DEFAULT-''=✅",
         f"FIX-SW-1 escape-sequences-fixed=✅",

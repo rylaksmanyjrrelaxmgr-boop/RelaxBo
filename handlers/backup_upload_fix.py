@@ -301,8 +301,17 @@ async def handle_wait_backup_file(update, context) -> None:
                 pass
             return
         dest = PATHS.BACKUPS / f"backup_upload_{ts}.db"
+    elif db_type == "postgres":
+        # 🆕 v9.7.35-UPLOAD-RESTORE: الاستعادة على PostgreSQL مدعومة
+        # الآن من داخل البوت (v9.7.33: زر الاستعادة؛ v9.7.34: dedup
+        # قبل psql + إصلاح قيود PK/UNIQUE عند الإقلاع) — لذا نحفظ
+        # المرفوع باسم backup_upload_<ts>.db ليظهر فوراً في قائمة
+        # النسخ الاحتياطية (glob backup_*.db) ويُستعاد بضغطة زر مع
+        # تنظيف التكرارات تلقائياً. صيغ الملفات كلها مقبولة لأن
+        # restore_backup_to_postgres يكشف النوع من التوقيع لا من الامتداد.
+        dest = PATHS.BACKUPS / f"backup_upload_{ts}.db"
     else:
-        # postgres/mysql: الاستعادة يدوية — نحفظ بالاسم الأصلي
+        # mysql: الاستعادة يدوية — نحفظ بالاسم الأصلي
         orig = re.sub(
             r"[^A-Za-z0-9._-]", "_",
             (doc.file_name or "backup"))[:60] or "backup"
@@ -370,7 +379,7 @@ async def handle_wait_backup_file(update, context) -> None:
                 callback_data="admin_show_backups")]])
     except Exception:
         kb = None
-    if db_type == "sqlite":
+    if db_type in ("sqlite", "postgres"):
         text = _fmt_safe(
             await _t(
                 'upload_backup_saved', lang,

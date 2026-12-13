@@ -179,6 +179,16 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+# v5.7.32 SQL_INJECTION_FIX: column/table name validation
+import re as _re_sql_fix
+_COL_SQL_FIX_RE = _re_sql_fix.compile(r'^[a-zA-Z_][a-zA-Z0-9_]*$')
+
+def _validate_col(name):
+    if _COL_SQL_FIX_RE.match(str(name)):
+        return name
+    raise ValueError("Invalid column/table name: " + repr(name))
+
+
 # =====================================================================
 # 1) كشف نوع قاعدة البيانات (نفس database.py)
 # =====================================================================
@@ -708,7 +718,7 @@ class RefactorMixin:
                 or "there is no" in err_str
             ):
                 logger.warning(
-                    f"⚠️ v1.2.2: ON CONFLICT (id) غير مدعوم — "
+                    "⚠️ v1.2.2: ON CONFLICT (id) غير مدعوم — "
                     f"fallback لمسار 2-round-trips: {_cte_e}"
                 )
                 return await self._expire_penalties_pg_fallback(
@@ -756,7 +766,7 @@ class RefactorMixin:
         except Exception as _lock_e:
             # حتى FOR UPDATE قد يفشل — نستخدم SELECT بسيط
             logger.warning(
-                f"⚠️ v1.2.2: FOR UPDATE فشل — SELECT بسيط: "
+                "⚠️ v1.2.2: FOR UPDATE فشل — SELECT بسيط: "
                 f"{_lock_e}"
             )
             ids_rows = await self._fetchall_with_conn(
@@ -873,24 +883,24 @@ class RefactorMixin:
         # ✅ PERF-6 + FIX-R2-3: INSERT IGNORE (idempotent) قبل UPDATE
         await self._execute_with_conn(
             conn,
-            f"INSERT IGNORE INTO penalty_archive "
+            "INSERT IGNORE INTO penalty_archive "
             f"(id, user_id, chat_id, penalty_type, "
             f" duration, start_time, end_time, "
             f" reason, issued_by, status, "
             f" created_at, archived_at) "
-            f"SELECT id, user_id, chat_id, penalty_type, "
+            "SELECT id, user_id, chat_id, penalty_type, "
             f"       duration, start_time, end_time, "
             f"       reason, issued_by, 'expired', "
             f"       created_at, UTC_TIMESTAMP() "
-            f"FROM user_penalties "
-            f"WHERE id IN ({placeholders})",
+            "FROM user_penalties "
+            "WHERE id IN ({})".format(placeholders),
             *id_list,
         )
         batch_expired = await self._execute_with_conn(
             conn,
-            f"UPDATE user_penalties "
-            f"SET status = 'expired' "
-            f"WHERE id IN ({placeholders})",
+            "UPDATE user_penalties "
+            "SET status = 'expired' "
+            "WHERE id IN ({})".format(placeholders),
             *id_list,
         ) or 0
 
@@ -935,24 +945,24 @@ class RefactorMixin:
         # ✅ PERF-7 + FIX-R2-3: INSERT OR IGNORE (idempotent) قبل UPDATE
         await self._execute_with_conn(
             conn,
-            f"INSERT OR IGNORE INTO penalty_archive "
+            "INSERT OR IGNORE INTO penalty_archive "
             f"(id, user_id, chat_id, penalty_type, "
             f" duration, start_time, end_time, "
             f" reason, issued_by, status, "
             f" created_at, archived_at) "
-            f"SELECT id, user_id, chat_id, penalty_type, "
+            "SELECT id, user_id, chat_id, penalty_type, "
             f"       duration, start_time, end_time, "
             f"       reason, issued_by, 'expired', "
             f"       created_at, datetime('now') "
-            f"FROM user_penalties "
-            f"WHERE id IN ({placeholders})",
+            "FROM user_penalties "
+            "WHERE id IN ({})".format(placeholders),
             *id_list,
         )
         batch_expired = await self._execute_with_conn(
             conn,
-            f"UPDATE user_penalties "
-            f"SET status = 'expired' "
-            f"WHERE id IN ({placeholders})",
+            "UPDATE user_penalties "
+            "SET status = 'expired' "
+            "WHERE id IN ({})".format(placeholders),
             *id_list,
         ) or 0
 
@@ -985,9 +995,9 @@ class RefactorMixin:
         flat_params = [p for pair in pairs for p in pair]
 
         rows = await conn.fetch(
-            f"SELECT table_name, column_name, data_type "
-            f"FROM information_schema.columns "
-            f"WHERE table_schema = current_schema() "
+            "SELECT table_name, column_name, data_type "
+            "FROM information_schema.columns "
+            "WHERE table_schema = current_schema() "
             f"AND ({conditions})",
             *flat_params,
         )
@@ -1007,8 +1017,8 @@ class RefactorMixin:
             if row_l in ("integer", "int", "smallint", "smallserial"):
                 try:
                     await conn.execute(
-                        f'ALTER TABLE "{table}" '
-                        f'ALTER COLUMN "{col}" TYPE BIGINT'
+                        'ALTER TABLE "{}" '
+                        f'ALTER COLUMN "{col}" TYPE BIGINT'.format(_validate_col(table))
                     )
                     logger.info(
                         f"🔧 تحويل {table}.{col}: "
@@ -1058,11 +1068,11 @@ class RefactorMixin:
         cursor = await conn.cursor()
         try:
             await cursor.execute(
-                f"SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, "
+                "SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, "
                 f"IS_NULLABLE, COLUMN_DEFAULT, COLUMN_KEY, "
                 f"COLUMN_TYPE, COLUMN_COMMENT, EXTRA "
-                f"FROM information_schema.COLUMNS "
-                f"WHERE TABLE_SCHEMA = DATABASE() "
+                "FROM information_schema.COLUMNS "
+                "WHERE TABLE_SCHEMA = DATABASE() "
                 f"AND ({conditions})",
                 tuple(flat_params),
             )
@@ -1134,12 +1144,12 @@ class RefactorMixin:
                 cursor2 = await conn.cursor()
                 try:
                     await cursor2.execute(
-                        f"ALTER TABLE `{table}` "
+                        "ALTER TABLE `{}` "
                         f"MODIFY COLUMN `{col}` "
                         f"BIGINT{type_modifiers} {null_clause}"
                         f"{default_clause}"
                         f"{extra_clause}"
-                        f"{comment_clause}"
+                        f"{comment_clause}".format(_validate_col(table))
                     )
                     logger.info(
                         f"🔧 تحويل {table}.{col}: "

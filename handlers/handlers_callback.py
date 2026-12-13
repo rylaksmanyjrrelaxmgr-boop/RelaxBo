@@ -153,6 +153,11 @@ logger = logging.getLogger(__name__)
 _BACKUP_TIMEOUT_SECONDS = float(
     getattr(CONFIG, 'BACKUP_TIMEOUT_SECONDS', 300.0))
 
+# 🆕 v9.7.33-PG-RESTORE: استعادة النسخ على PostgreSQL من داخل البوت
+# (قفل يمنع استعادتين متوازيتين + مهلة تنفيذ 15 دقيقة)
+_PG_RESTORE_LOCK = asyncio.Lock()
+_PG_RESTORE_TIMEOUT_SECONDS = 900.0
+
 try:
     from .handlers_callback_base import (
         _ANALYTICS_ALIASES, CONTEST_DURATIONS, MAX_CAPTION_LENGTH,
@@ -896,32 +901,32 @@ async def _read_posts_count_from_db(hours: int = 24) -> Optional[int]:
         # السقوط على fallback `published = 1` الذي يعمل على كل DBs.
         # `published = 1` يعمل على PG/MySQL/SQLite بنفس النتيجة.
         variants = [
-            f"SELECT COUNT(*) AS n FROM posts "
-            f"WHERE published = 1 "
+            "SELECT COUNT(*) AS n FROM posts "
+            "WHERE published = 1 "
             f"AND created_at > NOW() - INTERVAL '{h} hours'",
-            f"SELECT COUNT(*) AS n FROM posts "
-            f"WHERE published_at IS NOT NULL "
+            "SELECT COUNT(*) AS n FROM posts "
+            "WHERE published_at IS NOT NULL "
             f"AND published_at > NOW() - INTERVAL '{h} hours'",
-            f"SELECT COUNT(*) AS n FROM posts "
-            f"WHERE sent_at IS NOT NULL "
+            "SELECT COUNT(*) AS n FROM posts "
+            "WHERE sent_at IS NOT NULL "
             f"AND sent_at > NOW() - INTERVAL '{h} hours'",
         ]
     elif db_type == "mysql":
         variants = [
-            f"SELECT COUNT(*) AS n FROM posts "
-            f"WHERE published = 1 "
+            "SELECT COUNT(*) AS n FROM posts "
+            "WHERE published = 1 "
             f"AND created_at > NOW() - INTERVAL {h} HOUR",
-            f"SELECT COUNT(*) AS n FROM posts "
-            f"WHERE published_at IS NOT NULL "
+            "SELECT COUNT(*) AS n FROM posts "
+            "WHERE published_at IS NOT NULL "
             f"AND published_at > NOW() - INTERVAL {h} HOUR",
         ]
     else:
         variants = [
-            f"SELECT COUNT(*) AS n FROM posts "
-            f"WHERE published = 1 "
+            "SELECT COUNT(*) AS n FROM posts "
+            "WHERE published = 1 "
             f"AND created_at > datetime('now', '-{h} hours')",
-            f"SELECT COUNT(*) AS n FROM posts "
-            f"WHERE published_at IS NOT NULL "
+            "SELECT COUNT(*) AS n FROM posts "
+            "WHERE published_at IS NOT NULL "
             f"AND published_at > datetime('now', '-{h} hours')",
         ]
     for sql in variants:
@@ -941,7 +946,7 @@ async def _read_posts_count_from_db(hours: int = 24) -> Optional[int]:
                 continue
         except Exception as _e:
             logger.debug(
-                f"_read_posts_count_from_db variant failed "
+                "_read_posts_count_from_db variant failed "
                 f"({db_type}): {_e}")
             continue
     return None
@@ -3587,7 +3592,7 @@ class CallbackHandlers:
                 f"📞 إجمالي Callbacks: "
                 f"<b>{snap.get('callbacks_total', 0)}</b>\n"
                 f"❌ فشل: <b>{snap.get('callbacks_failed', 0)}</b>\n"
-                f"⚠️ Rate-limited: "
+                "⚠️ Rate-limited: "
                 f"<b>{snap.get('callbacks_rate_limited', 0)}</b>\n\n"
                 "⏱️ <b>زمن الاستجابة:</b>\n"
                 f"   🟢 &lt;100ms: {lat.get('<100ms', 0)}\n"
@@ -3605,7 +3610,7 @@ class CallbackHandlers:
                 f"failed=<b>{snap.get('publishes_failed', 0)}</b>\n"
                 f"   ⛔ Forbidden: "
                 f"<b>{snap.get('publishes_forbidden', 0)}</b>\n"
-                f"   ⚠️ Rate-limited: "
+                "   ⚠️ Rate-limited: "
                 f"<b>{snap.get('publishes_rate_limited', 0)}</b>\n\n"
                 "🏓 <b>Ping (bot.py):</b>\n"
                 f"   📊 count: <b>{bot_pings_total}</b>\n"
@@ -3767,7 +3772,7 @@ class CallbackHandlers:
                 try:
                     def _cleanup_old_backups() -> int:
                         backups = sorted(
-                            PATHS.BACKUPS.glob("backup_*.db"),
+                            PATHS.BACKUPS.glob("backup_*"),
                             key=lambda x: x.stat().st_mtime,
                             reverse=True)
                         removed = 0
@@ -3825,14 +3830,136 @@ class CallbackHandlers:
             except Exception: pass
 
     @staticmethod
+    async def _do_pg_restore(context, user_id, lang, backup_file):
+        '''
+        🆕 v9.7.33-PG-RESTORE — استعادة نسخة على PostgreSQL من البوت.
+
+        المسارات (تُكتشف تلقائياً في pg_restore_fix):
+          - SQLite .db → استعادة data-only داخل معاملة واحدة
+            (TRUNCATE + نسخ + إصلاح sequences + تحقق أعداد الصفوف).
+          - pg_dump نصي / مضغوط (.dump/.sql/.gz) → psql -f.
+          - pg_dump بصيغة custom (PGDMP) → pg_restore.
+        الترتيب: نسخة أمان (best-effort) → إغلاق اتصالات البوت →
+        الاستعادة → إعادة الاتصال (إياً كانت النتيجة) → التقرير.
+        '''
+        if _PG_RESTORE_LOCK.locked():
+            try:
+                await safe_send(context.bot, user_id,
+                    await _trans('restore_pg_busy', lang,
+                        "⚠️ استعادة أخرى قيد التنفيذ — انتظر انتهاءها."))
+            except Exception: pass
+            return
+        async with _PG_RESTORE_LOCK:
+            db_closed = False
+            result = {'ok': False, 'error': 'لم تبدأ الاستعادة'}
+            try:
+                # 0) نسخة أمان قبل الاستعادة (best-effort pg_dump)
+                try:
+                    _pre = (PATHS.BACKUPS /
+                        f"pre_restore_"
+                        f"{TimeUtils.mecca_now().strftime('%Y%m%d_%H%M%S')}.dump")
+                    if await DB.backup_database(_pre, compress=True):
+                        logger.info(
+                            f"🛡️ نسخة أمان قبل الاستعادة: {_pre.name}")
+                except Exception as _be:
+                    logger.warning(f"pre-restore safety backup: {_be}")
+                # 1) إغلاق اتصالات البوت أثناء الاستعادة
+                try:
+                    close_fn = getattr(DB, 'close', None)
+                    if callable(close_fn):
+                        await close_fn(); db_closed = True
+                except Exception as e:
+                    logger.error(f"❌ DB close قبل الاستعادة: {e}")
+                # 2) تنفيذ الاستعادة نفسها
+                try:
+                    try:
+                        from .pg_restore_fix import (
+                            restore_backup_to_postgres)
+                    except ImportError:
+                        from handlers.pg_restore_fix import (
+                            restore_backup_to_postgres)
+                    result = await asyncio.wait_for(
+                        restore_backup_to_postgres(backup_file),
+                        timeout=_PG_RESTORE_TIMEOUT_SECONDS)
+                except asyncio.TimeoutError:
+                    logger.error("❌ مهلة الاستعادة على PostgreSQL")
+                    result = {
+                        'ok': False,
+                        'error': (f"انتهت المهلة "
+                                  f"({_PG_RESTORE_TIMEOUT_SECONDS:.0f}s)"),
+                    }
+                except Exception as e:
+                    logger.error(f"❌ restore_backup_to_postgres: {e}",
+                                 exc_info=True)
+                    result = {'ok': False, 'error': str(e)}
+            finally:
+                # 3) إعادة توصيل قاعدة البيانات — إياً كانت النتيجة
+                if db_closed:
+                    reconnected = False
+                    try:
+                        reconnect_fn = getattr(DB, 'reconnect', None)
+                        if callable(reconnect_fn):
+                            if await reconnect_fn():
+                                reconnected = True
+                        if not reconnected:
+                            for _name in ('initialize_db', 'initialize',
+                                          'pre_initialize'):
+                                _fn = getattr(DB, _name, None)
+                                if callable(_fn):
+                                    await _fn()
+                                    reconnected = True
+                                    break
+                    except Exception as e:
+                        logger.error(
+                            f"❌ DB reconnect بعد الاستعادة: {e}",
+                            exc_info=True)
+                    if not reconnected:
+                        logger.critical(
+                            "🚨 DB مغلق بعد استعادة PostgreSQL!")
+                        try:
+                            await safe_send(context.bot, user_id,
+                                "🚨 <b>خطأ حرج</b>\n\n"
+                                "تمت محاولة الاستعادة لكن تعذّر إعادة "
+                                "الاتصال.\nأعد تشغيل البوت يدوياً.",
+                                parse_mode='HTML')
+                        except Exception: pass
+            # 4) التقرير النهائي للمستخدم
+            try:
+                if result.get('ok'):
+                    _details = _html.escape(
+                        str(result.get('detail') or '')[:1000])
+                    text = _fmt(await _trans('restore_pg_success', lang,
+                        "✅ <b>تمت الاستعادة على PostgreSQL</b>\n"
+                        "{details}\n\nأعد تشغيل البوت."),
+                        details=_details)
+                else:
+                    _err = _html.escape(
+                        str(result.get('error', ''))[:200])
+                    text = _fmt(await _trans('restore_pg_failed', lang,
+                        "❌ <b>فشلت الاستعادة</b>\n<code>{err}</code>"),
+                        err=_err)
+                await safe_send(context.bot, user_id, text,
+                                 parse_mode='HTML')
+            except Exception as e:
+                logger.error(f"_do_pg_restore report: {e}")
+
+    @staticmethod
     async def _show_restore_backups(update, context, query, user_id, lang):
         try:
             PATHS.BACKUPS.mkdir(parents=True, exist_ok=True)
 
             def _collect_backups():
                 try:
-                    items = sorted(
-                        PATHS.BACKUPS.glob("backup_*.db"),
+                    _seen_backups = set()
+                    _items = []
+                    for _pat in ("backup_*.db", "backup_*.dump",
+                                 "backup_*.dump.gz", "backup_*.sql",
+                                 "backup_*.sql.gz"):
+                        for _b in PATHS.BACKUPS.glob(_pat):
+                            if _b.name not in _seen_backups:
+                                _seen_backups.add(_b.name)
+                                _items.append(_b)
+                    items = sorted(_items,
                         key=lambda x: x.stat().st_mtime,
                         reverse=True)[:MAX_BACKUPS]
                 except Exception:
@@ -4273,7 +4400,7 @@ class CallbackHandlers:
                         winner_id = await DB.select_random_contest_participant(
                             contest_id)
                     except Exception as e:
-                        logger.warning(f"select_random: {e}")
+                        logger.warning("Select_random: " + str(e))
                 else:
                     try:
                         row = await DB.fetchone(
@@ -4469,6 +4596,17 @@ class CallbackHandlers:
         if not lang: lang = await DB.get_user_language(user_id) or 'ar'
         data = query.data
         try:
+            if data == "admin_health":
+                try:
+                    from handlers.handlers_command import CommandHandlers
+                    fake_update = type("U", (), {
+                        "effective_user": query.from_user,
+                        "effective_chat": query.message.chat if query.message else None,
+                    })()
+                    await CommandHandlers.health(fake_update, context)
+                except Exception as e:
+                    logger.error("admin_health callback: %s", e)
+                return
             if data == "admin_metrics_live":
                 await CallbackHandlers._show_metrics_dashboard(
                     query, context, user_id, lang); return
@@ -4669,7 +4807,7 @@ class CallbackHandlers:
                         db_ok = True
                     except Exception as e:
                         logger.warning(
-                            f"admin_toggle_gr: update failed "
+                            "admin_toggle_gr: update failed "
                             f"for {chat_id}: {e}")
                     if new_val == 1 and db_ok:
                         try:
@@ -4762,12 +4900,22 @@ class CallbackHandlers:
                                     bot=context.bot); return
                 try: _db_type = getattr(DB, "DB_TYPE", "sqlite")
                 except Exception: _db_type = "sqlite"
-                if _db_type != "sqlite":
-                    _unsup_key = ('restore_postgres_unsupported'
-                                  if _db_type == "postgres"
-                                  else 'restore_mysql_unsupported')
+                if _db_type == "postgres":
+                    # 🆕 v9.7.33-PG-RESTORE: استعادة مدعومة الآن على
+                    # PostgreSQL (SQLite .db / pg_dump نصي / PGDMP) —
+                    # التنفيذ في مهمة خلفية بعد إغلاق اتصالات البوت.
                     await safe_edit(query,
-                        await _trans(_unsup_key, lang, "⚠️"),
+                        await _trans('restore_pg_started', lang,
+                                     "⏳ جارٍ الاستعادة على PostgreSQL…"),
+                        bot=context.bot)
+                    task = asyncio.create_task(
+                        CallbackHandlers._do_pg_restore(
+                            context, user_id, lang, backup_file))
+                    _register_task(user_id, task); return
+                if _db_type != "sqlite":
+                    await safe_edit(query,
+                        await _trans('restore_mysql_unsupported',
+                                     lang, "⚠️"),
                         bot=context.bot); return
                 try:
                     pre_restore = (PATHS.BACKUPS
@@ -5302,7 +5450,7 @@ class CallbackHandlers:
                     kb.append([InlineKeyboardButton(
                         f"🗑️ {_safe_str(cd.get('title'))[:20]}",
                         callback_data=(
-                            f"admin_delete_contest:"
+                            "admin_delete_contest:"
                             f"{cd.get('id', 0)}"))])
                 kb.append([InlineKeyboardButton(
                     KeyboardFactory.get_text("back", lang),

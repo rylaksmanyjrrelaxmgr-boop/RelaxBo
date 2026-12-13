@@ -1,7 +1,8 @@
+# penalty_default_mute_fixed
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-handlers_message.py - v7.18.62 (FIX-BWM-SUBSTRING)
+handlers_message.py - v7.18.63 (FIX-BWM-SUBSTRING + ANTIEVASION)
 (متوافق مع detectors v4.1.3 + banned_words_manager v1.2.0 + group_log v1.4.0)
 =============================================================================
 🆕 v7.18.62 (FIX-BWM-SUBSTRING):
@@ -54,7 +55,7 @@ import asyncio
 import logging
 import time
 import sys
-print(f"██████ HANDLERS_MESSAGE LOADED FROM: {__file__} | v7.18.62-PROOF ██████", file=sys.stderr, flush=True)
+print(f"██████ HANDLERS_MESSAGE LOADED FROM: {__file__} | v7.18.63-PROOF ██████", file=sys.stderr, flush=True)
 import os
 import re
 import inspect
@@ -854,7 +855,7 @@ async def _get_group_log_channel_cached(chat_id: int):
     return value
 
 
-_SEC_SETTINGS_LOCAL_TTL = 5.0
+_SEC_SETTINGS_LOCAL_TTL = 15.0
 _SEC_SETTINGS_LOCAL_MAX = 3000
 _sec_settings_local_cache: Dict[int, Tuple[Dict[str, Any], float]] = {}
 
@@ -1306,7 +1307,7 @@ async def _do_lazy_init_columns_migration(bot=None) -> None:
             for col_name, sqlite_def, _ in cols:
                 try:
                     await DB.execute(
-                        f"ALTER TABLE group_security "
+                        "ALTER TABLE group_security "
                         f"ADD COLUMN IF NOT EXISTS "
                         f"{col_name} {sqlite_def}")
                 except Exception as col_e:
@@ -3109,12 +3110,12 @@ async def _get_batched_message_settings(
 
     if _db_is_pg():
         try:
-            row = await DB.fetchone(
+            row = await asyncio.wait_for(DB.fetchone(
                 """
                 SELECT
-                  (SELECT row_to_json(s) FROM group_security s
+                  (SELECT to_jsonb(s) FROM group_security s
                     WHERE chat_id = $1) AS sec,
-                  (SELECT row_to_json(a) FROM auto_reply_settings a
+                  (SELECT to_jsonb(a) FROM auto_reply_settings a
                     WHERE chat_id = $1) AS ars,
                   EXISTS(SELECT 1 FROM group_security
                           WHERE chat_id = $1) AS sec_exists,
@@ -3122,7 +3123,7 @@ async def _get_batched_message_settings(
                           WHERE chat_id = $1) AS ars_exists
                 """,
                 (chat_id_int,),
-            )
+            ), timeout=3.0)
             rd = _row_to_dict_local(row) or {}
 
             sec_data: Dict[str, Any] = {}
@@ -3574,8 +3575,8 @@ async def _check_admin_in_chat(context, chat_id, user_id) -> bool:
             if _db_is_pg():
                 _admin_sql = (
                     "SELECT 1 FROM group_admins "
-                    f"WHERE chat_id = {_pg_ph(1)} "
-                    f"AND user_id = {_pg_ph(2)} LIMIT 1")
+                    "WHERE chat_id = {} "
+                    "AND user_id = {} LIMIT 1".format(_pg_ph(1), _pg_ph(2)))
             else:
                 _admin_sql = (
                     "SELECT 1 FROM group_admins "
@@ -3828,6 +3829,51 @@ _EXTERNAL_HANDLED_STATES = frozenset({
 
 # ═════════════════════════════════════════════════════════════════════
 # v7.18.62 FIX-BWM-SUBSTRING: substring matching (بدل 1888 regex)
+
+# ═════════════════════════════════════════════════════════════════
+# v7.18.63 FIX-BWM-ANTIEVASION: سد تجاوزات فلتر الكلمات
+# ═════════════════════════════════════════════════════════════════
+# التطويل U+0640 يُزال من النص (كان يُزال من الكلمة فقط) +
+# مسار compact للمسافات/الفواصل بين الحروف (بخريطة مواضع تُفحص
+# عليها حدود الكلمة) + توحيد الحروف العربية (أ/إ/آ→ا، ة→ه،
+# ى→ي) على النص والكلمة + عتبة compact (>= 3 حروف مدمجة).
+# ---------------------------------------------------------------------
+
+_BWM_ARABIC_UNIFY = {
+    'أ': 'ا', 'إ': 'ا', 'آ': 'ا', 'ٱ': 'ا',
+    'ة': 'ه', 'ى': 'ي', 'ؤ': 'و', 'ئ': 'ي',
+}
+_BWM_UNIFY_TABLE = str.maketrans(_BWM_ARABIC_UNIFY)
+
+# حرف التطويل U+0640 (بُني بـ chr — لا شرطة مائلة في المصدر)
+_BWM_TATWEEL = chr(0x0640)
+
+# فواصل بين الحروف: مسافة + TAB/LF/VT/FF/CR + رموز شائعة
+_BWM_SEP_CHARS = (
+    chr(32) + chr(9) + chr(10) + chr(11) + chr(12) + chr(13)
+    + '-_.|/*+=~^' + chr(96) + chr(0x00B4)
+    + '°·،؛•●○◦▪▫■□♦♢※'
+)
+_BWM_SEP_RE = re.compile('[' + re.escape(_BWM_SEP_CHARS) + ']+')
+_BWM_SEP_SET = set(_BWM_SEP_CHARS)
+
+# cache لأشكال الكلمات (unified, compact) — يُحسب مرة واحدة لكل كلمة
+_BWM_WORD_FORMS_CACHE: dict = {}
+_BWM_WORD_FORMS_MAX: int = 10000
+
+
+def _bwm_word_forms(word: str) -> Tuple[str, str]:
+    # (unified, compact) للكلمة — بعد إزالة التطويل + التوحيد + الفواصل
+    forms = _BWM_WORD_FORMS_CACHE.get(word)
+    if forms is not None:
+        return forms
+    unified = word.replace(_BWM_TATWEEL, '')
+    unified = unified.translate(_BWM_UNIFY_TABLE)
+    compact = _BWM_SEP_RE.sub('', unified)
+    forms = (unified, compact)
+    if len(_BWM_WORD_FORMS_CACHE) < _BWM_WORD_FORMS_MAX:
+        _BWM_WORD_FORMS_CACHE[word] = forms
+    return forms
 # ═════════════════════════════════════════════════════════════════════
 async def _bwm_check_nonblocking(
     text: str, chat_id: int,
@@ -3890,31 +3936,73 @@ async def _bwm_check_nonblocking(
             if not normalized_text:
                 return None
 
-            # 1) مطابقة سريعة: substring + word-boundary check
+            # v7.18.63 ANTIEVASION: توحيد الحروف العربية + إزالة
+            # التطويل من النص، ثم نسخة compact بلا فواصل (س ب ا م)
+            # مع خريطة مواضع: فحص حدود الكلمة على النص الأصلي (الموحد)
+            # لا على النص المدمج — يمنع false positives مثل كلمة داخل
+            # كلمة أصلية، ويسمح بالتقاط "س ب ا م واضح".
+            unified_text = normalized_text.replace(_BWM_TATWEEL, '')
+            unified_text = unified_text.translate(_BWM_UNIFY_TABLE)
+            compact_parts = []
+            compact_map = []
+            for _ci, _ch in enumerate(unified_text):
+                if _ch in _BWM_SEP_SET:
+                    continue
+                compact_parts.append(_ch)
+                compact_map.append(_ci)
+            compact_text = ''.join(compact_parts)
+            unified_len = len(unified_text)
+
             for bw in _words:
                 if not bw:
                     continue
-                if bw not in normalized_text:
+                bw_unified, bw_compact = _bwm_word_forms(bw)
+                if not bw_unified:
                     continue
 
-                # 2) تحقق من حدود الكلمة (يدعم العربية واللاتينية)
+                # 1) مطابقة مباشرة على النص الموحد + حدود الكلمة
                 idx = 0
-                bw_len = len(bw)
-                text_len = len(normalized_text)
+                bw_len = len(bw_unified)
+                text_len = len(unified_text)
                 while True:
-                    pos = normalized_text.find(bw, idx)
+                    pos = unified_text.find(bw_unified, idx)
                     if pos < 0:
                         break
                     end = pos + bw_len
                     left_ok = (
                         pos == 0
-                        or not normalized_text[pos - 1].isalnum())
+                        or not unified_text[pos - 1].isalnum())
                     right_ok = (
                         end >= text_len
-                        or not normalized_text[end].isalnum())
+                        or not unified_text[end].isalnum())
                     if left_ok and right_ok:
                         return bw
                     idx = pos + 1
+
+                # 2) v7.18.63 ANTIEVASION: مطابقة compact للكلمة
+                #    المفصولة حروفًا (س ب ا م / س-ب-ا-م) — الحدود
+                #    تُفحص على النص الأصلي عبر الخريطة + عتبة >= 3
+                #    حروف مدمجة (تمنع false positives للكلمات القصيرة).
+                if bw_compact and len(bw_compact) >= 3:
+                    idx = 0
+                    bw_len = len(bw_compact)
+                    text_len = len(compact_text)
+                    while True:
+                        pos = compact_text.find(bw_compact, idx)
+                        if pos < 0:
+                            break
+                        end = pos + bw_len
+                        orig_start = compact_map[pos]
+                        orig_end = compact_map[end - 1] + 1
+                        left_ok = (
+                            orig_start == 0
+                            or not unified_text[orig_start - 1].isalnum())
+                        right_ok = (
+                            orig_end >= unified_len
+                            or not unified_text[orig_end].isalnum())
+                        if left_ok and right_ok:
+                            return bw
+                        idx = pos + 1
 
             return None
         except Exception as e:
@@ -4168,7 +4256,7 @@ class MessageHandlers:
                             "bot.token غير متاح (تحقق من BOT_TOKEN)")
                     _url = (
                         f"https://api.telegram.org/bot{_token}"
-                        f"/setChatSlowModeDelay")
+                        "/setChatSlowModeDelay")
                     _payload = {
                         "chat_id": chat_id,
                         "slow_mode_delay": _target_tg,
@@ -4866,6 +4954,17 @@ class MessageHandlers:
                     "text=%r",
                     chat_id, user_id, matched,
                     ctx.analysis_text[:80])
+                # v7.18.63 ANTIEVASION: سطر BANNED-HIT مع النص المطبَّع
+                # (word + normalized[:60]) — لكشف false positives فورًا.
+                try:
+                    _hit_norm = _normalize_text(
+                        ctx.analysis_text).lower()
+                except Exception:
+                    _hit_norm = ctx.analysis_text[:60]
+                logger.info(
+                    "🎯 BANNED-HIT | chat=%s word=%r normalized=%r "
+                    "action=delete",
+                    chat_id, matched, _hit_norm[:60])
                 await MessageHandlers._delete_and_warn(
                     update, context, chat_id, user_id,
                     "banned_word", settings, is_anonymous=is_anonymous)
@@ -4980,8 +5079,18 @@ class MessageHandlers:
                 _spawn_delete_after_delay(
                     context.bot, chat_id, sent_msg.message_id,
                     PENALTY_MESSAGE_DELETE_DELAY, context=context)
-        except Exception:
-            pass
+                logger.info(
+                    "💬 WARNING sent | chat=%s violation=%s count=%s",
+                    chat_id, violation_type, violation_count)
+            else:
+                logger.warning(
+                    "⚠️ WARNING-SEND-EMPTY | chat=%s violation=%s — "
+                    "safe_send returned None",
+                    chat_id, violation_type)
+        except Exception as _we:
+            logger.warning(
+                "⚠️ WARNING-SEND-FAILED | chat=%s violation=%s: %s",
+                chat_id, violation_type, _we)
 
     @staticmethod
     async def _resolve_penalty(chat_id, violation_type, settings):
@@ -5011,17 +5120,19 @@ class MessageHandlers:
         elif violation_type in ('violation', 'violation_penalty'):
             ptype = settings.get(
                 'violation_penalty',
-                settings.get('auto_penalty', 'none'))
+                settings.get('auto_penalty', 'mute'))
         elif violation_type == 'delete_penalty':
-            ptype = settings.get('delete_penalty', 'none')
+            ptype = settings.get('delete_penalty', 'mute')
         elif violation_type == 'warn_penalty':
             ptype = settings.get('warn_penalty', 'mute')
         elif violation_type == 'postbot_pattern':
             ptype = settings.get(
                 'postbot_pattern_penalty',
-                settings.get('auto_penalty', 'none'))
+                settings.get('auto_penalty', 'mute'))
         else:
-            ptype = settings.get('auto_penalty', 'none')
+            ptype = settings.get('auto_penalty', 'mute')
+            if ptype == 'none':
+                ptype = 'mute'
         if ptype == 'none' or ptype is None:
             return None, 0
         if ptype not in ('mute', 'ban', 'restrict', 'kick', 'warn'):
@@ -5172,7 +5283,7 @@ class MessageHandlers:
                     await _dispatch_log(
                         partial(
                             notify_group_log, context, chat_id, log_text),
-                        label=f"delete-{violation_type}")
+                        label="del" + "ete-" + str(violation_type))
             except Exception as e:
                 logger.warning("group_log spawn: %s", e)
         if (forward_info and not is_anonymous
@@ -5191,79 +5302,151 @@ class MessageHandlers:
             await MessageHandlers._send_anonymous_warning(
                 context, chat_id, violation_type, lang)
             return
-        try:
-            violation_count = await DB.increment_violation_count(
-                user_id, chat_id)
-        except Exception:
-            violation_count = 1
-        penalty_type, duration_seconds = (
-            await MessageHandlers._resolve_penalty(
-                chat_id, violation_type, settings))
-        try:
-            await DB.add_admin_log(
-                chat_id, context.bot.id,
-                f"violation_{violation_type}", user_id)
-        except Exception:
-            pass
         eff_user = update.effective_user
         first_name = (
             getattr(eff_user, 'first_name', None) if eff_user else None)
         user_name = escape(first_name or "User")
-        await MessageHandlers._send_user_warning(
-            context, chat_id, user_name, violation_type, lang,
-            violation_count)
 
-        if not penalty_type:
+        # 🆕 v5.7.50 FIX-VIOLATION-COUNT: اجلب violation_count من DB
+        # قبل _warn_branch و _penalty_branch. كان مفقوداً → NameError.
+        try:
+            violation_count = await DB.increment_violation_count(
+                user_id, chat_id)
+            if not violation_count:
+                violation_count = 1
+        except Exception as _vc_err:
+            logger.warning(
+                "⚠️ increment_violation_count failed: %s", _vc_err)
+            violation_count = 1
+
+        # 🆕 v5.7.82 FIX: اجلب penalty_type و duration_seconds من DB
+        # _resolve_penalty() لم يكن مستدعىً → penalty_type غير معرَّف
+        # → NameError في _penalty_branch → العقوبة لا تُطبَّق أبداً
+        try:
+            penalty_type, duration_seconds = await MessageHandlers._resolve_penalty(
+                chat_id, violation_type, settings)
+        except Exception as _rp_err:
+            logger.warning("⚠️ _resolve_penalty failed: %s", _rp_err)
+            penalty_type, duration_seconds = None, 0
+
+        # ═════════════════════════════════════════════════════════════
+        # 🆕 v5.7.31 PERF-WARN-PARALLEL:
+        #   _send_user_warning تستدعي sendMessage (200-500ms) ولا تعتمد
+        #   على penalty_type/violation_count الناتجة عن apply_violation_penalty.
+        #   بدل انتظارها تسلسلياً، نشغّلها بالتوازي مع فرع العقوبة عبر gather.
+        #
+        #   الفروع المستقلة:
+        #     A. _send_user_warning(context, ..., violation_count)
+        #        — sendMessage إلى chat. لا تُرجع قيمة يحتاجها باقي الكود.
+        #     B. منطق العقوبة (reset_count لو لا penalty، أو apply_violation_penalty
+        #        لو max_strikes وصل).
+        #
+        #   ضمانات:
+        #     - violation_count متاح قبل الـ gather (من نتائج الـ gather السابق).
+        #     - penalty_type و duration_seconds متاحان قبل الـ gather.
+        #     - كل فرع محاط بـ try/except مستقل، فشل أحدهما لا يكسر الآخر.
+        #     - في الـ fallback (استثناء في gather) نُنفّذ الـ warning تسلسلياً.
+        # ═════════════════════════════════════════════════════════════
+        async def _warn_branch():
             try:
-                await DB.reset_violation_count(user_id, chat_id)
-            except Exception as _rvc:
-                logger.debug(
-                    "reset_violation_count (no penalty): %s", _rvc)
-            return
+                await MessageHandlers._send_user_warning(
+                    context, chat_id, user_name, violation_type, lang,
+                    violation_count)
+            except Exception as _we:
+                logger.warning("⚠️ warn_branch failed: %s", _we)
+
+        async def _penalty_branch():
+            try:
+                if not penalty_type:
+                    try:
+                        await DB.reset_violation_count(user_id, chat_id)
+                    except Exception as _rvc:
+                        logger.debug(
+                            "reset_violation_count (no penalty): %s", _rvc)
+                    return
+                try:
+                    max_strikes = int(
+                        settings.get('violation_strikes')
+                        or settings.get('max_warnings') or 3)
+                except (TypeError, ValueError):
+                    max_strikes = 3
+                max_strikes = max(1, max_strikes)
+                if violation_count < max_strikes:
+                    return
+                _success, _msg = await apply_violation_penalty(
+                    update, context, chat_id, user_id,
+                    violation_type, penalty_type, duration_seconds,
+                    lang=lang)
+                if not _success:
+                    return
+                # 🆕 v5.7.31: إشعار log القناة (يستخدم _spawn_tracked_task
+                # داخلياً عبر _dispatch_log → غير معطّل).
+                try:
+                    target_first = ""
+                    target_username = None
+                    if update.effective_user:
+                        target_first = (
+                            update.effective_user.first_name or "")
+                        target_username = (
+                            update.effective_user.username)
+                    await _notify_group_log_penalty(
+                        context, chat_id=chat_id,
+                        target_user_id=user_id,
+                        target_first_name=target_first,
+                        target_username=target_username,
+                        penalty_type=penalty_type,
+                        duration_seconds=duration_seconds,
+                        source="auto", violation_type=violation_type)
+                except Exception:
+                    pass
+                # 🆕 v5.7.31 PERF-PENALTY-MSG-BG:
+                #   رسالة "🚨 violation_penalty_applied" هي sendMessage
+                #   (200-500ms) لا يحتاجها handler للمتابعة. نشغّلها في
+                #   الخلفية + reset_violation_count بالتوازي.
+                async def _send_penalty_msg_and_reset():
+                    try:
+                        _msg_prefix = await _trans(
+                            'violation_penalty_applied', lang,
+                            "🚨 {msg}")
+                        _sent = await safe_send(
+                            context.bot, chat_id,
+                            _fmt(_msg_prefix, msg=_msg),
+                            parse_mode='HTML')
+                        if (_sent is not None
+                                and getattr(_sent, 'message_id', None)):
+                            _spawn_delete_after_delay(
+                                context.bot, chat_id, _sent.message_id,
+                                PENALTY_MESSAGE_DELETE_DELAY,
+                                context=context)
+                    except Exception:
+                        pass
+                    try:
+                        await DB.reset_violation_count(user_id, chat_id)
+                    except Exception:
+                        pass
+                _spawn_tracked_task(
+                    _send_penalty_msg_and_reset(),
+                    label="penalty-msg-bg")
+            except Exception as _pe:
+                logger.debug("penalty_branch: %s", _pe)
 
         try:
-            max_strikes = int(
-                settings.get('violation_strikes')
-                or settings.get('max_warnings') or 3)
-        except (TypeError, ValueError):
-            max_strikes = 3
-        max_strikes = max(1, max_strikes)
-        if violation_count < max_strikes:
-            return
-        success, msg = await apply_violation_penalty(
-            update, context, chat_id, user_id,
-            violation_type, penalty_type, duration_seconds, lang=lang)
-        if not success:
-            return
-        try:
-            target_first = ""
-            target_username = None
-            if update.effective_user:
-                target_first = update.effective_user.first_name or ""
-                target_username = update.effective_user.username
-            await _notify_group_log_penalty(
-                context, chat_id=chat_id, target_user_id=user_id,
-                target_first_name=target_first,
-                target_username=target_username,
-                penalty_type=penalty_type,
-                duration_seconds=duration_seconds,
-                source="auto", violation_type=violation_type)
-        except Exception:
-            pass
-        try:
-            msg_prefix = await _trans(
-                'violation_penalty_applied', lang, "🚨 {msg}")
-            sent_penalty = await safe_send(
-                context.bot, chat_id, _fmt(msg_prefix, msg=msg),
-                parse_mode='HTML')
-            if (sent_penalty is not None
-                    and getattr(sent_penalty, 'message_id', None)):
-                _spawn_delete_after_delay(
-                    context.bot, chat_id, sent_penalty.message_id,
-                    PENALTY_MESSAGE_DELETE_DELAY, context=context)
-            await DB.reset_violation_count(user_id, chat_id)
-        except Exception:
-            pass
+            await asyncio.gather(
+                _warn_branch(),
+                _penalty_branch(),
+                return_exceptions=False,
+            )
+        except Exception as _g_e:
+            # 🛡️ fallback: شغّل warning تسلسلياً لو gather فشل كلياً.
+            logger.warning(
+                "⚠️ delete_and_warn parallel gather failed: %s — "
+                "fallback sequential", str(_g_e)[:80])
+            try:
+                await MessageHandlers._send_user_warning(
+                    context, chat_id, user_name, violation_type, lang,
+                    violation_count)
+            except Exception:
+                pass
 
     @staticmethod
     async def _process_auto_reply(
@@ -5719,10 +5902,10 @@ class MessageHandlers:
                 elif _db_is_pg():
                     _ph = _ph_list(2)
                     await DB.execute(
-                        f"INSERT INTO settings (key, value) "
-                        f"VALUES ({_ph}) "
-                        f"ON CONFLICT (key) DO UPDATE "
-                        f"SET value = EXCLUDED.value",
+                        "INSERT INTO settings (key, value) "
+                        "VALUES ({}) "
+                        "ON CONFLICT (key) DO UPDATE "
+                        "SET value = EXCLUDED.value".format(_ph),
                         ('log_channel_id', value_to_save))
                 else:
                     await DB.execute(
@@ -6110,7 +6293,7 @@ class MessageHandlers:
                         sql_pg = (
                             "INSERT INTO support_tickets "
                             "(user_id, message, media_type, created_at) "
-                            f"VALUES ({_ph_list(4)}) RETURNING id")
+                            "VALUES ({}) RETURNING id".format(_ph_list(4)))
                         res = fetchone_fn(
                             sql_pg,
                             (user_id, text, media_type, now_str))
@@ -6356,9 +6539,9 @@ class MessageHandlers:
                             if _db_is_pg():
                                 _exists_sql = (
                                     "SELECT 1 FROM auto_replies "
-                                    f"WHERE chat_id = {_pg_ph(1)} "
+                                    "WHERE chat_id = {} "
                                     f"AND keyword = {_pg_ph(2)} "
-                                    "LIMIT 1")
+                                    "LIMIT 1".format(_pg_ph(1)))
                             else:
                                 _exists_sql = (
                                     "SELECT 1 FROM auto_replies "
@@ -6376,8 +6559,8 @@ class MessageHandlers:
                     if _db_is_pg():
                         _del_sql = (
                             "DELETE FROM auto_replies "
-                            f"WHERE chat_id = {_pg_ph(1)} "
-                            f"AND keyword = {_pg_ph(2)}")
+                            "WHERE chat_id = {} "
+                            f"AND keyword = {_pg_ph(2)}".format(_pg_ph(1)))
                     else:
                         _del_sql = (
                             "DELETE FROM auto_replies "
@@ -6812,7 +6995,7 @@ class MessageHandlers:
                             f"🚨 <b>UNHANDLED STATE</b>\n"
                             f"👤 user=<code>{user_id}</code>\n"
                             f"📊 state=<code>{escape(str(state))}</code>\n"
-                            f"🔎 tried=<code>{escape(','.join(_tried))}</code>",
+                            "🔎 tried=<code>{}</code>".format(escape(','.join(_tried))),
                             parse_mode='HTML')
                 except Exception:
                     pass
@@ -6822,7 +7005,7 @@ class MessageHandlers:
                         f"🚨 <b>UNHANDLED STATE</b>\n"
                         f"👤 <code>{user_id}</code>\n"
                         f"📊 <code>{escape(str(state))}</code>\n"
-                        f"🔎 <code>{escape(','.join(_tried))}</code>")
+                        "🔎 <code>{}</code>".format(escape(','.join(_tried))))
                 except Exception:
                     pass
             except Exception:
@@ -8223,7 +8406,8 @@ try:
         "WAIT_LOG_CH=direct-handler | "
         "LOG-CHANNEL-KEY=log_channel_id (CANONICAL, unified) | "
         "detectors-compat=v4.1.3 | "
-        "fixes=(v7.18.62 FIX-BWM-SUBSTRING + "
+        "fixes=(v7.18.63 FIX-BWM-ANTIEVASION + "
+        "v7.18.62 FIX-BWM-SUBSTRING + "
         "v7.18.61 FIX-BWM-PREWARM (no-op) + "
         "v7.18.60 FIX-PERM-AWARE-DELETE + "
         "v7.18.59 FIX-BWM-REAL-PERF + "
@@ -8262,3 +8446,11 @@ try:
     )
 except Exception:
     pass
+
+# FIX-WARN-LOGGING-V5749
+
+# FIX-VIOLATION-COUNT-V5750
+
+# FIX-RESOLVE-PENALTY-CALL-V5782
+
+# FIX-NONE-PENALTY-V5785

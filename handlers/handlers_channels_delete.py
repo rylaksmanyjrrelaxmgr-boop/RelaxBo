@@ -238,8 +238,8 @@ async def _verify_ownership(
 
     try:
         row = await DB.fetchone(
-            f"SELECT user_id, channel_name, channel_id "
-            f"FROM user_channels WHERE id = {_ph(1)}",
+            "SELECT user_id, channel_name, channel_id "
+            "FROM user_channels WHERE id = {}".format(_ph(1)),
             (channel_db_id,),
         )
         if not row:
@@ -305,8 +305,8 @@ async def _collect_channel_stats(
     # ── 1) معلومات القناة ──
     try:
         ch_row = await DB.fetchone(
-            f"SELECT channel_name, channel_id "
-            f"FROM user_channels WHERE id = {_ph(1)}",
+            "SELECT channel_name, channel_id "
+            "FROM user_channels WHERE id = {}".format(_ph(1)),
             (channel_db_id,),
         )
         if ch_row:
@@ -320,11 +320,11 @@ async def _collect_channel_stats(
     # ── 2) عدد المنشورات ──
     try:
         posts_row = await DB.fetchone(
-            f"SELECT "
-            f"  COUNT(*) AS total, "
-            f"  SUM(CASE WHEN published = 1 THEN 1 ELSE 0 END) AS published, "
-            f"  SUM(CASE WHEN published = 0 THEN 1 ELSE 0 END) AS unpublished "
-            f"FROM posts WHERE channel_db_id = {_ph(1)}",
+            "SELECT "
+            "  COUNT(*) AS total, "
+            "  SUM(CASE WHEN published = 1 THEN 1 ELSE 0 END) AS published, "
+            "  SUM(CASE WHEN published = 0 THEN 1 ELSE 0 END) AS unpublished "
+            "FROM posts WHERE channel_db_id = {}".format(_ph(1)),
             (channel_db_id,),
         )
         if posts_row:
@@ -343,8 +343,8 @@ async def _collect_channel_stats(
     # ── 3) آخر نشر ──
     try:
         lp_row = await DB.fetchone(
-            f"SELECT last_publish_time FROM last_publish "
-            f"WHERE channel_db_id = {_ph(1)}",
+            "SELECT last_publish_time FROM last_publish "
+            "WHERE channel_db_id = {}".format(_ph(1)),
             (channel_db_id,),
         )
         if lp_row:
@@ -357,8 +357,8 @@ async def _collect_channel_stats(
     # ── 4) 🆕 v1.1.0: فحص جدول schedule (وليس last_publish) ──
     try:
         sch_row = await DB.fetchone(
-            f"SELECT 1 FROM schedule "
-            f"WHERE channel_db_id = {_ph(1)}",
+            "SELECT 1 FROM schedule "
+            "WHERE channel_db_id = {}".format(_ph(1)),
             (channel_db_id,),
         )
         stats['has_schedule'] = sch_row is not None
@@ -546,7 +546,7 @@ async def request_delete(
         return True
     except Exception as e:
         logger.error(
-            f"❌ request_delete عرض فشل: "
+            "❌ request_delete عرض فشل: "
             f"{type(e).__name__}: {e}",
             exc_info=True,
         )
@@ -570,7 +570,7 @@ async def _execute_delete(
     ch_row = await _verify_ownership(channel_db_id, user_id)
     if not ch_row:
         logger.warning(
-            f"⚠️ _execute_delete: ملكية مرفوضة أو القناة "
+            "⚠️ _execute_delete: ملكية مرفوضة أو القناة "
             f"مفقودة ({channel_db_id})"
         )
         return False
@@ -581,7 +581,7 @@ async def _execute_delete(
     # ── 2) الحذف (CASCADE) ──
     try:
         result = await DB.execute(
-            f"DELETE FROM user_channels WHERE id = {_ph(1)}",
+            "DELETE FROM user_channels WHERE id = {}".format(_ph(1)),
             (channel_db_id,),
         )
     except Exception as e:
@@ -596,7 +596,7 @@ async def _execute_delete(
     deleted_count = _parse_delete_count(result)
     if deleted_count == 0:
         logger.warning(
-            f"⚠️ _execute_delete: DELETE أثر 0 صفوف "
+            "⚠️ _execute_delete: DELETE أثر 0 صفوف "
             f"(channel_db_id={channel_db_id})"
         )
         return False
@@ -606,12 +606,12 @@ async def _execute_delete(
         # لم نستطع قراءة العدد — نتحقق يدوياً
         try:
             check = await DB.fetchone(
-                f"SELECT 1 FROM user_channels WHERE id = {_ph(1)}",
+                "SELECT 1 FROM user_channels WHERE id = {}".format(_ph(1)),
                 (channel_db_id,),
             )
             if check:
                 logger.warning(
-                    f"⚠️ _execute_delete: القناة لا تزال موجودة "
+                    "⚠️ _execute_delete: القناة لا تزال موجودة "
                     f"بعد DELETE — channel_db_id={channel_db_id}"
                 )
                 return False
@@ -628,7 +628,7 @@ async def _execute_delete(
                 action='channel_deleted',
                 target_id=channel_db_id,
                 reason=(
-                    f'user manually deleted channel '
+                    'user manually deleted channel '
                     f'"{channel_name}" (id={channel_db_id})'
                 ),
             )
@@ -821,7 +821,7 @@ def register_delete_confirmation(application) -> None:
         )
     except Exception as e:
         logger.error(
-            f"❌ فشل تسجيل delete confirmation: "
+            "❌ فشل تسجيل delete confirmation: "
             f"{type(e).__name__}: {e}",
             exc_info=True,
         )

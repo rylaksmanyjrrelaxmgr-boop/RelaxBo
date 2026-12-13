@@ -300,9 +300,9 @@ class SubscriptionMixin:
     # -----------------------------------------------------------------
     async def _get_current_end(self, conn, user_id: int) -> Optional[datetime]:
         sql = (
-            f"SELECT MAX(end_date) FROM subscriptions "
-            f"WHERE user_id = {_ph(1)} AND status = 'active' "
-            f"AND end_date > {_ph(2)}"
+            "SELECT MAX(end_date) FROM subscriptions "
+            "WHERE user_id = {} AND status = 'active' "
+            f"AND end_date > {_ph(2)}".format(_ph(1))
         )
         now_param = TimeUtils.utc_now() if USE_POSTGRES else TimeUtils.sql_iso()
         result = await self._fetchval_with_conn(conn, sql, user_id, now_param)
@@ -316,10 +316,10 @@ class SubscriptionMixin:
         new_end: datetime, provider: str,
     ) -> bool:
         sql = (
-            f"INSERT INTO subscriptions "
+            "INSERT INTO subscriptions "
             f"(user_id, plan_id, status, start_date, end_date, "
-            f" provider, created_at, updated_at) "
-            f"VALUES ({_phs(8)})"
+            " provider, created_at, updated_at) "
+            "VALUES ({})".format(_phs(8))
         )
         if USE_POSTGRES:
             await self._execute_with_conn(
@@ -345,11 +345,11 @@ class SubscriptionMixin:
         provider_sub_id: Optional[str] = None,
     ) -> bool:
         sql = (
-            f"INSERT INTO subscriptions "
+            "INSERT INTO subscriptions "
             f"(user_id, plan_id, status, start_date, end_date, "
             f" auto_renew, provider, provider_subscription_id, "
-            f" created_at, updated_at) "
-            f"VALUES ({_phs(10)})"
+            " created_at, updated_at) "
+            "VALUES ({})".format(_phs(10))
         )
         if USE_POSTGRES:
             await self._execute_with_conn(
@@ -486,9 +486,9 @@ class SubscriptionMixin:
     # -----------------------------------------------------------------
     async def _read_referral_reward(self, conn, user_id: int) -> Optional[Dict]:
         sql = (
-            f"SELECT COALESCE(total_reward_days, 0) AS total_reward, "
-            f"       COALESCE(claimed_reward_days, 0) AS claimed "
-            f"FROM referral_rewards WHERE user_id = {_ph(1)}"
+            "SELECT COALESCE(total_reward_days, 0) AS total_reward, "
+            "       COALESCE(claimed_reward_days, 0) AS claimed "
+            "FROM referral_rewards WHERE user_id = {}".format(_ph(1))
         )
         return await self._fetchone_with_conn(conn, sql, user_id)
 
@@ -535,7 +535,7 @@ class SubscriptionMixin:
         # — '?' صالح في SQLite فقط، ويفشل على PostgreSQL/MySQL.
         try:
             user_exists = await self.fetchval(
-                f"SELECT 1 FROM users WHERE user_id = {_ph(1)}",
+                "SELECT 1 FROM users WHERE user_id = {}".format(_ph(1)),
                 (user_id,),
             )
             if not user_exists:
@@ -567,12 +567,12 @@ class SubscriptionMixin:
                 async with self.transaction() as conn:
                     # ─── فحص إذا كان الاشتراك الدائم موجوداً ───
                     sql_existing = (
-                        f"SELECT 1 FROM subscriptions "
-                        f"WHERE user_id = {_ph(1)} "
+                        "SELECT 1 FROM subscriptions "
+                        "WHERE user_id = {} "
                         f"AND provider = {_ph(2)} "
                         f"AND status = 'active' "
                         f"AND end_date > {_ph(3)} "
-                        f"LIMIT 1"
+                        "LIMIT 1".format(_ph(1))
                     )
                     now_param = (
                         TimeUtils.utc_now() if USE_POSTGRES
@@ -667,12 +667,12 @@ class SubscriptionMixin:
             return True
 
         sql = (
-            f"SELECT 1 FROM subscriptions s "
-            f"JOIN plans p ON s.plan_id = p.id "
-            f"WHERE s.user_id = {_ph(1)} AND s.status = 'active' "
+            "SELECT 1 FROM subscriptions s "
+            "JOIN plans p ON s.plan_id = p.id "
+            "WHERE s.user_id = {} AND s.status = 'active' "
             f"AND s.end_date > {_ph(2)} "
             f"AND p.is_active = 1 "
-            f"LIMIT 1"
+            "LIMIT 1".format(_ph(1))
         )
         now_param = TimeUtils.utc_now() if USE_POSTGRES else TimeUtils.sql_iso()
         result = await self.fetchval(sql, (user_id, now_param))
@@ -687,7 +687,7 @@ class SubscriptionMixin:
         if self._is_dev_user(user_id):
             return False
 
-        sql = f"SELECT trial_used FROM users WHERE user_id = {_ph(1)}"
+        sql = "SELECT trial_used FROM users WHERE user_id = {}".format(_ph(1))
         result = await self.fetchval(sql, (user_id,), default=0)
         return result == 1
 
@@ -718,7 +718,7 @@ class SubscriptionMixin:
                 async with self.transaction() as conn:
                     trial_used = await self._fetchval_with_conn(
                         conn,
-                        f"SELECT trial_used FROM users WHERE user_id = {_ph(1)}",
+                        "SELECT trial_used FROM users WHERE user_id = {}".format(_ph(1)),
                         user_id,
                         default=1,
                     )
@@ -748,8 +748,8 @@ class SubscriptionMixin:
                         new_end = trial_end
 
                     sql_upd = (
-                        f"UPDATE users SET trial_used = 1, "
-                        f"updated_at = {_ph(1)} WHERE user_id = {_ph(2)}"
+                        "UPDATE users SET trial_used = 1, "
+                        "updated_at = {} WHERE user_id = {}".format(_ph(1), _ph(2))
                     )
                     upd_now = (
                         TimeUtils.utc_now() if USE_POSTGRES
@@ -760,8 +760,8 @@ class SubscriptionMixin:
                     )
 
                     sql_end = (
-                        f"UPDATE users SET subscription_end = {_ph(1)} "
-                        f"WHERE user_id = {_ph(2)}"
+                        "UPDATE users SET subscription_end = {} "
+                        "WHERE user_id = {}".format(_ph(1), _ph(2))
                     )
                     end_val = (
                         new_end if USE_POSTGRES
@@ -788,12 +788,12 @@ class SubscriptionMixin:
     # الإحالة (كود)
     # =================================================================
     async def get_referral_code(self, user_id: int) -> str:
-        sql = f"SELECT referral_code FROM users WHERE user_id = {_ph(1)}"
+        sql = "SELECT referral_code FROM users WHERE user_id = {}".format(_ph(1))
         result = await self.fetchval(sql, (user_id,), default=f"ref_{user_id}")
         return result if result else f"ref_{user_id}"
 
     async def get_user_by_referral_code(self, code: str) -> Optional[int]:
-        sql = f"SELECT user_id FROM users WHERE referral_code = {_ph(1)}"
+        sql = "SELECT user_id FROM users WHERE referral_code = {}".format(_ph(1))
         return await self.fetchval(sql, (code,))
 
     # =================================================================
@@ -801,14 +801,14 @@ class SubscriptionMixin:
     # =================================================================
     async def get_active_subscription(self, user_id: int) -> Optional[Dict]:
         sql = (
-            f"SELECT s.*, p.name, p.duration_days, p.max_channels, "
-            f"       p.max_posts, p.features "
-            f"FROM subscriptions s "
-            f"JOIN plans p ON s.plan_id = p.id AND p.is_active = 1 "
-            f"WHERE s.user_id = {_ph(1)} AND s.status = 'active' "
+            "SELECT s.*, p.name, p.duration_days, p.max_channels, "
+            "       p.max_posts, p.features "
+            "FROM subscriptions s "
+            "JOIN plans p ON s.plan_id = p.id AND p.is_active = 1 "
+            "WHERE s.user_id = {} AND s.status = 'active' "
             f"AND s.end_date > {_ph(2)} "
-            f"ORDER BY p.max_channels DESC, p.max_posts DESC, "
-            f"         s.end_date DESC LIMIT 1"
+            "ORDER BY p.max_channels DESC, p.max_posts DESC, "
+            "         s.end_date DESC LIMIT 1".format(_ph(1))
         )
         now_param = TimeUtils.utc_now() if USE_POSTGRES else TimeUtils.sql_iso()
         return await self.fetchone(sql, (user_id, now_param))
@@ -820,7 +820,7 @@ class SubscriptionMixin:
         return None
 
     async def get_subscription_end(self, user_id: int) -> Optional[datetime]:
-        sql = f"SELECT subscription_end FROM users WHERE user_id = {_ph(1)}"
+        sql = "SELECT subscription_end FROM users WHERE user_id = {}".format(_ph(1))
         result = await self.fetchval(sql, (user_id,))
         return TimeUtils.safe_parse_iso(result) if result else None
 
@@ -828,13 +828,13 @@ class SubscriptionMixin:
     # الباقات
     # =================================================================
     async def get_plan(self, plan_id: int) -> Optional[Dict]:
-        sql = f"SELECT * FROM plans WHERE id = {_ph(1)} AND is_active = 1"
+        sql = "SELECT * FROM plans WHERE id = {} AND is_active = 1".format(_ph(1))
         return await self.fetchone(sql, (plan_id,))
 
     async def get_plan_by_name(self, name: str) -> Optional[Dict]:
         sql = (
-            f"SELECT * FROM plans WHERE name = {_ph(1)} "
-            f"AND is_active = 1 LIMIT 1"
+            "SELECT * FROM plans WHERE name = {} "
+            "AND is_active = 1 LIMIT 1".format(_ph(1))
         )
         return await self.fetchone(sql, (name,))
 
@@ -853,9 +853,9 @@ class SubscriptionMixin:
 
     async def get_gift_plan(self, plan_id: int) -> Optional[Dict]:
         sql = (
-            f"SELECT id, name, description, price, duration_days AS days "
-            f"FROM plans WHERE id = {_ph(1)} AND is_gift = 1 "
-            f"AND is_active = 1"
+            "SELECT id, name, description, price, duration_days AS days "
+            "FROM plans WHERE id = {} AND is_gift = 1 "
+            f"AND is_active = 1".format(_ph(1))
         )
         return await self.fetchone(sql, (plan_id,))
 
@@ -872,7 +872,7 @@ class SubscriptionMixin:
             async with await self._get_user_lock(user_id):
                 async with self.transaction() as conn:
                     sql_gc = (
-                        f"SELECT * FROM gift_codes WHERE code = {_ph(1)}"
+                        "SELECT * FROM gift_codes WHERE code = {}".format(_ph(1))
                     )
                     gift_code = await self._fetchone_with_conn(
                         conn, sql_gc, code
@@ -885,10 +885,10 @@ class SubscriptionMixin:
                         return False, -1
 
                     sql_plan = (
-                        f"SELECT id, name, description, price, "
+                        "SELECT id, name, description, price, "
                         f"       duration_days AS days "
-                        f"FROM plans WHERE id = {_ph(1)} AND is_gift = 1 "
-                        f"AND is_active = 1"
+                        "FROM plans WHERE id = {} AND is_gift = 1 "
+                        f"AND is_active = 1".format(_ph(1))
                     )
                     plan = await self._fetchone_with_conn(
                         conn, sql_plan, gift_code['plan_id']
@@ -898,9 +898,9 @@ class SubscriptionMixin:
 
                     # ✅ v7.7.29: WHERE used_by IS NULL — منع سباق
                     sql_upd = (
-                        f"UPDATE gift_codes SET used_by = {_ph(1)}, "
+                        "UPDATE gift_codes SET used_by = {}, "
                         f"used_at = {_ph(2)} "
-                        f"WHERE id = {_ph(3)} AND used_by IS NULL"
+                        "WHERE id = {} AND used_by IS NULL".format(_ph(1), _ph(3))
                     )
                     used_at = (
                         TimeUtils.utc_now() if USE_POSTGRES
@@ -948,7 +948,7 @@ class SubscriptionMixin:
             async with await self._get_user_lock(user_id):
                 async with self.transaction() as conn:
                     sql_ex = (
-                        f"SELECT 1 FROM users WHERE user_id = {_ph(1)}"
+                        "SELECT 1 FROM users WHERE user_id = {}".format(_ph(1))
                     )
                     exists = await self._fetchval_with_conn(
                         conn, sql_ex, user_id
@@ -1008,8 +1008,8 @@ class SubscriptionMixin:
                 async with self.transaction() as conn:
                     # ✅ v7.7.30 FIX-3: فحص الخطة داخل المعاملة
                     sql_plan = (
-                        f"SELECT duration_days FROM plans "
-                        f"WHERE id = {_ph(1)} AND is_active = 1"
+                        "SELECT duration_days FROM plans "
+                        "WHERE id = {} AND is_active = 1".format(_ph(1))
                     )
                     plan = await self._fetchone_with_conn(
                         conn, sql_plan, plan_id
@@ -1031,12 +1031,12 @@ class SubscriptionMixin:
 
                     if USE_POSTGRES:
                         sql = (
-                            f"INSERT INTO subscriptions "
+                            "INSERT INTO subscriptions "
                             f"(user_id, plan_id, status, start_date, end_date, "
                             f" auto_renew, provider, provider_subscription_id, "
-                            f" created_at, updated_at) "
-                            f"VALUES ({_phs(10)}) "
-                            f"RETURNING id"
+                            " created_at, updated_at) "
+                            "VALUES ({}) "
+                            f"RETURNING id".format(_phs(10))
                         )
                         row = await self._fetchone_with_conn(
                             conn, sql, user_id, plan_id, 'active',
@@ -1047,11 +1047,11 @@ class SubscriptionMixin:
                         sub_id = row['id'] if row else 0
                     elif USE_MYSQL:
                         sql = (
-                            f"INSERT INTO subscriptions "
+                            "INSERT INTO subscriptions "
                             f"(user_id, plan_id, status, start_date, end_date, "
                             f" auto_renew, provider, provider_subscription_id, "
-                            f" created_at, updated_at) "
-                            f"VALUES ({_phs(10)})"
+                            " created_at, updated_at) "
+                            "VALUES ({})".format(_phs(10))
                         )
                         cursor = await conn.cursor()
                         await cursor.execute(
@@ -1065,11 +1065,11 @@ class SubscriptionMixin:
                         await cursor.close()
                     else:
                         sql = (
-                            f"INSERT INTO subscriptions "
+                            "INSERT INTO subscriptions "
                             f"(user_id, plan_id, status, start_date, end_date, "
                             f" auto_renew, provider, provider_subscription_id, "
-                            f" created_at, updated_at) "
-                            f"VALUES ({_phs(10)})"
+                            " created_at, updated_at) "
+                            "VALUES ({})".format(_phs(10))
                         )
                         cursor = await conn.execute(
                             sql,
@@ -1221,10 +1221,10 @@ class SubscriptionMixin:
             f"{secrets.token_urlsafe(12).upper()}"
         )
         sql = (
-            f"INSERT INTO invoices "
+            "INSERT INTO invoices "
             f"(number, user_id, plan_id, amount, currency, status, "
             f" provider, created_at) "
-            f"VALUES ({_phs(8)})"
+            "VALUES ({})".format(_phs(8))
         )
         created = (
             TimeUtils.utc_now() if USE_POSTGRES else TimeUtils.sql_iso()
@@ -1239,9 +1239,9 @@ class SubscriptionMixin:
         self, invoice_number: str, payment_id: str
     ) -> bool:
         sql = (
-            f"UPDATE invoices SET status = 'paid', "
+            "UPDATE invoices SET status = 'paid', "
             f"       provider_payment_id = {_ph(1)}, paid_at = {_ph(2)} "
-            f"WHERE number = {_ph(3)}"
+            "WHERE number = {}".format(_ph(3))
         )
         paid_at = TimeUtils.utc_now() if USE_POSTGRES else TimeUtils.sql_iso()
         return await self.execute(
@@ -1249,15 +1249,15 @@ class SubscriptionMixin:
         ) > 0
 
     async def get_invoice(self, number: str) -> Optional[Dict]:
-        sql = f"SELECT * FROM invoices WHERE number = {_ph(1)}"
+        sql = "SELECT * FROM invoices WHERE number = {}".format(_ph(1))
         return await self.fetchone(sql, (number,))
 
     async def get_user_invoices(
         self, user_id: int, limit: int = 20
     ) -> List[Dict]:
         sql = (
-            f"SELECT * FROM invoices WHERE user_id = {_ph(1)} "
-            f"ORDER BY created_at DESC LIMIT {_ph(2)}"
+            "SELECT * FROM invoices WHERE user_id = {} "
+            "ORDER BY created_at DESC LIMIT {}".format(_ph(1), _ph(2))
         )
         return await self.fetchall(sql, (user_id, limit))
 
@@ -1269,9 +1269,9 @@ class SubscriptionMixin:
         event_type: str, data: dict,
     ) -> bool:
         sql = (
-            f"INSERT INTO payment_logs "
+            "INSERT INTO payment_logs "
             f"(user_id, provider, event_type, data, created_at) "
-            f"VALUES ({_phs(5)})"
+            "VALUES ({})".format(_phs(5))
         )
         created = TimeUtils.utc_now() if USE_POSTGRES else TimeUtils.sql_iso()
         return await self.execute(
@@ -1286,8 +1286,8 @@ class SubscriptionMixin:
             async with await self._get_user_lock(user_id):
                 async with self.transaction() as conn:
                     sql_plan = (
-                        f"SELECT * FROM plans "
-                        f"WHERE id = {_ph(1)} AND is_active = 1"
+                        "SELECT * FROM plans "
+                        "WHERE id = {} AND is_active = 1".format(_ph(1))
                     )
                     plan = await self._fetchone_with_conn(
                         conn, sql_plan, plan_id
@@ -1297,9 +1297,9 @@ class SubscriptionMixin:
                         return False
 
                     sql_inv = (
-                        f"SELECT * FROM invoices "
-                        f"WHERE number = {_ph(1)} AND user_id = {_ph(2)} "
-                        f"AND status = 'pending'"
+                        "SELECT * FROM invoices "
+                        "WHERE number = {} AND user_id = {} "
+                        f"AND status = 'pending'".format(_ph(1), _ph(2))
                     )
                     invoice = await self._fetchone_with_conn(
                         conn, sql_inv, invoice_number, user_id
@@ -1317,10 +1317,10 @@ class SubscriptionMixin:
                         return False
 
                     sql_paid = (
-                        f"UPDATE invoices SET status = 'paid', "
+                        "UPDATE invoices SET status = 'paid', "
                         f"       provider_payment_id = {_ph(1)}, "
                         f"       paid_at = {_ph(2)} "
-                        f"WHERE number = {_ph(3)}"
+                        "WHERE number = {}".format(_ph(3))
                     )
                     paid_at = (
                         TimeUtils.utc_now() if USE_POSTGRES
@@ -1359,9 +1359,9 @@ class SubscriptionMixin:
     ) -> Optional[str]:
         try:
             sql = (
-                f"INSERT INTO gift_codes "
+                "INSERT INTO gift_codes "
                 f"(code, plan_id, creator_id, created_at) "
-                f"VALUES ({_phs(4)})"
+                "VALUES ({})".format(_phs(4))
             )
             created = (
                 TimeUtils.utc_now() if USE_POSTGRES
@@ -1412,10 +1412,10 @@ class SubscriptionMixin:
                     day_end = day_start + timedelta(days=1)
 
                     sql_cnt = (
-                        f"SELECT COUNT(*) FROM referrals "
-                        f"WHERE referrer_id = {_ph(1)} "
+                        "SELECT COUNT(*) FROM referrals "
+                        "WHERE referrer_id = {} "
                         f"AND created_at >= {_ph(2)} "
-                        f"AND created_at < {_ph(3)}"
+                        f"AND created_at < {_ph(3)}".format(_ph(1))
                     )
 
                     # ✅ v7.7.30 FIX-2: تمرير صريح حسب نوع DB
@@ -1486,8 +1486,8 @@ class SubscriptionMixin:
                 await self._ensure_referral_reward_row(conn, user_id)
 
                 sql_total = (
-                    f"SELECT COUNT(*) FROM referrals "
-                    f"WHERE referrer_id = {_ph(1)}"
+                    "SELECT COUNT(*) FROM referrals "
+                    "WHERE referrer_id = {}".format(_ph(1))
                 )
                 total = await self._fetchval_with_conn(
                     conn, sql_total, user_id, default=0
@@ -1579,9 +1579,9 @@ class SubscriptionMixin:
                                 return 0
 
                     sql_upd = (
-                        f"UPDATE referral_rewards "
-                        f"SET claimed_reward_days = claimed_reward_days "
-                        f"  + {_ph(1)} WHERE user_id = {_ph(2)}"
+                        "UPDATE referral_rewards "
+                        "SET claimed_reward_days = claimed_reward_days "
+                        "  + {} WHERE user_id = {}".format(_ph(1), _ph(2))
                     )
                     await self._execute_with_conn(
                         conn, sql_upd, available, user_id
@@ -1609,8 +1609,8 @@ class SubscriptionMixin:
 
     async def get_referrals_list(self, user_id: int) -> List[int]:
         sql = (
-            f"SELECT referred_id FROM referrals "
-            f"WHERE referrer_id = {_ph(1)} ORDER BY created_at DESC"
+            "SELECT referred_id FROM referrals "
+            "WHERE referrer_id = {} ORDER BY created_at DESC".format(_ph(1))
         )
         referrals = await self.fetchall(sql, (user_id,))
         return [ref['referred_id'] for ref in referrals]
@@ -1701,8 +1701,8 @@ class SubscriptionMixin:
 
     async def update_reminder_sent(self, user_id: int) -> bool:
         sql = (
-            f"UPDATE user_reminder_settings "
-            f"SET last_reminder_sent = {_ph(1)} WHERE user_id = {_ph(2)}"
+            "UPDATE user_reminder_settings "
+            "SET last_reminder_sent = {} WHERE user_id = {}".format(_ph(1), _ph(2))
         )
         sent_at = TimeUtils.utc_now() if USE_POSTGRES else TimeUtils.sql_iso()
         return await self.execute(sql, (sent_at, user_id)) > 0

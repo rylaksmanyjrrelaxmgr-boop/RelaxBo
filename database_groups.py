@@ -61,6 +61,16 @@ import json
 from datetime import timedelta
 from typing import Dict, List, Optional, Tuple, Any
 
+# v5.7.32 SQL_INJECTION_FIX: column/table name validation
+import re as _re_sql_fix
+_COL_SQL_FIX_RE = _re_sql_fix.compile(r'^[a-zA-Z_][a-zA-Z0-9_]*$')
+
+def _validate_col(name):
+    if _COL_SQL_FIX_RE.match(str(name)):
+        return name
+    raise ValueError("Invalid column/table name: " + repr(name))
+
+
 logger = logging.getLogger(__name__)
 
 _DEFAULT_MAX_GLOBAL_BANNED_WORDS = 10000
@@ -588,7 +598,7 @@ class GroupsMixin:
                     await self._execute_with_conn(
                         conn,
                         self._prepare_query(
-                            f"DELETE FROM {table} WHERE chat_id = ?"
+                            "DELETE FROM {} WHERE chat_id = ?".format(_validate_col(table))
                         ),
                         chat_id,
                     )
@@ -1220,7 +1230,7 @@ class GroupsMixin:
         actual_columns = await self._get_group_security_columns()
         if not actual_columns:
             logger.error(
-                f"❌ update_security_settings: "
+                "❌ update_security_settings: "
                 f"لا توجد أعمدة لـ chat={chat_id}"
             )
             return False
@@ -1276,8 +1286,8 @@ class GroupsMixin:
             updates = [f"{key} = ?" for key in valid_kwargs]
             values = list(valid_kwargs.values()) + [chat_id]
             query = self._prepare_query(
-                f"UPDATE group_security SET {', '.join(updates)} "
-                f"WHERE chat_id = ?"
+                "UPDATE group_security SET {} "
+                "WHERE chat_id = ?".format(', '.join(updates))
             )
             insert_q = self._prepare_query(
                 "INSERT OR IGNORE INTO group_security "
@@ -1538,8 +1548,8 @@ class GroupsMixin:
         updates = [f"{key} = ?" for key in kwargs]
         values = list(kwargs.values()) + [chat_id]
         query = self._prepare_query(
-            f"UPDATE auto_reply_settings "
-            f"SET {', '.join(updates)} WHERE chat_id = ?"
+            "UPDATE auto_reply_settings "
+            "SET {} WHERE chat_id = ?".format(', '.join(updates))
         )
         result = await self.execute(query, tuple(values)) > 0
         if result and self.CACHE_AVAILABLE:
@@ -1689,7 +1699,7 @@ class GroupsMixin:
                     def _log_task_exc(t: asyncio.Task):
                         if not t.cancelled() and t.exception():
                             logger.debug(
-                                f"increment_usage_count: "
+                                "increment_usage_count: "
                                 f"{t.exception()}"
                             )
 
@@ -1959,7 +1969,7 @@ class GroupsMixin:
                     )
                     if not isinstance(max_words, int) or max_words <= 0:
                         logger.warning(
-                            f"⚠️ MAX_GLOBAL_BANNED_WORDS غير صالح "
+                            "⚠️ MAX_GLOBAL_BANNED_WORDS غير صالح "
                             f"({max_words!r}) → استخدام "
                             f"{_DEFAULT_MAX_GLOBAL_BANNED_WORDS}"
                         )
@@ -1971,7 +1981,7 @@ class GroupsMixin:
                             f"الأقصى ({count}/{max_words}) "
                             f"word={word!r}\n"
                             f"   💡 ارفع الحد: "
-                            f"config.CONFIG.MAX_GLOBAL_BANNED_WORDS "
+                            "config.CONFIG.MAX_GLOBAL_BANNED_WORDS "
                             f"= {max_words * 2} مثلاً"
                         )
                         return False, False
@@ -2263,8 +2273,8 @@ class GroupsMixin:
             updates = [f"{key} = ?" for key in valid_kwargs]
             values = list(valid_kwargs.values()) + [chat_id]
             query = self._prepare_query(
-                f"UPDATE group_security SET {', '.join(updates)} "
-                f"WHERE chat_id = ?"
+                "UPDATE group_security SET {} "
+                "WHERE chat_id = ?".format(', '.join(updates))
             )
             result = await self.execute(query, tuple(values)) > 0
             if result and self.CACHE_AVAILABLE:
@@ -2288,7 +2298,7 @@ class GroupsMixin:
             cid = int(channel_id)
         except (TypeError, ValueError):
             logger.error(
-                f"❌ set_group_log_channel: "
+                "❌ set_group_log_channel: "
                 f"channel_id غير صالح: {channel_id!r}"
             )
             return False
@@ -2312,7 +2322,7 @@ class GroupsMixin:
                 )
             except Exception as e:
                 logger.error(
-                    f"❌ set_group_log_channel: "
+                    "❌ set_group_log_channel: "
                     f"ensure group: {e}"
                 )
                 return False
@@ -2668,14 +2678,14 @@ class GroupsMixin:
                 await self._execute_with_conn(
                     conn,
                     self._prepare_query(
-                        f"INSERT INTO penalty_archive "
+                        "INSERT INTO penalty_archive "
                         f"(id, user_id, chat_id, penalty_type, duration, "
                         f" start_time, end_time, reason, issued_by, "
                         f" status, created_at, archived_at) "
-                        f"SELECT id, user_id, chat_id, penalty_type, "
+                        "SELECT id, user_id, chat_id, penalty_type, "
                         f" duration, start_time, end_time, reason, "
                         f" issued_by, 'expired', created_at, ? "
-                        f"FROM user_penalties WHERE id IN ({placeholders})"
+                        "FROM user_penalties WHERE id IN ({})".format(placeholders)
                     ),
                     now, *ids,
                 )
@@ -2688,8 +2698,8 @@ class GroupsMixin:
             await self._execute_with_conn(
                 conn,
                 self._prepare_query(
-                    f"UPDATE user_penalties SET status = 'expired' "
-                    f"WHERE id IN ({placeholders})"
+                    "UPDATE user_penalties SET status = 'expired' "
+                    "WHERE id IN ({})".format(placeholders)
                 ),
                 *ids,
             )

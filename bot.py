@@ -979,6 +979,44 @@ def record_bot_metric(key: str, value: Any = 1) -> None:
     except Exception:
         pass
 
+
+async def _weekly_perf_report(bot) -> None:
+    """v5.7.37: Weekly performance report to developer."""
+    import time as _time
+    while True:
+        await asyncio.sleep(7 * 24 * 3600)
+        try:
+            dev_id = int(getattr(CONFIG, "PRIMARY_OWNER_ID", 0) or 0)
+            if not dev_id:
+                continue
+            uptime_s = int(_time.monotonic() - _BOT_METRICS.get("started_at", _time.monotonic()))
+            uptime_d = uptime_s // 86400
+            uptime_h = (uptime_s % 86400) // 3600
+            posts_ok = _BOT_METRICS.get("posts_success", 0)
+            posts_fail = _BOT_METRICS.get("posts_failed", 0)
+            cmds = _BOT_METRICS.get("commands_total", 0)
+            pings = _BOT_METRICS.get("pings_total", 0)
+            ping_min = _BOT_METRICS.get("ping_min_ms", "?")
+            ping_max = _BOT_METRICS.get("ping_max_ms", "?")
+            ping_avg = (_BOT_METRICS.get("ping_sum_ms", 0) / pings) if pings else 0
+            report = (
+                "📊 <b>Weekly Performance Report</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                f"⏱ Uptime: <b>{uptime_d}d {uptime_h}h</b>\n"
+                f"✅ Posts OK: <b>{posts_ok}</b>\n"
+                f"❌ Posts Fail: <b>{posts_fail}</b>\n"
+                f"⏱ Commands: <b>{cmds}</b>\n"
+                f"📏 Pings: <b>{pings}</b> (avg={ping_avg:.0f}ms)\n"
+                f"   min=<b>{ping_min}ms</b> max=<b>{ping_max}ms</b>"
+            )
+            try:
+                await safe_send(bot, dev_id, report, parse_mode='HTML')
+                logger.info("weekly report sent to dev %d", dev_id)
+            except Exception as e:
+                logger.warning("weekly report send: %s", e)
+        except Exception as e:
+            logger.error("weekly report loop: %s", e, exc_info=True)
+
 def _wrap_handler_with_timing(handler: Callable, name: str) -> Callable:
     if not callable(handler):
         return handler
@@ -2453,9 +2491,9 @@ async def cmd_posts_stats(update, context):
         _interval_24h = "datetime('now', '-24 hours')"
         _pub_true = "1"
 
-    async def _try_count(sql: str):
+    async def _try_count(sql: str, params=None):
         try:
-            row = await DB.fetchone(sql)
+            row = await DB.fetchone(sql, params)
             if row is None:
                 return 0, None
             n = row.get('n', 0) if isinstance(row, dict) else (row[0] if row else 0)
@@ -2465,7 +2503,7 @@ async def cmd_posts_stats(update, context):
 
     cnt_total, _ = await _try_count("SELECT COUNT(*) AS n FROM posts")
     cnt_p1, err_p1 = await _try_count(
-        f"SELECT COUNT(*) AS n FROM posts WHERE published = {_pub_true} AND created_at > {_interval_24h}"
+        "SELECT COUNT(*) AS n FROM posts WHERE published = ? AND created_at > ?", (_pub_true, _interval_24h)
     )
     # 🆕 v5.7.24: fallback لم يعد مطلوباً (كنا نستخدم TRUE سابقاً).
     # لكن نُبقيه كطبقة دفاع رخيصة في حال تغيّرت `_interval_24h` مستقبلاً.
@@ -2475,7 +2513,7 @@ async def cmd_posts_stats(update, context):
             _pub_true, err_p1,
         )
         cnt_p1, err_p1 = await _try_count(
-            f"SELECT COUNT(*) AS n FROM posts WHERE published = 1 AND created_at > {_interval_24h}"
+            "SELECT COUNT(*) AS n FROM posts WHERE published = 1 AND created_at > ?", (_interval_24h,)
         )
 
     lines = ["📊 <b>إحصائيات النشر</b>", ""]
@@ -2647,7 +2685,7 @@ async def main():
     logger.info("👨‍💼 المالك: %s", CONFIG.PRIMARY_OWNER_ID)
 
     logger.info(
-        "📦 bot.py: v5.7.29 | kill_prev=on | init_retry=on | webhook_force=on | "
+        "📦 bot.py: v5.7.31 | kill_prev=on | init_retry=on | webhook_force=on | "
         "webhook_verify=on | updater_stop=on | published_true_fix=on | "
         "hotfix_removed=on | "
         "diag_incoming=%r | "
@@ -2657,7 +2695,10 @@ async def main():
         "restart_exitcode=on | db_errors_cmd=on | html_chunking_fix=on | "
         "early_health=on | bg_managed_bots=on | bg_commands=on | early_port=%d | "
         "stagger=%.1fs | admin_collect_timeout=%.0fs | index_hints=off(auto) | "
-        "perf_sd1=on(uc_active_idx) | perf_sd2=on(mv_refresh+batch_flush+par_analysis)",
+        "perf_sd1=on(uc_active_idx) | perf_sd2=on(mv_refresh+batch_flush+par_analysis) | "
+        "perf_sd3=on(slowmode_bg+penalty_parallel) | "
+        "perf_sd4=on(ratelimiter_release_fix+warn_parallel+penalty_msg_bg) | "
+        "perf_sd5=on(db_pool_min20+ratelimiter_30concurrent+send_timeout_2s)",
         _DIAG_INCOMING,
         _SPAM_DETECTOR_VERSION or "N/A",
         _SPAM_DETECTOR_LAYERS_COUNT,
@@ -3019,6 +3060,7 @@ async def main():
         ("mood", CommandHandlers.mood),
         ("admin", CommandHandlers.admin),
         ("broadcast", CommandHandlers.broadcast),
+        ("health", CommandHandlers.health),
         ("set_force", CommandHandlers.set_force),
         ("set_update_ch", CommandHandlers.set_update_ch),
         ("set_log_ch", CommandHandlers.set_log_ch),
@@ -3229,6 +3271,7 @@ async def main():
     tasks: List[asyncio.Task] = []
     _bg_task_specs: List[Tuple[str, Any, tuple]] = [
         ("keep_alive", keep_alive, ()),
+        ("weekly_perf_report", _weekly_perf_report, (app.bot,)),
         ("auto_publish", BackgroundTasks.auto_publish, (app.bot,)),
         ("auto_backup", BackgroundTasks.auto_backup, ()),
         ("reminders", BackgroundTasks.reminders, (app.bot,)),

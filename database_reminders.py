@@ -96,6 +96,16 @@ import inspect as _inspect_mod
 from datetime import datetime, timezone, timedelta
 from typing import Dict, List, Optional, Any, Callable, Awaitable
 
+# v5.7.32 SQL_INJECTION_FIX: column/table name validation
+import re as _re_sql_fix
+_COL_SQL_FIX_RE = _re_sql_fix.compile(r'^[a-zA-Z_][a-zA-Z0-9_]*$')
+
+def _validate_col(name):
+    if _COL_SQL_FIX_RE.match(str(name)):
+        return name
+    raise ValueError("Invalid column/table name: " + repr(name))
+
+
 logger = logging.getLogger(__name__)
 
 # 🆕 v1.5 FIX-FILES-VERSION: version detection for /files command
@@ -350,7 +360,7 @@ class RemindersMixin:
                 else:
                     logger.warning(
                         f"⚠️ فشل إنشاء صف تذكيرات لـ {user_id} — "
-                        f"سيُستخدم default (from-memory only)"
+                        "سيُستخدم default (from-memory only)"
                     )
                 settings = self._default_settings_reminders(user_id)
 
@@ -422,7 +432,7 @@ class RemindersMixin:
                 if not created:
                     logger.warning(
                         f"⚠️ فشل إنشاء صف تذكيرات: {user_id} — "
-                        f"update aborted"
+                        "update aborted"
                     )
                     return False
 
@@ -430,7 +440,7 @@ class RemindersMixin:
             # (params_dict.keys() كلها في ALLOWED_UPDATE_COLUMNS)
             updates = ", ".join([f"{k} = ?" for k in params_dict.keys()])
             values = list(params_dict.values()) + [user_id]
-            query = f"UPDATE user_reminder_settings SET {updates} WHERE user_id = ?"
+            query = "UPDATE user_reminder_settings SET {} WHERE user_id = ?".format(updates)
 
             result = await self.execute(query, tuple(values)) > 0
 
@@ -771,9 +781,9 @@ class RemindersMixin:
             now_dt = self._now_utc_reminders()  # ✅ datetime نظيف
 
             result = await self.execute(
-                f"UPDATE user_reminder_settings "
-                f"SET {col} = ?, last_reminder_sent = ? "
-                f"WHERE user_id = ?",
+                "UPDATE user_reminder_settings "
+                "SET {} = ?, last_reminder_sent = ? "
+                "WHERE user_id = ?".format(_validate_col(col)),
                 (now_dt, now_dt, user_id),
             ) > 0
 
@@ -813,9 +823,9 @@ class RemindersMixin:
                 placeholders = ",".join(["?"] * len(batch))
 
                 updated = await self.execute(
-                    f"UPDATE user_reminder_settings "
-                    f"SET {col} = ?, last_reminder_sent = ? "
-                    f"WHERE user_id IN ({placeholders})",
+                    "UPDATE user_reminder_settings "
+                    "SET {} = ?, last_reminder_sent = ? "
+                    "WHERE user_id IN ({})".format(_validate_col(col), placeholders),
                     (now_dt, now_dt, *batch),
                 )
                 total += updated or 0
@@ -1141,7 +1151,7 @@ class RemindersMixin:
                             )
                             if not exists:
                                 await conn.execute(
-                                    f'ALTER TABLE user_reminder_settings '
+                                    'ALTER TABLE user_reminder_settings '
                                     f'ADD COLUMN "{col_name}" {col_type}'
                                 )
                                 logger.info(
@@ -1160,7 +1170,7 @@ class RemindersMixin:
                                 if "TEXT DEFAULT" in safe_type.upper():
                                     safe_type = "VARCHAR(255) DEFAULT 'ar'"
                                 await conn.execute(
-                                    f"ALTER TABLE user_reminder_settings "
+                                    "ALTER TABLE user_reminder_settings "
                                     f"ADD COLUMN `{col_name}` {safe_type}"
                                 )
                                 logger.info(
@@ -1174,7 +1184,7 @@ class RemindersMixin:
                             cols = {r[1] for r in rows}
                             if col_name not in cols:
                                 await conn.execute(
-                                    f"ALTER TABLE user_reminder_settings "
+                                    "ALTER TABLE user_reminder_settings "
                                     f"ADD COLUMN {col_name} {col_type}"
                                 )
                                 logger.info(

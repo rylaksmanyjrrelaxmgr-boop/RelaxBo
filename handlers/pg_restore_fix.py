@@ -771,7 +771,16 @@ async def restore_backup_to_postgres(backup_path) -> dict:
             if head.startswith(PGDMP_MAGIC):
                 return await _restore_custom_dump(path, dsn)
 
-            if _PGDMP_TEXT in head or head.lstrip().startswith(b"--"):
+            # 🆕 v9.7.35-DETECT: توسيع كشف SQL النصي — بجانب توقيع
+            # pg_dump (--) نقبل ملفات تبدأ بـ PRAGMA / BEGIN / CREATE /
+            # INSERT (مثل مخرجات sqlite3 .dump) — كانت تُرفض خطأً
+            # بـ "صيغة نسخة غير معروفة".
+            if (_PGDMP_TEXT in head
+                    or head.lstrip().startswith(b"--")
+                    or head.lstrip().startswith(b"PRAGMA")
+                    or head.lstrip().startswith(b"BEGIN")
+                    or head.lstrip().startswith(b"CREATE")
+                    or head.lstrip().startswith(b"INSERT")):
                 return await _restore_plain_sql(path, dsn)
 
             return _err("صيغة نسخة غير معروفة "

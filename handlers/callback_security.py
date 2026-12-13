@@ -1,3 +1,7 @@
+# vs_indent_fixed
+# violation_strikes_buttons_fixed
+# penalty_feedback_v2_fixed
+# all_penalty_feedback_fixed
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
@@ -822,12 +826,19 @@ class SecurityCallbacks:
     @staticmethod
     async def _show_penalty_type_selection(update, context, query, chat_id,
                                             lang, setting_key):
-        penalty_types = [
-            (await _trans('mute_btn', lang, "🔇"), "mute"),
-            (await _trans('ban_btn', lang, "🚫"), "ban"),
-            (await _trans('kick_btn', lang, "👢"), "kick"),
-            (await _trans('restrict_btn', lang, "🔒"), "restrict"),
-            (await _trans('no_penalty_btn', lang, "🚫"), "none")]
+        # v5.7.73 night_mode_options_fixed
+        if setting_key == 'night_action':
+            penalty_types = [
+                ("🔒 إغلاق المجموعة", "restrict"),
+                ("🤐 كتم الكل", "mute"),
+                ("✅ مفتوح", "none")]
+        else:
+            penalty_types = [
+                (await _trans('mute_btn', lang, "🔇"), "mute"),
+                (await _trans('ban_btn', lang, "🚫"), "ban"),
+                (await _trans('kick_btn', lang, "👢"), "kick"),
+                (await _trans('restrict_btn', lang, "🔒"), "restrict"),
+                (await _trans('no_penalty_btn', lang, "🚫"), "none")]
         kb = []
         for label, ptype in penalty_types:
             callback = f"sec_set_{setting_key}:{chat_id}:{ptype}"
@@ -842,6 +853,56 @@ class SecurityCallbacks:
         text = await _trans('choose_penalty_type', lang, "🚫")
         await _safe_edit(query, text, reply_markup=InlineKeyboardMarkup(kb),
             bot=context.bot)
+
+    @staticmethod
+    async def _show_penalty_hub(query, context, chat_id, lang):
+        """🆕 v5.7.69: عرض كل العقوبات في قائمة واحدة موحّدة."""
+        try:
+            settings = await SecurityCallbacks._get_security_settings_cached(
+                chat_id) or {}
+            _PL = {'mute': '🔇 كتم', 'ban': '🚫 حظر', 'kick': '👢 طرد',
+                    'restrict': '🔒 تقييد', 'warn': '⚠️ تحذير',
+                    'none': '✅ لا عقوبة'}
+            def _fd(secs):
+                if not secs or secs == 0: return 'دائم'
+                if secs >= 86400: return f'{secs // 86400}ي'
+                if secs >= 3600: return f'{secs // 3600}س'
+                if secs >= 60: return f'{secs // 60}د'
+                return f'{secs}ث'
+            kb = []
+            ap = settings.get('auto_penalty', 'none')
+            ad = int(settings.get('auto_mute_duration', 3600) or 3600)
+            kb.append([InlineKeyboardButton(
+                f"🔗 الروابط والمنشنات: {_PL.get(ap, ap)} ({_fd(ad)})",
+                callback_data=f"sec_penalty:{chat_id}")])
+            wp = settings.get('warn_penalty', 'mute')
+            wd = int(settings.get('warn_penalty_duration', 3600) or 3600)
+            kb.append([InlineKeyboardButton(
+                f"⚠️ التحذيرات: {_PL.get(wp, wp)} ({_fd(wd)})",
+                callback_data=f"sec_warn_penalty:{chat_id}")])
+            dp = settings.get('delete_penalty', 'none')
+            kb.append([InlineKeyboardButton(
+                f"🗑️ الحذف: {_PL.get(dp, dp)}",
+                callback_data=f"sec_del_pen:{chat_id}")])
+            fp = settings.get('antiflood_penalty', 'mute')
+            kb.append([InlineKeyboardButton(
+                f"🌊 الفيضان: {_PL.get(fp, fp)}",
+                callback_data=f"sec_antiflood_settings:{chat_id}")])
+            np_ = settings.get('night_mode_action', 'mute')
+            kb.append([InlineKeyboardButton(
+                f"🌙 الوضع الليلي: " + ("🔒 إغلاق" if np_ == "restrict" else ("🤐 كتم الكل" if np_ == "mute" else ("✅ مفتوح" if np_ == "none" else _PL.get(np_, np_)))),
+                callback_data=f"sec_night_settings:{chat_id}")])
+            kb.append([
+                InlineKeyboardButton("⏱️ مدد العقوبات", callback_data=f"sec_penalty_durations:{chat_id}"),
+                InlineKeyboardButton("🚨 مخالفات", callback_data=f"sec_violation_settings:{chat_id}")
+            ])
+            kb.append([InlineKeyboardButton(
+                KeyboardFactory.get_text("back", lang),
+                callback_data=f"sec_close:{chat_id}")])
+            await _safe_edit(query, "⚖️ العقوبات",
+                reply_markup=InlineKeyboardMarkup(kb), bot=context.bot)
+        except Exception as e:
+            logger.error(f"_show_penalty_hub: {e}", exc_info=True)
 
     @staticmethod
     async def _show_all_penalty_durations_menu(query, context, chat_id, lang):
@@ -1333,7 +1394,12 @@ class SecurityCallbacks:
                 await SecurityCallbacks._invalidate_security_settings_cache(
                     chat_id
                 )
-                await SecurityCallbacks._refresh_security_view(
+                # v5.7.78: toast + return to penalty hub
+                try:
+                    await _safe_answer(query, "✅ تم التحديث")
+                except Exception:
+                    pass
+                await SecurityCallbacks._show_penalty_hub(
                     query, context, chat_id, lang)
                 return
             if action == "penalty":
@@ -1441,6 +1507,11 @@ class SecurityCallbacks:
                     update, context, query, chat_id, lang,
                     'violation_penalty')
                 return
+            # v5.7.71 penalty_hub_route_fixed: route to penalty hub
+            if action == "penalty_hub":
+                await SecurityCallbacks._show_penalty_hub(
+                    query, context, chat_id, lang)
+                return
             await _safe_edit(query,
                 await _trans('not_available', lang, "⚠️"), bot=context.bot)
         except Exception as e:
@@ -1530,10 +1601,12 @@ class SecurityCallbacks:
         await _safe_edit(query,
             await _trans('applying_changes', lang, "⏳ جاري التطبيق..."),
             bot=context.bot)
-        _schedule_task(
-            SecurityCallbacks._refresh_security_view(
-                query, context, chat_id, lang)
-        )
+        try:
+            await _safe_answer(query, "✅ تم التطبيق")
+        except Exception:
+            pass
+        await SecurityCallbacks._show_penalty_hub(
+            query, context, chat_id, lang)
 
     # ═══════════════════════════════════════════════════════════════
     # الموجّه المعاملاتي
@@ -1679,7 +1752,12 @@ class SecurityCallbacks:
             await DB.update_security_settings(chat_id, max_warnings=count)
             await SecurityCallbacks._invalidate_security_settings_cache(
                 chat_id)
-            await SecurityCallbacks._refresh_security_view(
+            # v5.7.77: toast + return to penalty hub
+            try:
+                await _safe_answer(query, "✅ تم التحديث")
+            except Exception:
+                pass
+            await SecurityCallbacks._show_penalty_hub(
                 query, context, chat_id, lang)
             return True
 
@@ -1761,7 +1839,12 @@ class SecurityCallbacks:
                 warn_penalty=penalty_type)
             await SecurityCallbacks._invalidate_security_settings_cache(
                 chat_id)
-            await SecurityCallbacks._refresh_security_view(
+            # v5.7.77: toast + return to penalty hub
+            try:
+                await _safe_answer(query, "✅ تم التحديث")
+            except Exception:
+                pass
+            await SecurityCallbacks._show_penalty_hub(
                 query, context, chat_id, lang)
             return True
 
@@ -1790,7 +1873,21 @@ class SecurityCallbacks:
             await DB.update_security_settings(chat_id, **{col: duration})
             await SecurityCallbacks._invalidate_security_settings_cache(
                 chat_id)
-            await SecurityCallbacks._refresh_security_view(
+            # v5.7.72 set_duration_feedback_fixed: toast + return to hub
+            try:
+                if duration == 0:
+                    await _safe_answer(query, "✅ تم تحديد المدة: دائم")
+                elif duration >= 86400:
+                    await _safe_answer(query, f"✅ تم تحديد المدة: {duration // 86400} يوم")
+                elif duration >= 3600:
+                    await _safe_answer(query, f"✅ تم تحديد المدة: {duration // 3600} ساعة")
+                elif duration >= 60:
+                    await _safe_answer(query, f"✅ تم تحديد المدة: {duration // 60} دقيقة")
+                else:
+                    await _safe_answer(query, "✅ تم تحديد المدة")
+            except Exception:
+                pass
+            await SecurityCallbacks._show_penalty_hub(
                 query, context, chat_id, lang)
             return True
 
@@ -1827,9 +1924,27 @@ class SecurityCallbacks:
                 return True
             await SecurityCallbacks._invalidate_security_settings_cache(
                 chat_id)
-            await SecurityCallbacks._refresh_security_view(
+            # v5.7.77: toast + return to penalty hub
+            try:
+                await _safe_answer(query, "✅ تم التحديث")
+            except Exception:
+                pass
+            await SecurityCallbacks._show_penalty_hub(
                 query, context, chat_id, lang)
             return True
+
+        # ─── sec_penalty_hub:<chat> ──────────────────────────────
+        # 🆕 v5.7.69: قائمة عقوبات موحّدة
+        if data.startswith("sec_penalty_hub:"):
+            chat_id = _extract_chat_id(data)  # penalty_hub_chatid_fixed
+            if chat_id is None:
+                return await _invalid_data(query, context, lang)
+            if not await _require_sec_auth(query, context, user_id,
+                                            chat_id, lang):
+                return True
+            await SecurityCallbacks._show_penalty_hub(
+                query, context, chat_id, lang)
+            return
 
         # ─── sec_penalty_durations:<chat> ─────────────────────────
         if data.startswith("sec_penalty_durations:"):
@@ -1912,8 +2027,40 @@ class SecurityCallbacks:
             await DB.update_security_settings(chat_id, warn_enabled=new_val)
             await SecurityCallbacks._invalidate_security_settings_cache(
                 chat_id)
-            await SecurityCallbacks._refresh_security_view(
-                query, context, chat_id, lang)
+                        # v5.7.54 warn_toggle_rerender v3: stay on warn section with status
+            try:
+                if new_val:
+                    await _safe_answer(query, "✅ تم تفعيل التحذيرات")
+                else:
+                    await _safe_answer(query, "❌ تم تعطيل التحذيرات")
+            except Exception:
+                pass
+            settings = (await SecurityCallbacks.
+                        _get_security_settings_cached(chat_id))
+            _we = _coerce_int(settings.get('warn_enabled', 0))
+            _status = ("✅ مفعّل" if _we
+                       else "❌ معطّل")
+            _toggle_text = ("✅ التحذيرات: مفعّل" if _we
+                            else "❌ التحذيرات: معطّل")
+            _wm = await _trans('warnings_management', lang, "⚠️")
+            _sep = "━" * 17
+            _title = _wm + chr(10) + _sep + chr(10) + "📌 الحالة: " + _status
+            _kb = InlineKeyboardMarkup([
+                [InlineKeyboardButton(_toggle_text,
+                    callback_data=f"sec_warn_toggle:{chat_id}")],
+                [InlineKeyboardButton(await _trans('warn_count_btn',
+                    lang, "🔢"), callback_data=f"sec_warn_count:{chat_id}")],
+                [InlineKeyboardButton(await _trans('warn_penalty_btn',
+                    lang, "⚖️"),
+                    callback_data=f"sec_warn_penalty:{chat_id}")],
+                [InlineKeyboardButton(await _trans(
+                    'warn_penalty_duration_btn', lang, "⏱️"),
+                    callback_data=f"sec_warn_penalty_duration:{chat_id}")],
+                [InlineKeyboardButton(
+                    KeyboardFactory.get_text("back", lang),
+                    callback_data=f"{CB.GRP_SET}:{chat_id}")]])
+            await _safe_edit(query, _title,
+                reply_markup=_kb, bot=context.bot)
             return True
 
         # ─── sec_penalty_<type>:<chat> ────────────────────────────
@@ -1938,7 +2085,12 @@ class SecurityCallbacks:
                 await SecurityCallbacks._invalidate_security_settings_cache(
                     chat_id
                 )
-                await SecurityCallbacks._refresh_security_view(
+                # v5.7.78: toast + return to penalty hub
+                try:
+                    await _safe_answer(query, "✅ تم التحديث")
+                except Exception:
+                    pass
+                await SecurityCallbacks._show_penalty_hub(
                     query, context, chat_id, lang)
             else:
                 await _safe_edit(query,
@@ -1998,7 +2150,12 @@ class SecurityCallbacks:
                 await SecurityCallbacks._invalidate_security_settings_cache(
                     chat_id
                 )
-                await SecurityCallbacks._refresh_security_view(
+                # v5.7.78: toast + return to penalty hub
+                try:
+                    await _safe_answer(query, "✅ تم التحديث")
+                except Exception:
+                    pass
+                await SecurityCallbacks._show_penalty_hub(
                     query, context, chat_id, lang)
             return True
 
@@ -2049,7 +2206,12 @@ class SecurityCallbacks:
                 await SecurityCallbacks._invalidate_security_settings_cache(
                     chat_id
                 )
-                await SecurityCallbacks._refresh_security_view(
+                # v5.7.78: toast + return to penalty hub
+                try:
+                    await _safe_answer(query, "✅ تم التحديث")
+                except Exception:
+                    pass
+                await SecurityCallbacks._show_penalty_hub(
                     query, context, chat_id, lang)
             else:
                 await _safe_edit(query,
@@ -2070,6 +2232,24 @@ class SecurityCallbacks:
             return True
 
         # ─── sec_set_violation_strikes ────────────────────────────
+                # v5.7.79: button-based violation strikes selection
+        if data.startswith("set_violation_strikes:"):
+            parts = data.split(":")
+            chat_id = _coerce_int(parts[1]) if len(parts) > 1 else None
+            count = _coerce_int(parts[2]) if len(parts) > 2 else 3
+            if chat_id is None:
+                return await _invalid_data(query, context, lang)
+            if not await _require_sec_auth(query, context, user_id,
+                                            chat_id, lang):
+                return True
+            await DB.update_security_settings(chat_id, violation_strikes=count)
+            await SecurityCallbacks._invalidate_security_settings_cache(chat_id)
+            try:
+                await _safe_answer(query, "✅ تم تحديث عدد المخالفات: " + str(count))
+            except Exception:
+                pass
+            await SecurityCallbacks._show_penalty_hub(query, context, chat_id, lang)
+            return True
         if data.startswith("sec_set_violation_strikes:"):
             chat_id = _extract_chat_id(data)
             if chat_id is None:
@@ -2077,14 +2257,29 @@ class SecurityCallbacks:
             if not await _require_sec_auth(query, context, user_id,
                                             chat_id, lang):
                 return True
-            StateManager.set(user_id, UserState.WAIT_VIOLATION_STRIKES)
-            _set_sec_chat(context, chat_id)
-            await _safe_edit(query,
-                await _trans('send_violation_strikes', lang, "🔢"),
-                bot=context.bot)
+            # v5.7.79: show buttons not text
+            settings = await SecurityCallbacks._get_security_settings_cached(chat_id)
+            current = _coerce_int(settings.get('violation_strikes'), 3)
+            counts = [1, 2, 3, 4, 5, 10]
+            kb = []; row = []
+            for n in counts:
+                icon = "✅ " if n == current else ""
+                row.append(InlineKeyboardButton(f"{icon}{n}",
+                    callback_data=f"set_violation_strikes:{chat_id}:{n}"))
+                if len(row) == 3:
+                    kb.append(row); row = []
+            if row:
+                kb.append(row)
+            kb.append([InlineKeyboardButton(
+                KeyboardFactory.get_text("back", lang),
+                callback_data=f"sec_violation_settings:{chat_id}")])
+            _title = "🔢 عدد المخالفات"
+            _cur = "الحالي: " + str(current)
+            await _safe_edit(query, _title + chr(10) + _cur,
+                reply_markup=InlineKeyboardMarkup(kb), bot=context.bot)
             return True
 
-        # ─── sec_set_violation_duration ───────────────────────────
+                # ─── sec_set_violation_duration ───────────────────────────
         if data.startswith("sec_set_violation_duration:"):
             chat_id = _extract_chat_id(data)
             if chat_id is None:
@@ -2112,7 +2307,12 @@ class SecurityCallbacks:
                 await SecurityCallbacks._invalidate_security_settings_cache(
                     chat_id
                 )
-                await SecurityCallbacks._refresh_security_view(
+                # v5.7.78: toast + return to penalty hub
+                try:
+                    await _safe_answer(query, "✅ تم التحديث")
+                except Exception:
+                    pass
+                await SecurityCallbacks._show_penalty_hub(
                     query, context, chat_id, lang)
             return True
 
@@ -2263,3 +2463,4 @@ def _log_module_load():
 _log_module_load()
 
 logger.info("🔐 callback_security.py loaded (v9.7.26-FIX-C4)")
+# FIX-PENALTY-HUB-V5769
