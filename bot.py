@@ -143,11 +143,15 @@ except Exception:
 _DB_ERRORS_AVAILABLE = False
 _fn_diagnose_with_errors = None
 _fn_diagnose_findings_only = None
+_fn_get_fixable_warnings = None
+_fn_execute_fix = None
 
 try:
     from db_diagnostics import (
         diagnose_with_errors as _fn_diagnose_with_errors,
         diagnose_findings_only as _fn_diagnose_findings_only,
+        get_fixable_warnings as _fn_get_fixable_warnings,
+        execute_fix as _fn_execute_fix,
     )
     _DB_ERRORS_AVAILABLE = (
         callable(_fn_diagnose_with_errors)
@@ -156,10 +160,14 @@ try:
 except ImportError:
     _fn_diagnose_with_errors = None
     _fn_diagnose_findings_only = None
+    _fn_get_fixable_warnings = None
+    _fn_execute_fix = None
     _DB_ERRORS_AVAILABLE = False
 except Exception:
     _fn_diagnose_with_errors = None
     _fn_diagnose_findings_only = None
+    _fn_get_fixable_warnings = None
+    _fn_execute_fix = None
     _DB_ERRORS_AVAILABLE = False
 
 from config import CONFIG
@@ -2354,7 +2362,7 @@ def _balance_html_tags(chunk: str) -> Tuple[str, str]:
     return chunk + closing, reopening
 
 
-async def _send_long_text(msg, text: str, chunk_size: int = 4000) -> None:
+async def _send_long_text(msg, text: str, chunk_size: int = 4000, reply_markup=None) -> None:
     if not text:
         try:
             await msg.reply_text("(لا توجد نتائج)")
@@ -2364,11 +2372,11 @@ async def _send_long_text(msg, text: str, chunk_size: int = 4000) -> None:
 
     if len(text) <= chunk_size:
         try:
-            await msg.reply_text(text, parse_mode='HTML')
+            await msg.reply_text(text, parse_mode='HTML', reply_markup=reply_markup)
             return
         except Exception:
             try:
-                await msg.reply_text(text)
+                await msg.reply_text(text, reply_markup=reply_markup)
             except Exception:
                 pass
             return
@@ -2382,13 +2390,14 @@ async def _send_long_text(msg, text: str, chunk_size: int = 4000) -> None:
         balanced, carryover = _balance_html_tags(full)
         header = f"<i>({i}/{total})</i>\n\n" if total > 1 else ""
 
+        chunk_rm = reply_markup if i == total else None
         try:
-            await msg.reply_text(header + balanced, parse_mode='HTML')
+            await msg.reply_text(header + balanced, parse_mode='HTML', reply_markup=chunk_rm)
         except Exception as _e:
             logger.debug(f"_send_long_text chunk {i} HTML failed: {_e}")
             try:
                 plain = re.sub(r"<[^>]+>", "", header + balanced)
-                await msg.reply_text(plain)
+                await msg.reply_text(plain, reply_markup=chunk_rm)
             except Exception:
                 pass
 
@@ -2555,7 +2564,28 @@ async def cmd_db_errors(update, context):
     try:
         await msg.reply_text("⏳ جاري فحص قاعدة البيانات...")
         text = await _fn_diagnose_findings_only()
-        await _send_long_text(msg, text)
+
+        from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+        keyboard_rows: list = []
+        if _fn_get_fixable_warnings is not None:
+            try:
+                fixable = _fn_get_fixable_warnings()
+                for idx in sorted(fixable.keys()):
+                    fix_action_id, fix_label = fixable[idx]
+                    keyboard_rows.append([InlineKeyboardButton(
+                        fix_label,
+                        callback_data=f"db_fix:{fix_action_id}",
+                    )])
+            except Exception as _e:
+                logger.warning("⚠️ get_fixable_warnings failed: %s", _e)
+
+        keyboard_rows.append([InlineKeyboardButton(
+            "🔄 إعادة الفحص",
+            callback_data="db_fix:refresh",
+        )])
+
+        reply_markup = InlineKeyboardMarkup(keyboard_rows) if keyboard_rows else None
+        await _send_long_text(msg, text, reply_markup=reply_markup)
     except Exception as e:
         logger.error("❌ /db_errors: %s", e, exc_info=True)
         try:
@@ -2564,6 +2594,116 @@ async def cmd_db_errors(update, context):
                 f"<code>{_html_escape(str(e)[:200])}</code>",
                 parse_mode='HTML',
             )
+        except Exception:
+            pass
+
+
+async def handle_db_fix_callback(update, context):
+    """v9.7.39: يعالج ضغطات أزرار 'أصلح' في تقرير كشف الأخطاء."""
+    query = update.callback_query
+    if query is None:
+        return
+    user = query.from_user
+    if user is None:
+        return
+
+    allowed = _resolve_admin_guard(context)
+    if not allowed or user.id not in allowed:
+        try:
+            await query.answer("❌ غير مصرح", show_alert=True)
+        except Exception:
+            pass
+        return
+
+    data = query.data or ""
+    if not data.startswith("db_fix:"):
+        return
+
+    action = data[len("db_fix:"):]
+
+    try:
+        await query.answer("⏳ جاري التنفيذ...")
+    except Exception:
+        pass
+
+    if action == "refresh":
+        try:
+            if _fn_diagnose_findings_only is None:
+                await query.edit_message_text("❌ غير متاح", parse_mode='HTML')
+                return
+            text = await _fn_diagnose_findings_only()
+            from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+            keyboard_rows: list = []
+            if _fn_get_fixable_warnings is not None:
+                try:
+                    fixable = _fn_get_fixable_warnings()
+                    for idx in sorted(fixable.keys()):
+                        fix_action_id, fix_label = fixable[idx]
+                        keyboard_rows.append([InlineKeyboardButton(
+                            fix_label,
+                            callback_data=f"db_fix:{fix_action_id}",
+                        )])
+                except Exception:
+                    pass
+            keyboard_rows.append([InlineKeyboardButton(
+                "🔄 إعادة الفحص",
+                callback_data="db_fix:refresh",
+            )])
+            reply_markup = InlineKeyboardMarkup(keyboard_rows) if keyboard_rows else None
+            await query.edit_message_text(
+                text, parse_mode='HTML', reply_markup=reply_markup)
+        except Exception as _e:
+            logger.error("❌ db_fix refresh: %s", _e)
+            try:
+                await query.edit_message_text(
+                    f"❌ فشل التحديث: {_html_escape(str(_e)[:150])}",
+                    parse_mode='HTML')
+            except Exception:
+                pass
+        return
+
+    if _fn_execute_fix is None:
+        try:
+            await query.edit_message_text("❌ execute_fix غير متاح", parse_mode='HTML')
+        except Exception:
+            pass
+        return
+
+    try:
+        result = await _fn_execute_fix(action)
+        success = result.get("success", False)
+        message = result.get("message", "")
+        affected = result.get("affected", 0)
+
+        icon = "✅" if success else "❌"
+        full_text = f"{icon} <b>نتيجة الإصلاح</b>\n\n{message}"
+
+        from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+        keyboard_rows = [[InlineKeyboardButton(
+            "🔄 إعادة الفحص",
+            callback_data="db_fix:refresh",
+        )]]
+        reply_markup = InlineKeyboardMarkup(keyboard_rows)
+
+        try:
+            await query.edit_message_text(
+                full_text, parse_mode='HTML', reply_markup=reply_markup)
+        except Exception:
+            try:
+                await query.message.reply_text(
+                    full_text, parse_mode='HTML', reply_markup=reply_markup)
+            except Exception:
+                pass
+
+        logger.info(
+            "🔧 db_fix: action=%s success=%s affected=%d user=%d",
+            action, success, affected, user.id)
+    except Exception as _e:
+        logger.error("❌ db_fix execute(%s): %s", action, _e, exc_info=True)
+        try:
+            await query.edit_message_text(
+                f"❌ خطأ غير متوقع: {_html_escape(str(_e)[:150])}",
+                parse_mode='HTML')
         except Exception:
             pass
 
@@ -3113,6 +3253,15 @@ async def main():
             app.add_handler(CommandHandler("db_errors", cmd_db_errors))
     else:
         app.add_handler(CommandHandler("db_errors", cmd_db_errors))
+
+    try:
+        app.add_handler(CallbackQueryHandler(
+            handle_db_fix_callback,
+            pattern=r"^db_fix:",
+        ))
+        logger.info("✅ db_fix callback handler registered")
+    except Exception as _e:
+        logger.error("❌ db_fix callback handler: %s", _e)
 
     if _admin_ids:
         try:
