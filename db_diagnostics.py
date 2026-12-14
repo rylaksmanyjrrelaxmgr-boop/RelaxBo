@@ -96,6 +96,12 @@ _ERRORS: List[Tuple[str, str]] = []
 _WARNINGS: List[Tuple[str, str]] = []
 _INFOS: List[Tuple[str, str]] = []
 
+# 🆕 v9.7.39 FIX-BUTTONS: خريطة تحذيرات قابلة للإصلاح التلقائي
+# key = index في _WARNINGS (int)
+# value = (fix_action_id: str, fix_label: str)
+# fix_action_id يحدد نوع الإصلاح لـ callback handler في bot.py
+_FIXABLE_WARNINGS: Dict[int, Tuple[str, str]] = {}
+
 
 def _err(msg: str) -> None:
     _ERRORS.append(("ERROR", msg))
@@ -109,10 +115,20 @@ def _info(msg: str) -> None:
     _INFOS.append(("INFO", msg))
 
 
+# 🆕 v9.7.39 FIX-BUTTONS: تحذير مع زر إصلاح
+# fix_action_id: معرف فريد للإصلاح (يُستخدم في callback_data)
+# fix_label: نص الزر (مثل "🔧 إغلاق كـ منتهية")
+def _warn_with_fix(msg: str, fix_action_id: str, fix_label: str) -> None:
+    idx = len(_WARNINGS)
+    _WARNINGS.append(("WARN", msg))
+    _FIXABLE_WARNINGS[idx] = (fix_action_id, fix_label)
+
+
 def _clear_findings() -> None:
     _ERRORS.clear()
     _WARNINGS.clear()
     _INFOS.clear()
+    _FIXABLE_WARNINGS.clear()
 
 
 def _get_findings() -> Dict[str, List[Tuple[str, str]]]:
@@ -121,6 +137,11 @@ def _get_findings() -> Dict[str, List[Tuple[str, str]]]:
         "warnings": list(_WARNINGS),
         "infos": list(_INFOS),
     }
+
+
+# 🆕 v9.7.39 FIX-BUTTONS: خريطة التحذيرات القابلة للإصلاح (لـ bot.py)
+def get_fixable_warnings() -> Dict[int, Tuple[str, str]]:
+    return dict(_FIXABLE_WARNINGS)
 
 
 _MIN_DEAD_FOR_CRITICAL = 50
@@ -700,9 +721,11 @@ async def _inspect_plans_anomalies(db) -> None:
         for c in conflicts:
             dur = c.get("duration_days")
             cnt = c.get("cnt")
-            _warn(
+            _warn_with_fix(
                 f"تعارض: {cnt} باقات بنفس المدة ({dur} يوم) — "
-                f"قد يسبب اختيار باقة خاطئة")
+                f"قد يسبب اختيار باقة خاطئة",
+                "show_duplicate_plans",
+                "📋 عرض الباقات المتعارضة")
 
     zero_trial = await _safe_fetch(
         db,
@@ -802,8 +825,10 @@ async def _inspect_channels_anomalies(db) -> None:
             "SELECT COUNT(*) FROM posts "
             "WHERE fail_count >= 3 AND published = 0")
         if fail_high > 0:
-            _warn(
-                f"{fail_high} منشور فشل 3 مرات+ (لن يُنشر تلقائياً)")
+            _warn_with_fix(
+                f"{fail_high} منشور فشل 3 مرات+ (لن يُنشر تلقائياً)",
+                "reset_failed_posts",
+                "🔄 تصفير عدّاد الفشل")
 
 
 async def _inspect_managed_bots_anomalies(db) -> None:
@@ -897,8 +922,10 @@ async def _inspect_invoices_anomalies(db) -> None:
             "WHERE status = 'pending' "
             "AND created_at < datetime('now', '-7 days')")
     if stale > 0:
-        _warn(
-            f"{stale} فاتورة معلّقة > 7 أيام (قد تحتاج cleanup)")
+        _warn_with_fix(
+            f"{stale} فاتورة معلّقة > 7 أيام (قد تحتاج cleanup)",
+            "expire_stale_invoices",
+            "🔒 إغلاق كـ منتهية")
 
 
 async def _inspect_settings_anomalies(db) -> None:
@@ -3964,6 +3991,226 @@ def format_findings_report() -> str:
         lines.append("🟡 <b>يُنصح بمراجعة التحذيرات لاحقاً</b>")
 
     return "\n".join(lines)
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# 🆕 v9.7.39 FIX-BUTTONS: دوال تنفيذ الإصلاحات الآمنة
+# ═══════════════════════════════════════════════════════════════════════
+# كل دالة ترجع Dict[str, Any] يحتوي:
+#   - success: bool
+#   - message: str (رسالة للمستخدم)
+#   - affected: int (عدد الصفوف المُعدَّلة)
+#   - preview: Optional[List[Dict]] (للعرض فقط - show_duplicate_plans)
+#
+# المبادئ:
+#   - فقط UPDATE (لا DELETE نهائياً)
+#   - Transaction كامل مع rollback تلقائي عند أي خطأ
+#   - لا لمس البوتات المُدارة
+
+
+async def execute_fix(fix_action_id: str) -> Dict[str, Any]:
+    """
+    ينفّذ إصلاح آمن حسب fix_action_id.
+    آمن: فقط UPDATE، transaction كامل، لا DELETE.
+    """
+    db = _get_db()
+    if db is None:
+        return {
+            "success": False,
+            "message": "DB غير مستورد — لا يمكن تنفيذ الإصلاح",
+            "affected": 0,
+        }
+
+    try:
+        if fix_action_id == "expire_stale_invoices":
+            return await _fix_expire_stale_invoices(db)
+        elif fix_action_id == "reset_failed_posts":
+            return await _fix_reset_failed_posts(db)
+        elif fix_action_id == "show_duplicate_plans":
+            return await _fix_show_duplicate_plans(db)
+        else:
+            return {
+                "success": False,
+                "message": f"إصلاح غير معروف: {fix_action_id}",
+                "affected": 0,
+            }
+    except Exception as e:
+        logger.error("❌ execute_fix(%s): %s", fix_action_id, e, exc_info=True)
+        return {
+            "success": False,
+            "message": f"خطأ غير متوقع: {str(e)[:150]}",
+            "affected": 0,
+        }
+
+
+async def _fix_expire_stale_invoices(db) -> Dict[str, Any]:
+    """
+    إغلاق الفواتير المعلقة (> 7 أيام) كـ 'expired'.
+    آمن: UPDATE فقط، لا DELETE. يحافظ على السجل للتدقيق.
+    """
+    # عدّ أولاً (preview)
+    if _is_postgres():
+        count_sql = (
+            "SELECT COUNT(*) FROM invoices "
+            "WHERE status = 'pending' "
+            "AND created_at < NOW() - INTERVAL '7 days'"
+        )
+        update_sql = (
+            "UPDATE invoices SET status = 'expired' "
+            "WHERE status = 'pending' "
+            "AND created_at < NOW() - INTERVAL '7 days'"
+        )
+    else:
+        count_sql = (
+            "SELECT COUNT(*) FROM invoices "
+            "WHERE status = 'pending' "
+            "AND created_at < datetime('now', '-7 days')"
+        )
+        update_sql = (
+            "UPDATE invoices SET status = 'expired' "
+            "WHERE status = 'pending' "
+            "AND created_at < datetime('now', '-7 days')"
+        )
+
+    affected = await _safe_count(db, count_sql)
+    if affected == 0:
+        return {
+            "success": True,
+            "message": "لا توجد فواتير معلّقة قديمة لإغلاقها",
+            "affected": 0,
+        }
+
+    # تنفيذ UPDATE
+    try:
+        await db.execute(update_sql)
+        await getattr(db, "commit", lambda: None)()
+        logger.info(
+            "✅ FIX expire_stale_invoices: %d فاتورة → expired", affected)
+        return {
+            "success": True,
+            "message": (
+                f"✅ تم إغلاق {affected} فاتورة معلّقة (> 7 أيام) "
+                f"كـ 'expired'\n\n"
+                f"ℹ️ السجل محفوظ للتدقيق — لم تُحذف أي بيانات"
+            ),
+            "affected": affected,
+        }
+    except Exception as e:
+        try:
+            await getattr(db, "rollback", lambda: None)()
+        except Exception:
+            pass
+        logger.error("❌ FIX expire_stale_invoices failed: %s", e)
+        return {
+            "success": False,
+            "message": f"فشل الإغلاق: {str(e)[:150]}",
+            "affected": 0,
+        }
+
+
+async def _fix_reset_failed_posts(db) -> Dict[str, Any]:
+    """
+    تصفير عدّاد الفشل للمنشورات التي فشلت 3+ مرات.
+    آمن: UPDATE فقط (fail_count = 0)، لا DELETE.
+    المنشور سيُحاول البوت نشره مجدداً تلقائياً.
+    """
+    count_sql = (
+        "SELECT COUNT(*) FROM posts "
+        "WHERE fail_count >= 3 AND published = 0"
+    )
+    update_sql = (
+        "UPDATE posts SET fail_count = 0 "
+        "WHERE fail_count >= 3 AND published = 0"
+    )
+
+    affected = await _safe_count(db, count_sql)
+    if affected == 0:
+        return {
+            "success": True,
+            "message": "لا توجد منشورات فاشلة لإعادة تصفيرها",
+            "affected": 0,
+        }
+
+    try:
+        await db.execute(update_sql)
+        await getattr(db, "commit", lambda: None)()
+        logger.info(
+            "✅ FIX reset_failed_posts: %d منشور → fail_count=0", affected)
+        return {
+            "success": True,
+            "message": (
+                f"✅ تم تصفير عدّاد الفشل لـ {affected} منشور\n\n"
+                f"ℹ️ سيحاول البوت نشرها مجدداً تلقائياً في الدورة القادمة\n"
+                f"⚠️ لو فشلت مجدداً راجع صلاحيات البوت في القناة"
+            ),
+            "affected": affected,
+        }
+    except Exception as e:
+        try:
+            await getattr(db, "rollback", lambda: None)()
+        except Exception:
+            pass
+        logger.error("❌ FIX reset_failed_posts failed: %s", e)
+        return {
+            "success": False,
+            "message": f"فشل التصفير: {str(e)[:150]}",
+            "affected": 0,
+        }
+
+
+async def _fix_show_duplicate_plans(db) -> Dict[str, Any]:
+    """
+    عرض الباقات المتعارضة فقط (لا تعطيل تلقائي).
+    المستخدم يقرر الإجراء يدوياً من لوحة الأدمن.
+    """
+    rows = await _safe_fetch(
+        db,
+        "SELECT id, name, duration_days, price, is_active, is_gift "
+        "FROM plans WHERE is_active = 1 AND is_gift = 0 "
+        "AND duration_days IN ("
+        "  SELECT duration_days FROM plans "
+        "  WHERE is_active = 1 AND is_gift = 0 "
+        "  GROUP BY duration_days HAVING COUNT(*) > 1"
+        ") ORDER BY duration_days, price DESC")
+
+    if not rows:
+        return {
+            "success": True,
+            "message": "لا توجد باقات متعارضة حالياً",
+            "affected": 0,
+            "preview": [],
+        }
+
+    preview = []
+    for r in rows:
+        preview.append({
+            "id": r.get("id"),
+            "name": r.get("name"),
+            "duration_days": r.get("duration_days"),
+            "price": r.get("price"),
+        })
+
+    lines = ["📋 <b>الباقات المتعارضة:</b>\n"]
+    current_dur = None
+    for p in preview:
+        dur = p["duration_days"]
+        if dur != current_dur:
+            lines.append(f"\n🕒 <b>مدة {dur} يوم:</b>")
+            current_dur = dur
+        lines.append(
+            f"  • ID=<code>{p['id']}</code> | "
+            f"{_esc(str(p['name']))} | "
+            f"💰 {p['price']} ⭐"
+        )
+    lines.append("\n\n💡 <b>اقتراح:</b> عطّل إحدى الباقات المتعارضة")
+    lines.append("من لوحة الأدمن → 📦 الباقات")
+
+    return {
+        "success": True,
+        "message": "\n".join(lines),
+        "affected": len(preview),
+        "preview": preview,
+    }
 
 
 async def _run_all_findings_checks() -> None:
