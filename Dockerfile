@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl ca-certificates gnupg \
     && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
         | gpg --dearmor -o /usr/share/keyrings/pgdg.gpg \
-    && echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] http://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" \
+    && echo "deb [signed-by=/usr/share/pgdg.gpg] http://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" \
         > /etc/apt/sources.list.d/pgdg.list \
     && apt-get update && apt-get install -y --no-install-recommends \
         postgresql-client-18 \
@@ -43,6 +43,12 @@ COPY . .
 # bottleneck)، (3) توضيح DB_POOL_SIZE مقابل PG_MAX_CONNECTIONS في
 # pool_health_monitor + قراءة سقف الخادم الفعلي من pg_settings.
 RUN python3 fix_pool_headroom_v9738.py || echo "fix_pool_headroom_v9738.py failed"
+
+# v9.7.40 TRIAL-20D: التجربة المجانية 20 يوماً بدلاً من 30 + رسالة تفعيل
+# بلا ذكر المدة (locales/ar.json + نصوص fallback في المعالجين) + خطة
+# "تجربة" الافتراضية 20 يوماً للتثبيتات الجديدة + توافق فحص /db_errors
+# مع المدة القديمة والجديدة. السكربت idempotent — يُطبَّق عند build time.
+RUN python3 fix_trial_20days_v9740.py || echo "fix_trial_20days_v9740.py failed"
 
 EXPOSE 10000
 
