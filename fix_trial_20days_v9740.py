@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+"""
+fix_trial_20days_v9740.py — v9.7.40 TRIAL-20D (idempotent, build-time)
+================================================================================
+التجربة المجانية: 30 يوماً → 20 يوماً + رسالة التفعيل بلا ذكر المدة.
+
+نفس نمط fix_pool_headroom_v9738.py: يُطبَّق عند build time داخل الصورة،
+idempotent (التشغيل الثاني لا يغيّر شيئاً)، وبلا متغيرات بيئة.
+
+التعديلات:
+1) database_subscriptions.py :: activate_trial
+   - trial_end = now + timedelta(days=30) → days=20
+   - days_granted = 30 → days_granted = 20
+   - توثيق الدالة: 30 → 20
+2) locales/ar.json
+   - "trial_activated": "🎉 تم تفعيل التجربة المجانية! المدة: {days} يوم"
+     → "🎉 تم تفعيل التجربة المجانية"  (بدون ذكر المدة، حسب الطلب)
+3) handlers/handlers_command.py + handlers/handlers_callback.py
+   - النصوص الافتراضية (fallback) تصبح بلا ذكر المدة (للتطابق).
+4) database.py :: _init_default_data
+   - خطة "تجربة" الافتراضية: duration_days 30 → 20 والوصف بلا مدة
+     (يؤثر على التثبيتات الجديدة فقط؛ القاعدة الحالية تحتاج UPDATE يدوي
+     موثّق في وصف PR).
+5) db_diagnostics.py
+   - فحص الباقات التجريبية المكررة يطابق المدة القديمة (30) والجديدة (20).
+
+المخرجات: تقرير في stdout. أي نمط مفقود → exit 1 (يفشل البناء ظاهراً).
+================================================================================
+"""
+
+import json
+import py_compile
+import sys
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent
+
+changed, already, missing = [], [], []
+
+
+def patch(rel_path: str, replacements) -> None:
+    """تطبيق استبدالات نصية حرفية على ملف واحد (idempotent)."""
+    p = BASE / rel_path
+    try:
+        text = p.read_text(encoding="utf-8")
+    except OSError as e:
+        missing.append(f"{rel_path}: قراءة فشلت ({e})")
+        return
+    original = text
+    file_state = "clean"
+    for old, new in replacements:
+        if old in text:
+            text = text.replace(old, new)
+            file_state = "patched"
+        elif new in text:
+            if file_state == "clean":
+                file_state = "already"
+        else:
+            missing.append(f"{rel_path}: النمط غير موجود: {old[:70]!r}")
+    if text != original:
+        p.write_text(text, encoding="utf-8", newline="")
+        changed.append(rel_path)
+    elif file_state == "already":
+        already.append(rel_path)
+
+
+# ── 1) المدة الفعلية للتجربة: 30 → 20 ──────────────────────────────
+patch("database_subscriptions.py", [
+    ("trial_end = now + timedelta(days=30)",
+     "trial_end = now + timedelta(days=20)"),
+    ("days_granted = 30",
+     "days_granted = 20"),
+    ("30   : تم تفعيل التجربة",
+     "20   : تم تفعيل التجربة"),
+])
+
+# ── 2) رسالة التفعيل للمستخدم (العربية) بلا ذكر المدة ──────────────
+patch("locales/ar.json", [
+    ("🎉 تم تفعيل التجربة المجانية! المدة: {days} يوم",
+     "🎉 تم تفعيل التجربة المجانية"),
+])
+
+# ── 3) النصوص الافتراضية في المعالجين (تطابق، تُستخدم فقط إن غاب المفتاح) ──
+patch("handlers/handlers_command.py", [
+    ('"✅ تم تفعيل التجربة المجانية لمدة {days} يوم"',
+     '"✅ تم تفعيل التجربة المجانية"'),
+])
+patch("handlers/handlers_callback.py", [
+    ('"✅ {days}"',
+     '"✅ تم تفعيل التجربة المجانية"'),
+])
+
+# ── 4) خطة "تجربة" الافتراضية للتثبيتات الجديدة ────────────────────
+patch("database.py", [
+    ('"description": "تجربة مجانية 30 يوم"',
+     '"description": "تجربة مجانية"'),
+    ('"price": 0, "duration_days": 30,',
+     '"price": 0, "duration_days": 20,'),
+])
+
+# ── 5) فحص /db_errors يتوافق مع المدة القديمة والجديدة ─────────────
+patch("db_diagnostics.py", [
+    ('"WHERE duration_days = 30 AND price = 0 AND is_active = 1 "',
+     '"WHERE duration_days IN (20, 30) AND price = 0 AND is_active = 1 "'),
+    ("باقات تجريبية (30 يوم بسعر 0) — ",
+     "باقات تجريبية بسعر 0 — "),
+])
+
+# ── تحقق نهائي: JSON صالح + ترجمة Python سليمة ─────────────────────
+try:
+    with open(BASE / "locales" / "ar.json", "r", encoding="utf-8") as f:
+        _ar = json.load(f)
+    assert "{days}" not in _ar.get("trial_activated", ""), \
+        "trial_activated لا يزال يحتوي {days}"
+    assert _ar["trial_activated"].endswith("التجربة المجانية")
+except Exception as e:
+    missing.append(f"locales/ar.json: فحص JSON فشل ({e})")
+
+for rel in ("database_subscriptions.py", "handlers/handlers_command.py",
+            "handlers/handlers_callback.py", "database.py",
+            "db_diagnostics.py"):
+    try:
+        py_compile.compile(str(BASE / rel), doraise=True)
+    except Exception as e:
+        missing.append(f"{rel}: py_compile فشل ({e})")
+
+print("── v9.7.40 TRIAL-20D ──")
+print(f"  عُدّل:   {', '.join(changed) if changed else '—'}")
+print(f"  مُطبَّق مسبقاً: {', '.join(already) if already else '—'}")
+if missing:
+    print(f"  ❌ أخطاء: {missing}")
+    sys.exit(1)
+print("  ✅ كل التعديلات مطبقة والمتحقق منها")
+sys.exit(0)

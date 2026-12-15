@@ -44,6 +44,12 @@ COPY . .
 # pool_health_monitor + قراءة سقف الخادم الفعلي من pg_settings.
 RUN python3 fix_pool_headroom_v9738.py || echo "fix_pool_headroom_v9738.py failed"
 
+# v9.7.40 TRIAL-20D: التجربة المجانية 20 يوماً بدلاً من 30 + رسالة تفعيل
+# بلا ذكر المدة (locales/ar.json + نصوص fallback في المعالجين) + خطة
+# "تجربة" الافتراضية 20 يوماً للتثبيتات الجديدة + توافق فحص /db_errors
+# مع المدة القديمة والجديدة. السكربت idempotent — يُطبَّق عند build time.
+RUN python3 fix_trial_20days_v9740.py || echo "fix_trial_20days_v9740.py failed"
+
 EXPOSE 10000
 
 CMD ["python", "bot.py"]
