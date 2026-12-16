@@ -40,9 +40,12 @@ class RestoreStateGuardTests(unittest.TestCase):
         self.assertLess(transaction_start, verification)
         self.assertLess(verification, transaction_end)
         self.assertNotIn("RESTART IDENTITY", restore)
-        self.assertIn("sequence_warnings", restore)
         self.assertIn("لا توجد جداول مشتركة", restore)
-        self.assertIn("raise RuntimeError(", restore[verification:transaction_end])
+        sequence_logic = restore[restore.index("# إصلاح sequences"):transaction_end]
+        self.assertIn("raise RuntimeError(", sequence_logic)
+        self.assertIn("أُلغيت الاستعادة", sequence_logic)
+        self.assertNotIn("sequence_warnings", restore)
+        self.assertNotIn("logger.warning", sequence_logic)
 
 
 if __name__ == "__main__":
