@@ -4319,7 +4319,12 @@ class MessageHandlers:
         if not update.effective_chat or not update.effective_message:
             return
         chat_id = update.effective_chat.id
+        _stage_t0 = time.monotonic()
         await _lazy_init_columns(bot=context.bot)
+        _stage_ms = (time.monotonic() - _stage_t0) * 1000
+        if _stage_ms >= 500:
+            logger.warning("⏱️ GROUP-STAGE lazy_init_columns=%.0fms | chat=%s", _stage_ms, chat_id)
+        _stage_t0 = time.monotonic()
         message = update.effective_message
         is_anonymous = False
         if update.effective_user:
@@ -4360,13 +4365,20 @@ class MessageHandlers:
         except Exception as e:
             logger.debug("_MessageContext build failed: %s", e)
             return
+        _stage_ms = (time.monotonic() - _stage_t0) * 1000
+        if _stage_ms >= 500:
+            logger.warning("⏱️ GROUP-STAGE context_build=%.0fms | chat=%s", _stage_ms, chat_id)
         try:
             METRICS.increment_messages()
         except Exception:
             pass
 
+        _stage_t0 = time.monotonic()
         settings, _preloaded_ars = await _get_batched_message_settings(
             chat_id)
+        _stage_ms = (time.monotonic() - _stage_t0) * 1000
+        if _stage_ms >= 500:
+            logger.warning("⏱️ GROUP-STAGE settings_load=%.0fms | chat=%s", _stage_ms, chat_id)
         if not isinstance(settings, dict):
             settings = {}
 
@@ -4428,11 +4440,19 @@ class MessageHandlers:
             except Exception as e:
                 logger.debug("flood check: %s", e)
 
+        _stage_ms = (time.monotonic() - _stage_t0) * 1000
+        if _stage_ms >= 500:
+            logger.warning("⏱️ GROUP-STAGE antiflood=%.0fms | chat=%s", _stage_ms, chat_id)
+        _stage_t0 = time.monotonic()
         try:
             await MessageHandlers._apply_slow_mode(
                 context, chat_id, settings)
         except Exception as e:
             logger.debug("slow_mode apply: %s", e)
+        _stage_ms = (time.monotonic() - _stage_t0) * 1000
+        if _stage_ms >= 500:
+            logger.warning("⏱️ GROUP-STAGE slow_mode=%.0fms | chat=%s", _stage_ms, chat_id)
+        _stage_t0 = time.monotonic()
 
         det = get_forward_detection_reason(message)
         _det_fwd = _as_bool(det.get('is_forwarded', False), False)
@@ -4715,6 +4735,10 @@ class MessageHandlers:
             except Exception as e:
                 logger.debug("postbot analyze: %s", e)
                 _postbot_hard_conf = 0
+        _stage_ms = (time.monotonic() - _stage_t0) * 1000
+        if _stage_ms >= 500:
+            logger.warning("⏱️ GROUP-STAGE spam_and_postbot=%.0fms | chat=%s", _stage_ms, chat_id)
+        _stage_t0 = time.monotonic()
         _postbot_hard_block = (
             _postbot_hard_conf >= POSTBOT_AUTO_BLOCK_CONFIDENCE)
         # 🆕 v7.9.18: match مُحسوب بالفعل من _postbot_analyze_full.
@@ -4991,6 +5015,10 @@ class MessageHandlers:
                 vtype, settings, is_anonymous=is_anonymous)
             return
 
+        _stage_ms = (time.monotonic() - _stage_t0) * 1000
+        if _stage_ms >= 500:
+            logger.warning("⏱️ GROUP-STAGE moderation_rules=%.0fms | chat=%s", _stage_ms, chat_id)
+        _stage_t0 = time.monotonic()
         translate_source = ctx.text or ctx.caption
         if translate_source and not is_anonymous:
             try:
@@ -5004,12 +5032,19 @@ class MessageHandlers:
                         context=context)
             except Exception:
                 pass
+        _stage_ms = (time.monotonic() - _stage_t0) * 1000
+        if _stage_ms >= 500:
+            logger.warning("⏱️ GROUP-STAGE translation=%.0fms | chat=%s", _stage_ms, chat_id)
+        _stage_t0 = time.monotonic()
 
-        _reply_source = ctx.text or ctx.caption
+        _reply_source = ctx.text or ctx.caption)
         if _reply_source and not is_anonymous:
             await MessageHandlers._process_auto_reply(
                 update, context, chat_id, _reply_source, user_id,
                 preloaded_ars=_preloaded_ars)
+        _stage_ms = (time.monotonic() - _stage_t0) * 1000
+        if _stage_ms >= 500:
+            logger.warning("⏱️ GROUP-STAGE auto_reply=%.0fms | chat=%s", _stage_ms, chat_id)
     @staticmethod
     def _get_penalty_duration(settings, violation_type):
         try:
