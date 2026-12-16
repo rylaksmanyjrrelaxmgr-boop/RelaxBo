@@ -5008,17 +5008,17 @@ class CallbackHandlers:
                             if backup_file.suffix.lower() == ".gz":
                                 max_bytes = 2 * 1024 ** 3
                                 total = 0
-                                with gzip.open(backup_file, "rb") as src, \\
-                                        open(_staged_db, "wb") as dst:
-                                    while True:
-                                        chunk = src.read(1024 * 1024)
-                                        if not chunk:
-                                            break
-                                        total += len(chunk)
-                                        if total > max_bytes:
-                                            raise RuntimeError(
-                                                "حجم قاعدة البيانات بعد فك الضغط يتجاوز الحد المسموح")
-                                        dst.write(chunk)
+                                with gzip.open(backup_file, "rb") as src:
+                                    with open(_staged_db, "wb") as dst:
+                                        while True:
+                                            chunk = src.read(1024 * 1024)
+                                            if not chunk:
+                                                break
+                                            total += len(chunk)
+                                            if total > max_bytes:
+                                                raise RuntimeError(
+                                                    "حجم قاعدة البيانات بعد فك الضغط يتجاوز الحد المسموح")
+                                            dst.write(chunk)
                             else:
                                 shutil.copy2(backup_file, _staged_db)
 
