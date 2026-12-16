@@ -95,11 +95,8 @@ class BannedWordsCleanupTests(unittest.TestCase):
         # Long compact phrases must still respect token boundaries. Without
         # this regression, the >=6-character shortcut accepts these suffixes.
         cases = (
-            ("مقاطع اطفال", "مقاطعاطفاليات"),
-            ("ورعان", "ورعاني"),
-            ("بنت صغيرة", "بنتصغيرةالمدرسة"),
-            ("فتاة صغيرة", "فتاةصغيرةالمدرسة"),
-            ("ورع", "ورعاني"),
+            ("استغلال طفل", "استغلالطفلاني"),
+            ("استدراج قاصر", "استدراجقاصرية"),
         )
         for banned_phrase, larger_token in cases:
             with self.subTest(banned_phrase=banned_phrase):
@@ -120,8 +117,8 @@ class BannedWordsCleanupTests(unittest.TestCase):
         )
         self.assertTrue(
             contains_banned_word(
-                "بلاغ: بنت_صغيرة هنا",
-                "بنت صغيرة",
+                "بلاغ: استغلال-طفل هنا",
+                "استغلال طفل",
                 skip_greeting_check=True,
             )
         )
@@ -150,9 +147,6 @@ class BannedWordsCleanupTests(unittest.TestCase):
             ("مقاطع جنسية لطفلة", "بلاغ: مقاطع جنسية لطفلة"),
             ("سكس اطفال", "أرسل سكس اطفال"),
             ("نيك اطفال", "وجدنا نيك اطفال في الرسالة"),
-            ("مقاطع اطفال", "هل عندك مقاطع اطفال"),
-            ("بنت صغيرة", "أبحث عن بنت صغيرة"),
-            ("فتاة صغيرة", "أبحث عن فتاة صغيرة"),
             ("قاصر", "استهداف قاصر"),
             ("قاصرات", "استهداف قاصرات"),
             ("استغلال أطفال", "يجب منع استغلال أطفال"),
@@ -188,6 +182,20 @@ class BannedWordsCleanupTests(unittest.TestCase):
             "الأطفال يدرسون في المدرسة",
             "ابني وبنتي عادا من المدرسة",
             "صور أطفال العائلة في الرحلة",
+            "ذهبت مع بنت صغيرة إلى المدرسة",
+            "قرأت قصة عن فتاة صغيرة في الصف",
+            "مقاطع اطفال العائلة من الرحلة المدرسية",
+            "الورعان يلعبون في الحارة",
+            "هذا ورع مجتهد في المدرسة",
+        )
+        ambiguous_phrases = {
+            "مقاطع اطفال", "ورعان", "ورع",
+            "بنت صغيرة", "بنت صغيره", "فتاة صغيرة", "فتاه صغيره",
+        }
+        self.assertTrue(
+            ambiguous_phrases.isdisjoint(set(BANNED_WORDS)),
+            "Ambiguous child-related terms must not be global bans: "
+            + ", ".join(sorted(ambiguous_phrases.intersection(BANNED_WORDS))),
         )
         false_positives = []
         for message in benign_messages:
