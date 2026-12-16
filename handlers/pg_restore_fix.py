@@ -566,7 +566,6 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
                 mode="sqlite")
 
         copied = {}
-        sequence_warnings = []
         async with conn.transaction():
             if common:
                 # أبقِ قيم sequences الحالية؛ setval أدناه يرفعها إلى
@@ -648,9 +647,12 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
                             await conn.execute(
                                 "SELECT setval($1, $2, true)", seq, int(mx))
                 except Exception as e:
-                    sequence_warnings.append(t)
-                    logger.warning(
-                        f"⚠️ sequence fix {t}: {e}")
+                    # A successful restore must never leave a serial/identity
+                    # sequence behind imported IDs. Raising inside the
+                    # transaction rolls back TRUNCATE and every inserted row.
+                    raise RuntimeError(
+                        f"فشل تحديث sequence للجدول {t}؛ أُلغيت الاستعادة: {e}"
+                    ) from e
 
         parts = []
         if dedup_removed:
@@ -660,12 +662,6 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
                       + (f" (متخطاة: {len(skipped)})" if skipped else ""))
         parts.append(f"📊 الصفوف: {sum(copied.values())}")
         parts.append("✅ تطابق أعداد الصفوف في كل الجداول")
-        if sequence_warnings:
-            parts.append(
-                "⚠️ تعذر تحديث sequences للجداول: " +
-                ", ".join(sequence_warnings) +
-                " — راجع السجلات قبل استئناف الكتابة.")
-
         return {"ok": True, "mode": "sqlite",
                 "tables": common, "rows": sum(copied.values()),
                 "verify": verify,
