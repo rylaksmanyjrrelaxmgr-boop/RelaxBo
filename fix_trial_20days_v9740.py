@@ -53,20 +53,26 @@ def patch(rel_path: str, replacements) -> None:
         missing.append(f"{rel_path}: قراءة فشلت ({e})")
         return
     original = text
-    file_state = "clean"
+    pending = []
     for old, new in replacements:
-        if old in text:
-            text = text.replace(old, new)
-            file_state = "patched"
-        elif new in text:
-            if file_state == "clean":
-                file_state = "already"
+        old_count = text.count(old)
+        new_count = text.count(new)
+        if old_count == 1:
+            pending.append((old, new))
+        elif old_count == 0 and new_count == 1:
+            continue
         else:
-            missing.append(f"{rel_path}: النمط غير موجود: {old[:70]!r}")
+            missing.append(
+                f"{rel_path}: نمط غير فريد/غير موجود "
+                f"(old={old_count}, new={new_count}): {old[:70]!r}")
+            return
+    # لا نكتب الملف إلا بعد التحقق من جميع أنماط هذا الملف.
+    for old, new in pending:
+        text = text.replace(old, new, 1)
     if text != original:
         p.write_text(text, encoding="utf-8", newline="")
         changed.append(rel_path)
-    elif file_state == "already":
+    else:
         already.append(rel_path)
 
 
@@ -112,22 +118,30 @@ _OLD_TO_UPDATE = """        if to_update:
 _NEW_TO_UPDATE = """        if to_update:
             for p in to_update:
                 try:
-                    if p.get("price") == 0:
-                        # 🆕 v9.7.40 TRIAL-20D: باقة التجربة (سعر 0) تُثبَّت
-                        # على المدة الافتراضية عند كل إقلاع — إصلاح تلقائي
-                        # للقواعد القديمة (30 يوماً) بدون SQL يدوي.
+                    if p.get("name") == "تجربة" and p.get("price") == 0:
+                        # v9.7.40 TRIAL-20D: مزامنة مدة التجربة الافتراضية.
                         await self._execute_with_conn(
                             conn,
                             "UPDATE plans SET duration_days = ? "
                             "WHERE name = ? AND price = 0",
                             p["duration_days"], p["name"])
+                        # حدّث الوصف الافتراضي القديم فقط؛ لا تستبدل وصفاً
+                        # خصصه مالك البوت يدوياً.
+                        await self._execute_with_conn(
+                            conn,
+                            "UPDATE plans SET description = ? "
+                            "WHERE name = ? AND price = 0 "
+                            "AND description = ?",
+                            p["description"], p["name"],
+                            "تجربة مجانية 30 يوم")
                     await self._execute_with_conn(
                         conn,
                         "UPDATE plans SET max_channels = ?, "
                         "max_posts = ? WHERE name = ?",
                         p["max_channels"], p["max_posts"], p["name"])
-                except Exception:
-                    pass
+                except Exception as pe:
+                    logger.warning(
+                        f"⚠️ update default plan {p.get('name')}: {pe}")
 """
 patch("database.py", [
     ('"description": "تجربة مجانية 30 يوم"',
