@@ -248,10 +248,10 @@ class BackupMixin:
                             pass
                         return False
 
-                if compress:
-                    compressed = await self._compress_backup(backup_file)
-                    if compressed:
-                        backup_file = compressed
+                    if compress:
+                        compressed = await self._compress_backup(backup_file)
+                        if compressed:
+                            backup_file = compressed
 
                     logger.info(
                         f"✅ نسخة احتياطية PostgreSQL: {backup_file.name}"
