@@ -69,6 +69,23 @@ _MAX_DECOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB
 
 # حجم buffer لـ gzip (64KB يحقق توازناً جيداً بين السرعة والذاكرة)
 _GZIP_CHUNK_SIZE = 65536
+_SUBPROCESS_TIMEOUT_SECONDS = 900.0
+
+
+async def _communicate_process(process, timeout=_SUBPROCESS_TIMEOUT_SECONDS):
+    """Bound subprocess lifetime and always reap it after timeout/cancellation."""
+    communicate_task = asyncio.create_task(process.communicate())
+    try:
+        return await asyncio.wait_for(
+            asyncio.shield(communicate_task), timeout=timeout)
+    except (asyncio.TimeoutError, asyncio.CancelledError):
+        if process.returncode is None:
+            process.kill()
+        try:
+            await communicate_task
+        except Exception:
+            await process.wait()
+        raise
 
 
 class BackupMixin:
@@ -205,10 +222,24 @@ class BackupMixin:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
-                stdout, stderr = await process.communicate()
+                try:
+                    stdout, stderr = await _communicate_process(process)
+                except asyncio.TimeoutError:
+                    logger.error("❌ انتهت مهلة pg_dump بعد %.0f ثانية",
+                                 _SUBPROCESS_TIMEOUT_SECONDS)
+                    try:
+                        backup_file.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    return False
 
                 if process.returncode != 0:
-                    logger.error(f"❌ pg_dump فشل: {stderr.decode()}")
+                    logger.error("❌ pg_dump فشل: %s",
+                                 (stderr or b"").decode(errors="replace")[-1000:])
+                    try:
+                        backup_file.unlink(missing_ok=True)
+                    except OSError:
+                        pass
                     return False
 
                 if compress:
@@ -269,12 +300,25 @@ class BackupMixin:
                         stdout=asyncio.subprocess.PIPE,
                         stderr=asyncio.subprocess.PIPE,
                     )
-                    stdout, stderr = await process.communicate()
+                    try:
+                        stdout, stderr = await _communicate_process(process)
+                    except asyncio.TimeoutError:
+                        logger.error("❌ انتهت مهلة mysqldump بعد %.0f ثانية",
+                                     _SUBPROCESS_TIMEOUT_SECONDS)
+                        try:
+                            backup_file.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        return False
 
                     if process.returncode != 0:
                         logger.error(
-                            f"❌ mysqldump فشل: {stderr.decode()}"
-                        )
+                            "❌ mysqldump فشل: %s",
+                            (stderr or b"").decode(errors="replace")[-1000:])
+                        try:
+                            backup_file.unlink(missing_ok=True)
+                        except OSError:
+                            pass
                         return False
 
                     if compress:
