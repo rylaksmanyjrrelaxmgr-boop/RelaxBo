@@ -546,13 +546,20 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
         common = [t for t in data if t in pg_tables]
         skipped = [t for t in data if t not in pg_tables]
 
+        if not common:
+            return _err(
+                "لا توجد جداول مشتركة بين النسخة ومخطط PostgreSQL الحالي",
+                mode="sqlite")
+
         copied = {}
+        sequence_warnings = []
         async with conn.transaction():
             if common:
+                # أبقِ قيم sequences الحالية؛ setval أدناه يرفعها إلى
+                # أقصى ID مستورد دون إعادة ضبطها إلى 1 عند فشل التحديث.
                 await conn.execute(
                     "TRUNCATE TABLE " +
-                    ", ".join(_qi(t) for t in common) +
-                    " RESTART IDENTITY")
+                    ", ".join(_qi(t) for t in common))
             for t in common:
                 cols_sql, rows = data[t]
                 pgcols = pg_cols[t]
@@ -627,6 +634,7 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
                             await conn.execute(
                                 "SELECT setval($1, $2, true)", seq, int(mx))
                 except Exception as e:
+                    sequence_warnings.append(t)
                     logger.warning(
                         f"⚠️ sequence fix {t}: {e}")
 
@@ -638,6 +646,11 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
                       + (f" (متخطاة: {len(skipped)})" if skipped else ""))
         parts.append(f"📊 الصفوف: {sum(copied.values())}")
         parts.append("✅ تطابق أعداد الصفوف في كل الجداول")
+        if sequence_warnings:
+            parts.append(
+                "⚠️ تعذر تحديث sequences للجداول: " +
+                ", ".join(sequence_warnings) +
+                " — راجع السجلات قبل استئناف الكتابة.")
 
         return {"ok": True, "mode": "sqlite",
                 "tables": common, "rows": sum(copied.values()),
