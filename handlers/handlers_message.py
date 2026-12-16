@@ -3930,7 +3930,7 @@ async def _bwm_check_nonblocking(
     banned_words: Optional[List[str]] = None
     try:
         banned_words = await asyncio.wait_for(
-            get_banned_words_cached(chat_id),
+            get_banned_words_cached(chat_id, raise_on_error=True),
             timeout=1.5,
         )
     except asyncio.TimeoutError:
@@ -5018,7 +5018,7 @@ class MessageHandlers:
                     # Bound the retry too: a cache/DB stall must not hold the
                     # entire message handler after the primary scan timed out.
                     banned_words = await asyncio.wait_for(
-                        get_banned_words_cached(chat_id),
+                        get_banned_words_cached(chat_id, raise_on_error=True),
                         timeout=1.5,
                     )
                 except asyncio.TimeoutError:
