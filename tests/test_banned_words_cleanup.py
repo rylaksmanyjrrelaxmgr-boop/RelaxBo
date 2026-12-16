@@ -218,7 +218,7 @@ class LegacyFallbackMatcherTests(unittest.TestCase):
             "OrderedDict": OrderedDict,
             "Optional": Optional,
             "MAX_COMPILED_BANNED_PATTERNS": 5000,
-            "_WORD_SEP_CLASS": r'[\\s\\-_.|/*+=~^´\u0060°•●○◦▪▫■□♦♢※]',
+            "_WORD_SEP_CLASS": r'[\s\-_.|/*+=~^´`°•●○◦▪▫■□♦♢※]',
             "_compiled_banned_patterns": OrderedDict(),
             "_compiled_spaced_patterns": OrderedDict(),
             "_HAS_BWM": False,
