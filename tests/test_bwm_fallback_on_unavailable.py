@@ -27,6 +27,9 @@ class _Logger:
     def warning(self, *args, **kwargs):
         pass
 
+    def error(self, *args, **kwargs):
+        pass
+
 
 def _load_checker(banned_words, *, wait_for=None, executor=None):
     asyncio_api = SimpleNamespace(
