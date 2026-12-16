@@ -4995,7 +4995,21 @@ class CallbackHandlers:
                         raise RuntimeError("لا تتوفر دالة إغلاق اتصالات قاعدة البيانات")
                     await close_fn()
                     db_closed = True
-                    shutil.copy2(backup_file, PATHS.DB)
+                    # Stage the restored database beside the live file and
+                    # atomically replace it; never copy over the live DB in-place.
+                    _staged_db = PATHS.DB.with_name(
+                        f".{PATHS.DB.name}.restore_"
+                        f"{TimeUtils.mecca_now().strftime('%Y%m%d_%H%M%S_%f')}.tmp")
+                    try:
+                        shutil.copy2(backup_file, _staged_db)
+                        if not _staged_db.is_file() or _staged_db.stat().st_size <= 0:
+                            raise RuntimeError("ملف الاستعادة المؤقت غير صالح")
+                        os.replace(_staged_db, PATHS.DB)
+                    finally:
+                        try:
+                            _staged_db.unlink(missing_ok=True)
+                        except OSError:
+                            pass
                     if db_closed:
                         reconnected = False
                         try:
@@ -5032,6 +5046,30 @@ class CallbackHandlers:
                         await _trans('restore_success', lang, "✅"),
                         bot=context.bot)
                 except Exception as e:
+                    # A failed copy/replace must not leave the DB pool closed.
+                    if db_closed:
+                        _reconnected_after_error = False
+                        try:
+                            _reconnect = getattr(DB, 'reconnect', None)
+                            if callable(_reconnect):
+                                _reconnected_after_error = bool(
+                                    await _reconnect())
+                            if not _reconnected_after_error:
+                                for _name in ('initialize_db',
+                                              'initialize',
+                                              'pre_initialize'):
+                                    _fn = getattr(DB, _name, None)
+                                    if callable(_fn):
+                                        await _fn()
+                                        _reconnected_after_error = True
+                                        break
+                        except Exception as _re:
+                            logger.critical(
+                                "SQLite restore failed and DB reconnect failed: %s",
+                                type(_re).__name__, exc_info=True)
+                        if not _reconnected_after_error:
+                            logger.critical(
+                                "SQLite restore failed; database remains disconnected")
                     await safe_edit(query, f"❌ {str(e)[:100]}",
                                     bot=context.bot)
                 return
