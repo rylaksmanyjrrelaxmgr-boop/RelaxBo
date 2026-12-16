@@ -240,6 +240,14 @@ class LegacyFallbackMatcherTests(unittest.TestCase):
             with self.subTest(banned_phrase=banned_phrase):
                 self.assertTrue(self.legacy_contains(message, banned_phrase))
 
+    def test_fallback_does_not_match_short_tokens_inside_longer_words(self):
+        # The primary manager only enables compact matching at length >= 5.
+        # Short tokens must rely on the boundary-aware exact/spaced patterns.
+        self.assertFalse(self.legacy_contains("تكنيك", "نيك"))
+        self.assertFalse(self.legacy_contains("فنيك", "نيك"))
+        self.assertTrue(self.legacy_contains("هذا نيك هنا", "نيك"))
+        self.assertTrue(self.legacy_contains("هذا ن ي ك هنا", "نيك"))
+
     def test_fallback_does_not_block_benign_child_related_messages(self):
         benign_messages = (
             "الولد يلعب في الحديقة",
