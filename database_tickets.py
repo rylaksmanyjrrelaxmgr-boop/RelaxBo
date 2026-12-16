@@ -139,9 +139,9 @@ class TicketsMixin:
                     # ✅ v7.4.2: parameterized query
                     next_num_str = await self._fetchval_with_conn(
                         conn,
-                        "SELECT {} FROM settings "
-                        "WHERE {} = ?",
-                        "last_ticket_number".format(value_col, key_col),
+                        f"SELECT {value_col} FROM settings "
+                        f"WHERE {key_col} = ?",
+                        "last_ticket_number",
                         default="0",
                     )
 
@@ -179,9 +179,9 @@ class TicketsMixin:
                             "INSERT INTO settings "
                             f"({key_col}, {value_col}) "
                             "VALUES ($1, $2) "
-                            "ON CONFLICT ({}) DO UPDATE "
-                            "SET {} = EXCLUDED.{}",
-                            "last_ticket_number".format(key_col, value_col), str(next_num),
+                            f"ON CONFLICT ({key_col}) DO UPDATE "
+                            f"SET {value_col} = EXCLUDED.{value_col}",
+                            "last_ticket_number", str(next_num),
                         )
                     elif getattr(self, "USE_MYSQL", False):
                         # ⚠️ ملاحظة: VALUES(`value`) deprecated في
@@ -192,9 +192,9 @@ class TicketsMixin:
                             "INSERT INTO settings "
                             f"({key_col}, {value_col}) "
                             "VALUES (%s, %s) "
-                            "ON DUPLICATE KEY UPDATE "
-                            "{} = VALUES({})",
-                            "last_ticket_number".format(value_col), str(next_num),
+                            f"ON DUPLICATE KEY UPDATE "
+                            f"{value_col} = VALUES({value_col})",
+                            "last_ticket_number", str(next_num),
                         )
                     else:  # SQLite
                         await self._execute_with_conn(
@@ -202,9 +202,9 @@ class TicketsMixin:
                             "INSERT INTO settings "
                             f"({key_col}, {value_col}) "
                             "VALUES (?, ?) "
-                            "ON CONFLICT({}) DO UPDATE "
-                            "SET {} = excluded.{}",
-                            "last_ticket_number".format(key_col, value_col), str(next_num),
+                            f"ON CONFLICT({key_col}) DO UPDATE "
+                            f"SET {value_col} = excluded.{value_col}",
+                            "last_ticket_number", str(next_num),
                         )
 
                     # إدراج التذكرة
