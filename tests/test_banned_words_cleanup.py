@@ -319,6 +319,18 @@ class LegacyFallbackMatcherTests(unittest.TestCase):
         for banned_phrase, message in cases:
             with self.subTest(banned_phrase=banned_phrase, message=message):
                 self.assertTrue(self.legacy_contains(message, banned_phrase))
+    def test_fallback_compact_matching_preserves_word_boundaries(self):
+        self.assertFalse(
+            self.legacy_contains("استغلالطفلاني", "استغلال طفل")
+        )
+        self.assertTrue(
+            self.legacy_contains("بلاغ: استغلال-طفل هنا", "استغلال طفل")
+        )
+
+    def test_fallback_compact_matching_handles_arabic_punctuation(self):
+        self.assertTrue(
+            self.legacy_contains("هذا س،ك؛س هنا", "سكس")
+        )
 
     def test_fallback_does_not_block_benign_child_related_messages(self):
         benign_messages = (
