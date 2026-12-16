@@ -95,6 +95,7 @@ import aiohttp.web as web
 
 from config import CONFIG, PATHS
 from database import DB
+from health_state import is_ready as _is_health_ready
 
 # v5.7.32 SQL_INJECTION_FIX: column/table name validation
 import re as _re_sql_fix
@@ -4600,11 +4601,17 @@ async def webhook_handler(request):
         return web.Response(status=500, text="Internal Error")
 
 
+async def _health_handler(request):
+    if _is_health_ready():
+        return web.Response(text="OK", status=200)
+    return web.Response(text="Booting", status=503)
+
+
 async def setup_webhook(app, port: int):
     global _telegram_app
     _telegram_app = app
     web_app = web.Application()
-    web_app.router.add_get('/health', lambda r: web.Response(text="OK"))
+    web_app.router.add_get('/health', _health_handler)
     web_app.router.add_get('/', lambda r: web.Response(
         text="🌿 Relax Manager"))
     web_app.router.add_post(f"/{CONFIG.TOKEN}", webhook_handler)
