@@ -15,7 +15,7 @@ class MySQLBackupConfigTests(unittest.TestCase):
     def test_option_file_values_are_quoted_and_escaped(self):
         self.assertEqual(
             _mysql_option_value('p"ass\\word'),
-            '"p\\"ass\\\\\\\\word"',
+            '"p\\"ass\\\\word"',
         )
 
     def test_control_characters_are_rejected(self):
