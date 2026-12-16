@@ -5015,7 +5015,17 @@ class MessageHandlers:
 
             if matched is None and not bwm_handled:
                 try:
-                    banned_words = await get_banned_words_cached(chat_id)
+                    # Bound the retry too: a cache/DB stall must not hold the
+                    # entire message handler after the primary scan timed out.
+                    banned_words = await asyncio.wait_for(
+                        get_banned_words_cached(chat_id),
+                        timeout=1.5,
+                    )
+                except asyncio.TimeoutError:
+                    logger.warning(
+                        "BWM legacy fallback cache timeout | chat=%s",
+                        chat_id)
+                    banned_words = None
                 except Exception:
                     banned_words = None
                 if banned_words:
