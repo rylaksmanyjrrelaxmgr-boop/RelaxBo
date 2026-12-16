@@ -47,6 +47,8 @@ import tempfile
 from datetime import datetime, timezone, date, time as dtime
 from pathlib import Path
 
+from postgres_cli import prepare_pg_cli_auth, remove_pgpass_file
+
 logger = logging.getLogger(__name__)
 
 # ── توقيعات الملفات ──────────────────────────────────────────
@@ -655,7 +657,7 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
 # ═════════════════════════════════════════════════════════
 # 2) نسخة pg_dump نصية → psql -f
 # ═════════════════════════════════════════════════════════
-async def _restore_plain_sql(sql_path: Path, dsn: str) -> dict:
+async def _restore_plain_sql(sql_path: Path, dsn: str, env=None) -> dict:
     psql = _find_tool("psql")
     if not psql:
         return _err("psql غير موجود — ثبّت postgresql-client "
@@ -696,7 +698,7 @@ async def _restore_plain_sql(sql_path: Path, dsn: str) -> dict:
            "-f", str(target)]
     proc = await asyncio.create_subprocess_exec(
         *cmd, stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE)
+        stderr=asyncio.subprocess.PIPE, env=env)
     try:
         _, stderr = await _communicate_process(proc)
     except asyncio.TimeoutError:
@@ -734,7 +736,7 @@ async def _restore_plain_sql(sql_path: Path, dsn: str) -> dict:
 # ═════════════════════════════════════════════════════════
 # 3) نسخة pg_dump بصيغة custom (PGDMP) → pg_restore
 # ═════════════════════════════════════════════════════════
-async def _restore_custom_dump(dump_path: Path, dsn: str) -> dict:
+async def _restore_custom_dump(dump_path: Path, dsn: str, env=None) -> dict:
     pg_restore = _find_tool("pg_restore")
     if not pg_restore:
         return _err("pg_restore غير موجود — ثبّت postgresql-client",
@@ -743,7 +745,7 @@ async def _restore_custom_dump(dump_path: Path, dsn: str) -> dict:
            "--no-privileges", "--dbname", dsn, str(dump_path)]
     proc = await asyncio.create_subprocess_exec(
         *cmd, stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE)
+        stderr=asyncio.subprocess.PIPE, env=env)
     try:
         _, stderr = await _communicate_process(proc)
     except asyncio.TimeoutError:
@@ -790,7 +792,12 @@ async def restore_backup_to_postgres(backup_path) -> dict:
                 return await _restore_sqlite(path, dsn)
 
             if head.startswith(PGDMP_MAGIC):
-                return await _restore_custom_dump(path, dsn)
+                safe_dsn, child_env, pgpass_path = prepare_pg_cli_auth(dsn)
+                try:
+                    return await _restore_custom_dump(
+                        path, safe_dsn, child_env)
+                finally:
+                    remove_pgpass_file(pgpass_path)
 
             # 🆕 v9.7.35-DETECT: توسيع كشف SQL النصي — بجانب توقيع
             # pg_dump (--) نقبل ملفات تبدأ بـ PRAGMA / BEGIN / CREATE /
@@ -802,7 +809,12 @@ async def restore_backup_to_postgres(backup_path) -> dict:
                     or head.lstrip().startswith(b"BEGIN")
                     or head.lstrip().startswith(b"CREATE")
                     or head.lstrip().startswith(b"INSERT")):
-                return await _restore_plain_sql(path, dsn)
+                safe_dsn, child_env, pgpass_path = prepare_pg_cli_auth(dsn)
+                try:
+                    return await _restore_plain_sql(
+                        path, safe_dsn, child_env)
+                finally:
+                    remove_pgpass_file(pgpass_path)
 
             return _err("صيغة نسخة غير معروفة "
                         "(وليست SQLite / pg_dump)", mode="detect")
