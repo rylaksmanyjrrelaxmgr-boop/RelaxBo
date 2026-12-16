@@ -95,6 +95,33 @@ class LegacyMySQLRestoreTests(unittest.IsolatedAsyncioTestCase):
             prepare.assert_called_once_with(backup.DATABASE_URL)
             cleanup.assert_called_once_with(pgpass)
 
+    async def test_legacy_postgres_restore_removes_pgpass_after_command_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dump = Path(directory) / "backup.dump"
+            dump.write_bytes(b"custom-format-dump")
+            backup = _DummyBackup.__new__(_DummyBackup)
+            backup.USE_POSTGRES = True
+            backup.USE_MYSQL = False
+            backup.DATABASE_URL = "postgresql://restore-user:secret@db/relax"
+            pgpass = Path(directory) / "pgpass"
+
+            with patch.object(
+                database_backup, "prepare_pg_cli_auth",
+                return_value=("postgresql://restore-user@db/relax",
+                              {"PGPASSFILE": str(pgpass)}, pgpass)
+            ), patch.object(
+                database_backup, "remove_pgpass_file"
+            ) as cleanup, patch.object(
+                database_backup.asyncio, "create_subprocess_exec",
+                new=AsyncMock(return_value=type("Process", (), {"returncode": 1})())
+            ), patch.object(
+                database_backup, "_communicate_process",
+                new=AsyncMock(return_value=(b"", b"restore failed"))
+            ):
+                self.assertFalse(await backup.restore_database(dump, decompress=False))
+
+            cleanup.assert_called_once_with(pgpass)
+
 
 if __name__ == "__main__":
     unittest.main()
