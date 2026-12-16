@@ -67,13 +67,26 @@ logger = logging.getLogger(__name__)
 
 
 def _restrict_backup_permissions(path: Path) -> None:
-    """Limit database backup files to the owning OS user (POSIX mode 0600)."""
+    """Require private POSIX permissions; remove the artifact if enforcement fails."""
+    if os.name != "posix":
+        return
     try:
         os.chmod(path, 0o600)
+        mode = os.stat(path, follow_symlinks=False).st_mode
+        if (mode & 0o077) != 0:
+            raise PermissionError("backup permissions remain accessible to group/others")
     except OSError as exc:
-        logger.warning(
-            "تعذر تقييد صلاحيات ملف النسخة الاحتياطية: %s",
-            type(exc).__name__)
+        # A database dump must never be reported as successful when it may be
+        # readable by other OS users. Remove the unsafe artifact before failing.
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            logger.critical(
+                "تعذر حذف نسخة احتياطية غير آمنة بعد فشل الصلاحيات: %s",
+                path.name)
+        raise PermissionError(
+            "تعذر ضمان صلاحيات النسخة الاحتياطية الخاصة (0600)"
+        ) from exc
 
 
 def _parse_mysql_database_url(database_url: str):
