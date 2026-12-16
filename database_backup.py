@@ -125,6 +125,50 @@ _MAX_DECOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB
 _GZIP_CHUNK_SIZE = 65536
 _SUBPROCESS_TIMEOUT_SECONDS = 900.0
 
+def _atomic_restore_sqlite(source: Path, destination: Path) -> None:
+    """Validate a staged SQLite copy, then atomically replace the live database."""
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(
+        prefix=f".{destination.name}.restore_", suffix=".tmp",
+        dir=str(destination.parent))
+    os.close(fd)
+    staged = Path(temp_name)
+    try:
+        shutil.copyfile(str(source), str(staged))
+        with staged.open("rb") as handle:
+            os.fsync(handle.fileno())
+
+        check = sqlite3.connect(str(staged))
+        try:
+            result = check.execute("PRAGMA quick_check").fetchone()
+            if not result or result[0] != "ok":
+                raise sqlite3.DatabaseError(
+                    f"SQLite restore failed integrity check: {result!r}")
+        finally:
+            check.close()
+
+        # Keep the existing database's access mode where possible.
+        if destination.exists():
+            os.chmod(staged, destination.stat().st_mode & 0o777)
+        elif os.name == "posix":
+            os.chmod(staged, 0o600)
+
+        os.replace(str(staged), str(destination))
+        if os.name == "posix":
+            dir_fd = os.open(str(destination.parent), os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+    finally:
+        try:
+            staged.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("تعذر حذف ملف استعادة SQLite المؤقت: %s",
+                           staged.name)
+
+
 
 def _decompress_gzip_limited(source: Path) -> Path:
     """Expand gzip to a private temporary file with a hard output-size limit."""
@@ -653,11 +697,11 @@ class BackupMixin:
             else:
                 # SQLite
                 await self.close()
-                # 🆕 FIX-B4: shutil.copy2 إلى thread منفصل
+                # Stage and validate beside the live DB, then replace atomically.
                 await asyncio.to_thread(
-                    shutil.copy2,
-                    str(backup_path),
-                    str(self.PATHS.DB),
+                    _atomic_restore_sqlite,
+                    backup_path,
+                    self.PATHS.DB,
                 )
                 await self.initialize()
 
