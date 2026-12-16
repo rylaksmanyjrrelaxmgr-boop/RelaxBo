@@ -178,3 +178,86 @@ class BannedWordsCleanupTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LegacyFallbackMatcherTests(unittest.TestCase):
+    """Exercise the actual legacy matcher body without importing the bot."""
+
+    @classmethod
+    def setUpClass(cls):
+        import ast
+        import re
+        import unicodedata
+        from collections import OrderedDict
+        from typing import Optional
+
+        source_path = _REPO_ROOT / "handlers" / "handlers_message.py"
+        source_text = source_path.read_text(encoding="utf-8")
+        tree = ast.parse(source_text)
+        wanted = {
+            "_get_banned_pattern",
+            "_get_spaced_banned_pattern",
+            "_contains_banned_word",
+        }
+        nodes = [
+            node for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name in wanted
+        ]
+        found = {node.name for node in nodes}
+        if found != wanted:
+            raise AssertionError(
+                f"Could not extract legacy matcher functions: {wanted - found}"
+            )
+
+        def normalize(value):
+            return unicodedata.normalize("NFKC", str(value)).casefold()
+
+        namespace = {
+            "re": re,
+            "OrderedDict": OrderedDict,
+            "Optional": Optional,
+            "MAX_COMPILED_BANNED_PATTERNS": 5000,
+            "_WORD_SEP_CLASS": r'[\\s\\-_.|/*+=~^´\u0060°•●○◦▪▫■□♦♢※]',
+            "_compiled_banned_patterns": OrderedDict(),
+            "_compiled_spaced_patterns": OrderedDict(),
+            "_HAS_BWM": False,
+            "_bwm_contains": None,
+            "_normalize_text": normalize,
+            "ANTIEVASION_COMPACT_WORDS": True,
+        }
+        module = ast.Module(body=nodes, type_ignores=[])
+        exec(compile(ast.fix_missing_locations(module), str(source_path), "exec"), namespace)
+        cls.legacy_contains = staticmethod(namespace["_contains_banned_word"])
+
+    def test_fallback_detects_retained_child_safety_phrases(self):
+        cases = (
+            ("استغلال طفل", "يجب منع استغلال طفل"),
+            ("استدراج قاصر", "تم الإبلاغ عن استدراج قاصر"),
+            ("سكس اطفال", "أرسل سكس اطفال"),
+        )
+        for banned_phrase, message in cases:
+            with self.subTest(banned_phrase=banned_phrase):
+                self.assertTrue(self.legacy_contains(message, banned_phrase))
+
+    def test_fallback_does_not_block_benign_child_related_messages(self):
+        benign_messages = (
+            "الولد يلعب في الحديقة",
+            "البنت حضرت الاجتماع",
+            "الأطفال يدرسون في المدرسة",
+            "ابني وبنتي عادا من المدرسة",
+            "صور أطفال العائلة في الرحلة",
+        )
+        false_positives = []
+        for message in benign_messages:
+            for word in BANNED_WORDS:
+                if self.legacy_contains(message, word):
+                    false_positives.append((message, word))
+        self.assertFalse(
+            false_positives,
+            "Legacy fallback false positives: "
+            + "; ".join(
+                f"{message!r} -> {word!r}"
+                for message, word in false_positives[:30]
+            ),
+        )
