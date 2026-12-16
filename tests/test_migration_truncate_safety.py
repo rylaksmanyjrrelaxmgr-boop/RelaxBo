@@ -68,6 +68,38 @@ class MigrationTruncateSafetyTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertNotIn("CASCADE", ast.unparse(method).upper())
 
+    def test_drop_and_all_schema_creation_share_one_transaction(self):
+        tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
+        method = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "create_tables")
+        transaction = next(
+            node for node in method.body
+            if isinstance(node, ast.Try))
+        ddl_loop = next(
+            i for i, node in enumerate(transaction.body)
+            if isinstance(node, ast.For)
+            and any(
+                isinstance(child, ast.Call)
+                and isinstance(child.func, ast.Attribute)
+                and child.func.attr == "execute"
+                for stmt in node.body for child in ast.walk(stmt)))
+        commits = [
+            i for i, node in enumerate(transaction.body)
+            if isinstance(node, ast.Expr)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Attribute)
+            and node.value.func.attr == "commit"
+        ]
+        self.assertEqual(len(commits), 1)
+        self.assertGreater(commits[0], ddl_loop)
+        self.assertTrue(any(
+            isinstance(node, ast.Expr)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Attribute)
+            and node.value.func.attr == "rollback"
+            for node in transaction.handlers[0].body))
+
     def test_truncate_and_copy_commit_only_after_all_batches(self):
         tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
         copy_fn = next(
