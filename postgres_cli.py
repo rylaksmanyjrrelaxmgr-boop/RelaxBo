@@ -64,6 +64,8 @@ def prepare_pg_cli_auth(dsn: str):
         safe_dsn = urlunsplit((
             scheme, netloc, parsed.path, parsed.query, parsed.fragment))
         child_env = os.environ.copy()
+        # Ensure libpq uses the private passfile, not an inherited password.
+        child_env.pop("PGPASSWORD", None)
         child_env["PGPASSFILE"] = str(pgpass_path)
         return safe_dsn, child_env, pgpass_path
     except BaseException:
