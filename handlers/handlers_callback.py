@@ -3853,23 +3853,60 @@ class CallbackHandlers:
             db_closed = False
             result = {'ok': False, 'error': 'لم تبدأ الاستعادة'}
             try:
-                # 0) نسخة أمان قبل الاستعادة (best-effort pg_dump)
+                # 0) نسخة أمان إلزامية قبل أي استعادة مدمّرة.
+                # لا نتابع إذا تعذر إنشاؤها أو التحقق من نجاحها.
                 try:
                     _pre = (PATHS.BACKUPS /
                         f"pre_restore_"
-                        f"{TimeUtils.mecca_now().strftime('%Y%m%d_%H%M%S')}.dump")
-                    if await DB.backup_database(_pre, compress=True):
-                        logger.info(
-                            f"🛡️ نسخة أمان قبل الاستعادة: {_pre.name}")
+                        f"{TimeUtils.mecca_now().strftime('%Y%m%d_%H%M%S_%f')}.dump")
+                    _backup_ok = await DB.backup_database(
+                        _pre, compress=True)
                 except Exception as _be:
-                    logger.warning(f"pre-restore safety backup: {_be}")
-                # 1) إغلاق اتصالات البوت أثناء الاستعادة
+                    logger.error(
+                        "❌ تعذر إنشاء نسخة أمان قبل الاستعادة: %s",
+                        type(_be).__name__)
+                    _backup_ok = False
+                if not _backup_ok:
+                    result = {
+                        'ok': False,
+                        'error': 'أُلغيت الاستعادة: تعذر إنشاء نسخة أمان قبل التنفيذ.',
+                    }
+                    await safe_send(
+                        context.bot, user_id,
+                        "❌ أُلغيت الاستعادة؛ لم يتم تغيير قاعدة البيانات "
+                        "لأن إنشاء نسخة الأمان السابقة للاستعادة فشل.")
+                    return
+                logger.info(
+                    "🛡️ نسخة أمان قبل الاستعادة: %s", _pre.name)
+
+                # 1) إغلاق اتصالات البوت شرط أساسي قبل تشغيل أداة الاستعادة.
+                close_fn = getattr(DB, 'close', None)
+                if not callable(close_fn):
+                    result = {
+                        'ok': False,
+                        'error': 'أُلغيت الاستعادة: لا تتوفر دالة إغلاق اتصالات قاعدة البيانات.',
+                    }
+                    await safe_send(
+                        context.bot, user_id,
+                        "❌ أُلغيت الاستعادة؛ تعذر التأكد من إغلاق "
+                        "اتصالات قاعدة البيانات.")
+                    return
                 try:
-                    close_fn = getattr(DB, 'close', None)
-                    if callable(close_fn):
-                        await close_fn(); db_closed = True
-                except Exception as e:
-                    logger.error(f"❌ DB close قبل الاستعادة: {e}")
+                    await close_fn()
+                    db_closed = True
+                except Exception as _close_error:
+                    logger.error(
+                        "❌ تعذر إغلاق اتصالات قاعدة البيانات قبل الاستعادة: %s",
+                        type(_close_error).__name__)
+                    result = {
+                        'ok': False,
+                        'error': 'أُلغيت الاستعادة: فشل إغلاق اتصالات قاعدة البيانات.',
+                    }
+                    await safe_send(
+                        context.bot, user_id,
+                        "❌ أُلغيت الاستعادة؛ لم يتم تشغيلها لأن إغلاق "
+                        "اتصالات قاعدة البيانات فشل.")
+                    return
                 # 2) تنفيذ الاستعادة نفسها
                 try:
                     try:
