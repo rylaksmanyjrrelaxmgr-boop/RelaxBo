@@ -64,6 +64,22 @@ _TOOL_TIMEOUT_SECONDS = 900.0
 _COPY_CHUNK = 500  # صفوف لكل executemany
 
 
+async def _communicate_process(proc, timeout=_TOOL_TIMEOUT_SECONDS):
+    """Kill and reap external PostgreSQL tools on timeout or cancellation."""
+    communicate_task = asyncio.create_task(proc.communicate())
+    try:
+        return await asyncio.wait_for(
+            asyncio.shield(communicate_task), timeout=timeout)
+    except (asyncio.TimeoutError, asyncio.CancelledError):
+        if proc.returncode is None:
+            proc.kill()
+        try:
+            await communicate_task
+        except Exception:
+            await proc.wait()
+        raise
+
+
 # ── أدوات عامة ─────────────────────────────────────────────
 def _dsn() -> str:
     """DSN موحّد: نفس DATABASE_URL الذي يستخدمه اتصال البوت."""
@@ -682,16 +698,21 @@ async def _restore_plain_sql(sql_path: Path, dsn: str) -> dict:
         *cmd, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE)
     try:
-        _, stderr = await asyncio.wait_for(
-            proc.communicate(), timeout=_TOOL_TIMEOUT_SECONDS)
+        _, stderr = await _communicate_process(proc)
     except asyncio.TimeoutError:
-        proc.kill()
         if tmp_dedup is not None:
             try:
                 tmp_dedup.unlink()
             except Exception:
                 pass
         return _err("انتهت مهلة psql", mode="plain_sql")
+    except asyncio.CancelledError:
+        if tmp_dedup is not None:
+            try:
+                tmp_dedup.unlink()
+            except Exception:
+                pass
+        raise
     ok = proc.returncode == 0
     if tmp_dedup is not None:
         try:
@@ -724,11 +745,11 @@ async def _restore_custom_dump(dump_path: Path, dsn: str) -> dict:
         *cmd, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE)
     try:
-        _, stderr = await asyncio.wait_for(
-            proc.communicate(), timeout=_TOOL_TIMEOUT_SECONDS)
+        _, stderr = await _communicate_process(proc)
     except asyncio.TimeoutError:
-        proc.kill()
         return _err("انتهت مهلة pg_restore", mode="custom_dump")
+    except asyncio.CancelledError:
+        raise
     if proc.returncode != 0:
         return _err((stderr or b"").decode(errors="replace")[-400:],
                     mode="custom_dump")
