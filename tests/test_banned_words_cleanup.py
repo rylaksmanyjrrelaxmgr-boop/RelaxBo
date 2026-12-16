@@ -304,6 +304,17 @@ class LegacyFallbackMatcherTests(unittest.TestCase):
             contains_banned_word("نِيك", "نيك", skip_greeting_check=True)
         )
 
+    def test_fallback_unifies_arabic_letter_variants_like_primary_matcher(self):
+        cases = (
+            ("تحرش بأطفال", "بلاغ عن تحرش باطفال"),
+            ("استغلال طفلة", "بلاغ عن استغلال طفله"),
+            ("استدراج قاصر", "بلاغ عن استدراج قاصر"),
+            ("تحرش بطفل", "بلاغ عن تحرش بطفـل"),
+        )
+        for banned_phrase, message in cases:
+            with self.subTest(banned_phrase=banned_phrase, message=message):
+                self.assertTrue(self.legacy_contains(message, banned_phrase))
+
     def test_fallback_does_not_block_benign_child_related_messages(self):
         benign_messages = (
             "الولد يلعب في الحديقة",
