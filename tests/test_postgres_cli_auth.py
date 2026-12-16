@@ -46,7 +46,7 @@ class PostgreSQLCliAuthTests(unittest.TestCase):
             self.assertIn("@[2001:db8::1]:5432", safe_dsn)
             self.assertEqual(
                 path.read_text(encoding="utf-8"),
-                "[2001:db8::1]:5432:relax:bot:secret" + chr(10))
+                r"[2001\:db8\:\:1]:5432:relax:bot:secret" + chr(10))
         finally:
             remove_pgpass_file(path)
 
