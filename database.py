@@ -3473,7 +3473,7 @@ class Database(
                 except Exception:
                     pass
 
-    async def close(self):
+    async def close(self, raise_on_error: bool = False):
         async with self._lifecycle_lock:
             if self._closed:
                 return
@@ -3584,7 +3584,11 @@ class Database(
                 self._initialized = False
                 self._closing = False
             if cleanup_error is not None:
-                raise cleanup_error
+                if raise_on_error:
+                    raise cleanup_error
+                logger.warning(
+                    "⚠️ DB close completed with cleanup errors: %s",
+                    type(cleanup_error).__name__)
 
     async def reconnect(self):
         try:
