@@ -5018,17 +5018,16 @@ class CallbackHandlers:
                             reconnect_fn = getattr(
                                 DB, 'reconnect', None)
                             if callable(reconnect_fn):
-                                await reconnect_fn()
-                                reconnected = True
-                            else:
+                                reconnected = bool(await reconnect_fn())
+                            if not reconnected:
                                 for _name in ('initialize_db',
                                               'initialize',
                                               'pre_initialize'):
                                     _fn = getattr(DB, _name, None)
                                     if callable(_fn):
-                                        await _fn()
-                                        reconnected = True
-                                        break
+                                        reconnected = bool(await _fn())
+                                        if reconnected:
+                                            break
                         except Exception as e:
                             logger.error(
                                 f"❌ DB reconnect: {e}",
