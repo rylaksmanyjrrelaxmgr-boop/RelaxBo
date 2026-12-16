@@ -3,9 +3,24 @@
 These tests deliberately exercise both the data shipped to every group and
 the matcher used by the message handler. They do not touch a live database.
 """
+import sys
+import types
 import unittest
+from pathlib import Path
 
 from banned_words import BANNED_WORDS
+
+# Import the focused manager module without executing handlers/__init__.py,
+# which imports the Telegram application and requires python-telegram-bot.
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_handlers_package = types.ModuleType("handlers")
+_handlers_package.__path__ = [str(_REPO_ROOT / "handlers")]
+sys.modules.setdefault("handlers", _handlers_package)
+
+_messages_package = types.ModuleType("handlers.messages")
+_messages_package.__path__ = [str(_REPO_ROOT / "handlers" / "messages")]
+sys.modules.setdefault("handlers.messages", _messages_package)
+
 from handlers.messages.banned_words_manager import contains_banned_word
 
 
