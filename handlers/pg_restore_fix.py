@@ -644,8 +644,17 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
                         mx = await conn.fetchval(
                             "SELECT MAX(" + _qi(col) + ") FROM " + _qi(t))
                         if mx is not None:
+                            # PostgreSQL sequence changes are NOT rolled
+                            # back with the surrounding transaction. Never
+                            # move a sequence backwards: if a later step fails,
+                            # the restored rows roll back but a lowered
+                            # sequence would remain behind the old live rows.
                             await conn.execute(
-                                "SELECT setval($1, $2, true)", seq, int(mx))
+                                "SELECT setval("
+                                "$1, GREATEST("
+                                "COALESCE(pg_sequence_last_value($1::regclass), 1), "
+                                "$2), true)",
+                                seq, int(mx))
                 except Exception as e:
                     # A successful restore must never leave a serial/identity
                     # sequence behind imported IDs. Raising inside the
