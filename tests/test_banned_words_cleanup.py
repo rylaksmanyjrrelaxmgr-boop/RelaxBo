@@ -260,10 +260,6 @@ class BannedWordsCleanupTests(unittest.TestCase):
         )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class LegacyFallbackMatcherTests(unittest.TestCase):
     """Exercise the actual legacy matcher body without importing the bot."""
 
@@ -408,3 +404,7 @@ class LegacyFallbackMatcherTests(unittest.TestCase):
                 for message, word in false_positives[:30]
             ),
         )
+
+
+if __name__ == "__main__":
+    unittest.main()
