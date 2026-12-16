@@ -9,14 +9,26 @@ class _MigrationDB:
     def __init__(self, already=False):
         self.already = already
         self.calls = []
+        self.active_context = None
+        self.execution_contexts = []
 
     @asynccontextmanager
     async def connection(self):
-        yield object()
+        previous = self.active_context
+        self.active_context = "connection"
+        try:
+            yield object()
+        finally:
+            self.active_context = previous
 
     @asynccontextmanager
     async def transaction(self):
-        yield object()
+        previous = self.active_context
+        self.active_context = "transaction"
+        try:
+            yield object()
+        finally:
+            self.active_context = previous
 
     async def _fetchval_with_conn(self, conn, query, *params, default=None):
         self.calls.append(("fetch", query, params))
@@ -24,6 +36,7 @@ class _MigrationDB:
 
     async def _execute_with_conn(self, conn, query, *params):
         self.calls.append(("execute", query, params))
+        self.execution_contexts.append(self.active_context)
         return "UPDATE 1"
 
 
@@ -90,6 +103,10 @@ class PenaltyMigrationAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("WHERE `key` = ?", select_sql)
         self.assertIn("ON DUPLICATE KEY UPDATE", upsert_sql)
         self.assertIn("`value` = VALUES(`value`)", upsert_sql)
+        self.assertEqual(db.execution_contexts[0], "connection")
+        self.assertTrue(
+            all(ctx == "transaction" for ctx in db.execution_contexts[1:])
+        )
 
 
 if __name__ == "__main__":
