@@ -4236,6 +4236,7 @@ class MessageHandlers:
                     _SLOW_ALLOWED, key=lambda x: abs(x - target))
             _api_success = False
             _api_error = None
+            _api_status = None
             _fn = getattr(
                 context.bot, "set_chat_slow_mode_delay", None)
             if callable(_fn):
@@ -4268,6 +4269,7 @@ class MessageHandlers:
                             timeout=_timeout) as _session:
                         async with _session.post(
                                 _url, json=_payload) as _resp:
+                            _api_status = _resp.status
                             _data = await _resp.json()
                     if _data.get("ok"):
                         _api_success = True
@@ -4290,7 +4292,8 @@ class MessageHandlers:
             else:
                 _err_lower = (_api_error or "").lower()
                 _method_unsupported = (
-                    ("method not found" in _err_lower)
+                    _api_status == 404
+                    or ("method not found" in _err_lower)
                     or ("unknown method" in _err_lower)
                     or (
                         ("setchatslowmodedelay" in _err_lower)
