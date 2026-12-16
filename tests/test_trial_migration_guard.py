@@ -107,6 +107,27 @@ class TrialPlanMigrationTests(unittest.TestCase):
             ("شهر", 75, 30, "باقة 30 يوم"),
         )
 
+    def test_bootstrap_does_not_overwrite_existing_plan_limits(self):
+        tree = ast.parse(DATABASE_SOURCE.read_text(encoding="utf-8"))
+        method = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == "_init_default_data"
+        )
+        sql_literals = [
+            node.value
+            for node in ast.walk(method)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str)
+        ]
+        self.assertTrue(any(
+            value.startswith("INSERT INTO plans") for value in sql_literals
+        ))
+        self.assertFalse(any(
+            value.startswith("UPDATE plans SET max_channels")
+            or value.startswith("UPDATE plans SET max_posts")
+            for value in sql_literals
+        ))
+
     def test_migration_is_idempotent(self):
         self.db.execute(
             "INSERT INTO plans VALUES (1, ?, 0, 30, ?)",
