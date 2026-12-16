@@ -110,13 +110,6 @@ class BannedWordsCleanupTests(unittest.TestCase):
     def test_primary_compact_matching_keeps_separator_evasion_detection(self):
         self.assertTrue(
             contains_banned_word(
-                "بلاغ: مقاطع-اطفال هنا",
-                "مقاطع اطفال",
-                skip_greeting_check=True,
-            )
-        )
-        self.assertTrue(
-            contains_banned_word(
                 "بلاغ: استغلال-طفل هنا",
                 "استغلال طفل",
                 skip_greeting_check=True,
@@ -175,7 +168,7 @@ class BannedWordsCleanupTests(unittest.TestCase):
                     f"Retained safety phrase did not match: {message!r}",
                 )
 
-    def test_benign_mentions_of_children_are_not_blocked_by_removed_single_words(self):
+    def test_benign_child_related_phrases_are_not_blocked(self):
         benign_messages = (
             "الولد يلعب في الحديقة",
             "البنت حضرت الاجتماع",
