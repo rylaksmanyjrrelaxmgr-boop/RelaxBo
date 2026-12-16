@@ -40,13 +40,17 @@ class PenaltyMigrationAdapterTests(unittest.IsolatedAsyncioTestCase):
         )
         create_sql = db.calls[0][1]
         select_sql = db.calls[1][1]
-        upsert_sql = db.calls[-2][1]
+        upsert_call = next(
+            call for call in db.calls
+            if call[1].startswith("INSERT INTO bootstrap_meta")
+        )
+        upsert_sql = upsert_call[1]
         self.assertIn("CREATE TABLE IF NOT EXISTS bootstrap_meta", create_sql)
         self.assertIn("key VARCHAR(255) PRIMARY KEY", create_sql)
         self.assertNotIn("$1", select_sql)
         self.assertNotIn("{}", select_sql)
         self.assertIn("ON CONFLICT (key)", upsert_sql)
-        self.assertEqual(db.calls[-2][2], ("penalty_migrated_v5776", "1"))
+        self.assertEqual(upsert_call[2], ("penalty_migrated_v5776", "1"))
 
     async def test_migration_uses_sqlite_upsert_syntax(self):
         db = _MigrationDB()
