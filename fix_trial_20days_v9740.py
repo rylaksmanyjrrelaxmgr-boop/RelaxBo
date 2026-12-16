@@ -107,52 +107,15 @@ patch("handlers/handlers_callback.py", [
 
 # ── 4) خطة "تجربة" الافتراضية للتثبيتات الجديدة ────────────────────
 # ── 4ب) إصلاح تلقائي عند الإقلاع: تثبيت مدة باقة التجربة (سعر 0) ──
-_OLD_TO_UPDATE = """        if to_update:
-            for p in to_update:
-                try:
-                    await self._execute_with_conn(
-                        conn,
-                        "UPDATE plans SET max_channels = ?, "
-                        "max_posts = ? WHERE name = ?",
-                        p["max_channels"], p["max_posts"], p["name"])
-                except Exception:
-                    pass
-"""
-_NEW_TO_UPDATE = """        if to_update:
-            for p in to_update:
-                try:
-                    if p.get("name") == "تجربة" and p.get("price") == 0:
-                        # v9.7.40 TRIAL-20D: مزامنة مدة التجربة الافتراضية.
-                        await self._execute_with_conn(
-                            conn,
-                            "UPDATE plans SET duration_days = ? "
-                            "WHERE name = ? AND price = 0 "
-                            "AND duration_days = 30",
-                            p["duration_days"], p["name"])
-                        # حدّث الوصف الافتراضي القديم فقط؛ لا تستبدل وصفاً
-                        # خصصه مالك البوت يدوياً.
-                        await self._execute_with_conn(
-                            conn,
-                            "UPDATE plans SET description = ? "
-                            "WHERE name = ? AND price = 0 "
-                            "AND description = ?",
-                            p["description"], p["name"],
-                            "تجربة مجانية 30 يوم")
-                    await self._execute_with_conn(
-                        conn,
-                        "UPDATE plans SET max_channels = ?, "
-                        "max_posts = ? WHERE name = ?",
-                        p["max_channels"], p["max_posts"], p["name"])
-                except Exception as pe:
-                    logger.warning(
-                        f"⚠️ update default plan {p.get('name')}: {pe}")
-"""
+# ── 4ب) ترحيل محدود للمدة القديمة يتم داخل database.py ────────────
+# لا نحقن تحديثات عامة للحدود؛ database.py يحتوي ترحيلاً مشروطاً
+# بالمدة القديمة 30 فقط ويحافظ على أي تخصيص يدوي.
+
 patch("database.py", [
     ('"description": "تجربة مجانية 30 يوم"',
      '"description": "تجربة مجانية"'),
     ('"price": 0, "duration_days": 30,',
      '"price": 0, "duration_days": 20,'),
-    (_OLD_TO_UPDATE, _NEW_TO_UPDATE),
 ])
 
 # ── 5) فحص /db_errors يتوافق مع المدة القديمة والجديدة ─────────────
@@ -182,6 +145,10 @@ try:
         "شرط price = 0 غير موجود"
     assert '"AND duration_days = 30"' in _db, \
         "حماية المدة المخصصة غير موجودة"
+    assert '"UPDATE plans SET description = ? "' in _db, \
+        "ترحيل وصف التجربة الافتراضي غير موجود"
+    assert '"WHERE name = ? AND price = 0 AND description = ?"' in _db, \
+        "حماية وصف التجربة المخصص غير موجود"
 except Exception as e:
     missing.append(f"database.py: فحص الإصلاح التلقائي فشل ({e})")
 
