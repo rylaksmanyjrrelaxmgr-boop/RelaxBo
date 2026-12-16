@@ -8,6 +8,7 @@ import sys
 import time
 import types
 import unittest
+from unittest.mock import patch
 
 
 class _FakeResponse:
@@ -98,7 +99,7 @@ class SlowMode404RegressionTests(unittest.IsolatedAsyncioTestCase):
         fake_aiohttp = types.ModuleType("aiohttp")
         fake_aiohttp.ClientTimeout = lambda total: total
         fake_aiohttp.ClientSession = _FakeSession
-        with unittest.mock.patch.dict(sys.modules, {"aiohttp": fake_aiohttp}):
+        with patch.dict(sys.modules, {"aiohttp": fake_aiohttp}):
             await handlers._apply_slow_mode(context, -100123, settings)
 
         self.assertTrue(self.namespace["_SLOW_MODE_UNSUPPORTED"])
