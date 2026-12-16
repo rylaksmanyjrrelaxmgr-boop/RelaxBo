@@ -21,10 +21,14 @@ idempotent (التشغيل الثاني لا يغيّر شيئاً)، وبلا �
    - النصوص الافتراضية (fallback) تصبح بلا ذكر المدة (للتطابق).
 4) database.py :: _init_default_data
    - خطة "تجربة" الافتراضية: duration_days 30 → 20 والوصف بلا مدة
-     (يؤثر على التثبيتات الجديدة فقط؛ القاعدة الحالية تحتاج UPDATE يدوي
-     موثّق في وصف PR).
+     (يؤثر على التثبيتات الجديدة فقط).
 5) db_diagnostics.py
    - فحص الباقات التجريبية المكررة يطابق المدة القديمة (30) والجديدة (20).
+6) database.py :: _init_default_data (فرع to_update)
+   - عند كل إقلاع: أي باقة افتراضية بسعر 0 (التجربة فقط — لا توجد أخرى
+     بسعر 0) تُثبَّت على المدة الافتراضية → إصلاح تلقائي للقواعد القديمة
+     (30 → 20) بدون أي SQL يدوي. يعمل عبر _execute_with_conn الذي
+     يحوّل placeholders لكل قواعد البيانات (PG/MySQL/SQLite).
 
 المخرجات: تقرير في stdout. أي نمط مفقود → exit 1 (يفشل البناء ظاهراً).
 ================================================================================
@@ -93,11 +97,44 @@ patch("handlers/handlers_callback.py", [
 ])
 
 # ── 4) خطة "تجربة" الافتراضية للتثبيتات الجديدة ────────────────────
+# ── 4ب) إصلاح تلقائي عند الإقلاع: تثبيت مدة باقة التجربة (سعر 0) ──
+_OLD_TO_UPDATE = """        if to_update:
+            for p in to_update:
+                try:
+                    await self._execute_with_conn(
+                        conn,
+                        "UPDATE plans SET max_channels = ?, "
+                        "max_posts = ? WHERE name = ?",
+                        p["max_channels"], p["max_posts"], p["name"])
+                except Exception:
+                    pass
+"""
+_NEW_TO_UPDATE = """        if to_update:
+            for p in to_update:
+                try:
+                    if p.get("price") == 0:
+                        # 🆕 v9.7.40 TRIAL-20D: باقة التجربة (سعر 0) تُثبَّت
+                        # على المدة الافتراضية عند كل إقلاع — إصلاح تلقائي
+                        # للقواعد القديمة (30 يوماً) بدون SQL يدوي.
+                        await self._execute_with_conn(
+                            conn,
+                            "UPDATE plans SET duration_days = ? "
+                            "WHERE name = ? AND price = 0",
+                            p["duration_days"], p["name"])
+                    await self._execute_with_conn(
+                        conn,
+                        "UPDATE plans SET max_channels = ?, "
+                        "max_posts = ? WHERE name = ?",
+                        p["max_channels"], p["max_posts"], p["name"])
+                except Exception:
+                    pass
+"""
 patch("database.py", [
     ('"description": "تجربة مجانية 30 يوم"',
      '"description": "تجربة مجانية"'),
     ('"price": 0, "duration_days": 30,',
      '"price": 0, "duration_days": 20,'),
+    (_OLD_TO_UPDATE, _NEW_TO_UPDATE),
 ])
 
 # ── 5) فحص /db_errors يتوافق مع المدة القديمة والجديدة ─────────────
@@ -117,6 +154,16 @@ try:
     assert _ar["trial_activated"].endswith("التجربة المجانية")
 except Exception as e:
     missing.append(f"locales/ar.json: فحص JSON فشل ({e})")
+
+# ── تحقق: إصلاح الإقلاع التلقائي موجود في database.py ───────────────
+try:
+    _db = (BASE / "database.py").read_text(encoding="utf-8")
+    assert '"UPDATE plans SET duration_days = ? "' in _db, \
+        "سطر UPDATE duration_days غير موجود"
+    assert '"WHERE name = ? AND price = 0"' in _db, \
+        "شرط price = 0 غير موجود"
+except Exception as e:
+    missing.append(f"database.py: فحص الإصلاح التلقائي فشل ({e})")
 
 for rel in ("database_subscriptions.py", "handlers/handlers_command.py",
             "handlers/handlers_callback.py", "database.py",
