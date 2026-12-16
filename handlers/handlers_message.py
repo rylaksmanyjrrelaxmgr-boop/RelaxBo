@@ -3717,7 +3717,7 @@ except ImportError:
 _compiled_banned_patterns: "OrderedDict[str, re.Pattern]" = OrderedDict()
 _compiled_spaced_patterns: "OrderedDict[str, re.Pattern]" = OrderedDict()
 
-_WORD_SEP_CLASS = r'[\s\-_.|/*+=~^´\`°·،؛•●○◦▪▫■□♦♢※]'
+_WORD_SEP_CLASS = r'[\s\-_.|/*+=~^´`°·،؛•●○◦▪▫■□♦♢※]'
 
 
 def _get_banned_pattern(banned_word: str) -> Optional[re.Pattern]:
