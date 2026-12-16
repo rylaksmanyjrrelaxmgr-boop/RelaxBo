@@ -73,7 +73,7 @@ class BannedWordCallerFallbackFlowTests(unittest.IsolatedAsyncioTestCase):
         async def primary_check(*args):
             return primary_result
 
-        async def fetch_words(chat_id):
+        async def fetch_words(chat_id, *, raise_on_error=False):
             calls["fetch_words"] += 1
             return words
 
