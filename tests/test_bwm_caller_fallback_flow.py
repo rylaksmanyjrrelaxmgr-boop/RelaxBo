@@ -16,13 +16,25 @@ _SOURCE = (_REPO_ROOT / "handlers" / "handlers_message.py").read_text(
     encoding="utf-8"
 )
 _TREE = ast.parse(_SOURCE)
-_FALLBACK_BRANCH = next(
+_FALLBACK_BRANCH_CANDIDATES = [
     node for node in ast.walk(_TREE)
     if isinstance(node, ast.If)
     and isinstance(node.test, ast.Name)
     and node.test.id == "_banned_words_enabled"
-    and node.lineno == 4995
-)
+    and any(
+        isinstance(child, ast.Call)
+        and isinstance(child.func, ast.Name)
+        and child.func.id == "_bwm_check_nonblocking"
+        for child in ast.walk(node)
+    )
+]
+if len(_FALLBACK_BRANCH_CANDIDATES) != 1:
+    raise AssertionError(
+        "Expected exactly one banned-word caller branch containing "
+        "_bwm_check_nonblocking; found "
+        f"{len(_FALLBACK_BRANCH_CANDIDATES)}"
+    )
+_FALLBACK_BRANCH = _FALLBACK_BRANCH_CANDIDATES[0]
 
 
 class _Logger:
