@@ -4317,7 +4317,7 @@ class MessageHandlers:
                     if _warn_now - _SLOW_MODE_LAST_WARN_TS >= 60.0:
                         _SLOW_MODE_LAST_WARN_TS = _warn_now
                         _safe_error = re.sub(
-                            r"\\b\\d{8,10}:[A-Za-z0-9_-]{30,}\\b",
+                            r"\b\d{8,10}:[A-Za-z0-9_-]{30,}\b",
                             "<TOKEN>", str(_api_error or "unknown"))
                         logger.warning(
                             "🐌 SLOW-MODE API failed | chat=%s elapsed=%.0fms err=%s",
