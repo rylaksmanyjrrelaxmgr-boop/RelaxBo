@@ -1,6 +1,11 @@
 import asyncio
 import stat
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import database_backup
 
 from database_backup import _communicate_process
 
@@ -98,6 +103,45 @@ class PostgreSQLCliAuthTests(unittest.TestCase):
             asyncio.run(_communicate_process(process, timeout=0.001))
         self.assertTrue(process.killed)
         self.assertTrue(process.finished)
+
+    def test_cancelled_pg_dump_removes_partial_backup_and_pgpass(self):
+        class DummyBackup(database_backup.BackupMixin):
+            USE_POSTGRES = True
+            USE_MYSQL = False
+            DATABASE_URL = "postgresql://bot:secret@db.example/relax"
+
+            async def _find_pg_tool(self, name):
+                return "/usr/bin/pg_dump"
+
+        async def run():
+            with tempfile.TemporaryDirectory() as directory:
+                backup_file = Path(directory) / "partial.dump"
+                pgpass = Path(directory) / "pgpass"
+
+                async def fake_create(*args, **kwargs):
+                    file_index = args.index("--file") + 1
+                    Path(args[file_index]).write_bytes(b"partial dump")
+                    return type("Process", (), {"returncode": None})()
+
+                with patch.object(
+                    database_backup, "prepare_pg_cli_auth",
+                    return_value=("postgresql://bot@db.example/relax",
+                                  {"PGPASSFILE": str(pgpass)}, pgpass)
+                ), patch.object(
+                    database_backup, "remove_pgpass_file"
+                ) as cleanup, patch.object(
+                    database_backup.asyncio, "create_subprocess_exec",
+                    new=AsyncMock(side_effect=fake_create)
+                ), patch.object(
+                    database_backup, "_communicate_process",
+                    new=AsyncMock(side_effect=asyncio.CancelledError)
+                ):
+                    with self.assertRaises(asyncio.CancelledError):
+                        await DummyBackup().backup_database(
+                            backup_file, compress=False)
+
+                self.assertFalse(backup_file.exists())
+                cleanup.assert_called_once_with(pgpass)
 
     def test_keyword_dsn_with_inline_password_is_rejected(self):
         with self.assertRaises(ValueError):
