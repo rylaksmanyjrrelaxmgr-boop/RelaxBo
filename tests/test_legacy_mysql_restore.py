@@ -14,6 +14,19 @@ class _DummyBackup(database_backup.BackupMixin):
 
 
 class LegacyMySQLRestoreTests(unittest.IsolatedAsyncioTestCase):
+    async def test_restore_does_not_guess_from_unrelated_filename_prefix(self):
+        with tempfile.TemporaryDirectory() as directory:
+            requested = Path(directory) / "backup_20261216.db"
+            decoy = Path(directory) / "backup_20261216.db.old"
+            decoy.write_bytes(b"not the requested backup")
+
+            backup = _DummyBackup.__new__(_DummyBackup)
+            backup.USE_POSTGRES = False
+            backup.USE_MYSQL = False
+
+            self.assertFalse(await backup.restore_database(requested))
+            self.assertTrue(decoy.exists())
+
     async def test_restore_keeps_password_out_of_argv_and_streams_dump_on_stdin(self):
         with tempfile.TemporaryDirectory() as directory:
             dump = Path(directory) / "backup.sql"
