@@ -28,10 +28,11 @@ class PenaltyMigrationAdapterTests(unittest.IsolatedAsyncioTestCase):
         db = _MigrationDB()
         with patch.object(database, "USE_MYSQL", False):
             await database.Database._migrate_penalty_defaults(db)
-            await database.Database._migrate_penalty_defaults(
-                _MigrationDB(already=True)
-            )
+            calls_after_first_run = len(db.calls)
+            db.already = True
+            await database.Database._migrate_penalty_defaults(db)
 
+        self.assertEqual(len(db.calls), calls_after_first_run)
         self.assertEqual(
             [call[0] for call in db.calls],
             ["fetch", "execute", "execute", "execute", "execute"],
