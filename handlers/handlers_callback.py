@@ -4933,7 +4933,7 @@ class CallbackHandlers:
                 # data below its 64-byte limit.
                 if (not fname or len(fname) > 40 or
                         not re.fullmatch(
-                            r"backup_[A-Za-z0-9_.-]+\\.(?:db|dump|dump\\.gz|sql|sql\\.gz)",
+                            r"backup_[A-Za-z0-9_.-]+\.(?:db|dump|dump\.gz|sql|sql\.gz)",
                             fname)):
                     await safe_edit(query, "❌ اسم النسخة غير صالح.",
                                     bot=context.bot); return
@@ -4950,8 +4950,8 @@ class CallbackHandlers:
                                     bot=context.bot); return
                 if not _is_restore_confirmation:
                     _confirm_text = (
-                        "⚠️ <b>تأكيد استعادة قاعدة البيانات</b>\\n\\n"
-                        f"النسخة: <code>{_html.escape(fname)}</code>\\n"
+                        "⚠️ <b>تأكيد استعادة قاعدة البيانات</b>\n\n"
+                        f"النسخة: <code>{_html.escape(fname)}</code>\n"
                         "قد تستبدل هذه العملية البيانات الحالية. "
                         "تأكد من اختيار النسخة الصحيحة قبل المتابعة.")
                     _confirm_kb = InlineKeyboardMarkup([
