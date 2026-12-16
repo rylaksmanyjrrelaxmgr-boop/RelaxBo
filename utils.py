@@ -4041,18 +4041,38 @@ class BackgroundTasks:
                     and getattr(DB, "DB_TYPE", "sqlite") == "sqlite"):
                 try:
                     def _backup_sync():
+                        import os as os_sync
                         import sqlite3 as sqlite3_sync
+
+                        # A failed primary backup may have left a partial file.
+                        # The fallback always starts from a fresh destination.
+                        backup_file.unlink(missing_ok=True)
                         source = sqlite3_sync.connect(str(PATHS.DB))
-                        dest = sqlite3_sync.connect(str(backup_file))
                         try:
-                            with dest:
-                                source.backup(dest)
+                            dest = sqlite3_sync.connect(str(backup_file))
+                            try:
+                                with dest:
+                                    source.backup(dest)
+                            finally:
+                                dest.close()
                         finally:
-                            dest.close()
                             source.close()
+
+                        # SQLite backups contain the full database; reject an
+                        # empty artifact and restrict it before reporting success.
+                        if (not backup_file.is_file()
+                                or backup_file.stat().st_size <= 0):
+                            raise RuntimeError("SQLite backup output is missing or empty")
+                        if os_sync.name == "posix":
+                            os_sync.chmod(backup_file, 0o600)
+
                     await asyncio.to_thread(_backup_sync)
                     success = True
                 except Exception as e:
+                    try:
+                        backup_file.unlink(missing_ok=True)
+                    except OSError:
+                        pass
                     logger.error("❌ SQLite backup failed: %s", e)
                     success = False
 
