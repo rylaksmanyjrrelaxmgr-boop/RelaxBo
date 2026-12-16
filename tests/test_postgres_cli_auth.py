@@ -25,6 +25,25 @@ class PostgreSQLCliAuthTests(unittest.TestCase):
             remove_pgpass_file(path)
         self.assertFalse(path.exists())
 
+    def test_query_password_is_removed_from_dsn_and_moved_to_pgpass(self):
+        dsn = "postgresql://bot@db.example:5432/relax?sslmode=require&password=s%40cret"
+        safe_dsn, env, path = prepare_pg_cli_auth(dsn)
+        try:
+            self.assertNotIn("password", safe_dsn.lower())
+            self.assertNotIn("s%40cret", safe_dsn)
+            self.assertIn("sslmode=require", safe_dsn)
+            self.assertEqual(
+                path.read_text(encoding="utf-8"),
+                "db.example:5432:relax:bot:s@cret\\n")
+            self.assertEqual(env["PGPASSFILE"], str(path))
+        finally:
+            remove_pgpass_file(path)
+
+    def test_conflicting_uri_password_sources_are_rejected(self):
+        with self.assertRaises(ValueError):
+            prepare_pg_cli_auth(
+                "postgresql://bot:uri-secret@db.example/relax?password=query-secret")
+
     def test_uri_without_password_needs_no_temp_file(self):
         dsn = "postgresql://bot@localhost:5432/relax"
         safe_dsn, env, path = prepare_pg_cli_auth(dsn)
