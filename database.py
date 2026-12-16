@@ -3511,6 +3511,7 @@ class Database(
                         await self._pool.close()
                     except Exception as e:
                         logger.warning(f"⚠️ إغلاق PG pool: {e}")
+                        cleanup_error = cleanup_error or e
                     finally:
                         self._pool = None
                 elif USE_MYSQL and self._pool:
@@ -3519,6 +3520,7 @@ class Database(
                         await self._pool.wait_closed()
                     except Exception as e:
                         logger.warning(f"⚠️ إغلاق MySQL pool: {e}")
+                        cleanup_error = cleanup_error or e
                     finally:
                         self._pool = None
                 else:
@@ -3529,11 +3531,12 @@ class Database(
                                 self._untrack_sqlite_conn(conn)
                                 try:
                                     await conn.close()
-                                except Exception:
-                                    pass
+                                except Exception as e:
+                                    cleanup_error = cleanup_error or e
                         except Exception as e:
                             logger.warning(
                                 f"⚠️ إغلاق SQLite queue: {e}")
+                            cleanup_error = cleanup_error or e
                         finally:
                             self._sqlite_queue = None
                             self._sqlite_open_count = 0
@@ -3554,8 +3557,8 @@ class Database(
                         for conn in remaining:
                             try:
                                 await conn.close()
-                            except Exception:
-                                pass
+                            except Exception as e:
+                                cleanup_error = cleanup_error or e
                     try:
                         self._active_sqlite_conns.clear()
                     except Exception:
