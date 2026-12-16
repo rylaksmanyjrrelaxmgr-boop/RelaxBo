@@ -1,0 +1,40 @@
+# Git metadata and CI configuration
+.git/
+.github/
+
+# Python bytecode and virtual environments
+__pycache__/
+*.py[cod]
+.Python
+venv/
+env/
+ENV/
+.venv/
+
+# Local secrets and environment files
+.env
+.env.*
+!.env.example
+
+# Local databases, runtime data, logs and backups
+*.db
+*.sqlite
+*.sqlite3
+data/
+logs/
+backups/
+temp/
+tmp/
+
+# Tool caches and editor files
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
