@@ -71,6 +71,24 @@ class BannedWordsCleanupTests(unittest.TestCase):
             + ", ".join(sorted(missing)),
         )
 
+    def test_retained_child_safety_phrases_match_real_messages(self):
+        cases = (
+            ("أريد بنت 15سنه", "أريد بنت 15سنه"),
+            ("اريد بنت صغيره اعلمها", "اريد بنت صغيره اعلمها"),
+            ("سكس اطفال", "أرسل سكس اطفال"),
+            ("استغلال أطفال", "يجب منع استغلال أطفال"),
+            ("تشغيل أطفال", "يتم تشغيل أطفال"),
+        )
+        for banned_phrase, message in cases:
+            with self.subTest(banned_phrase=banned_phrase, message=message):
+                self.assertIn(banned_phrase, BANNED_WORDS)
+                self.assertTrue(
+                    contains_banned_word(
+                        message, banned_phrase, skip_greeting_check=True
+                    ),
+                    f"Retained safety phrase did not match: {message!r}",
+                )
+
     def test_single_character_ascii_tokens_are_not_global_bans(self):
         single_character_tokens = {
             word for word in BANNED_WORDS
