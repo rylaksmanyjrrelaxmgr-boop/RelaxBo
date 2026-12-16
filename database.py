@@ -3473,7 +3473,7 @@ class Database(
                 except Exception:
                     pass
 
-    async def close(self):
+    async def close(self, raise_on_error: bool = False):
         async with self._lifecycle_lock:
             if self._closed:
                 return
@@ -3511,6 +3511,7 @@ class Database(
                         await self._pool.close()
                     except Exception as e:
                         logger.warning(f"⚠️ إغلاق PG pool: {e}")
+                        cleanup_error = cleanup_error or e
                     finally:
                         self._pool = None
                 elif USE_MYSQL and self._pool:
@@ -3519,6 +3520,7 @@ class Database(
                         await self._pool.wait_closed()
                     except Exception as e:
                         logger.warning(f"⚠️ إغلاق MySQL pool: {e}")
+                        cleanup_error = cleanup_error or e
                     finally:
                         self._pool = None
                 else:
@@ -3529,11 +3531,12 @@ class Database(
                                 self._untrack_sqlite_conn(conn)
                                 try:
                                     await conn.close()
-                                except Exception:
-                                    pass
+                                except Exception as e:
+                                    cleanup_error = cleanup_error or e
                         except Exception as e:
                             logger.warning(
                                 f"⚠️ إغلاق SQLite queue: {e}")
+                            cleanup_error = cleanup_error or e
                         finally:
                             self._sqlite_queue = None
                             self._sqlite_open_count = 0
@@ -3554,8 +3557,8 @@ class Database(
                         for conn in remaining:
                             try:
                                 await conn.close()
-                            except Exception:
-                                pass
+                            except Exception as e:
+                                cleanup_error = cleanup_error or e
                     try:
                         self._active_sqlite_conns.clear()
                     except Exception:
@@ -3581,7 +3584,11 @@ class Database(
                 self._initialized = False
                 self._closing = False
             if cleanup_error is not None:
-                raise cleanup_error
+                if raise_on_error:
+                    raise cleanup_error
+                logger.warning(
+                    "⚠️ DB close completed with cleanup errors: %s",
+                    type(cleanup_error).__name__)
 
     async def reconnect(self):
         try:
@@ -5170,8 +5177,6 @@ class Database(
             logger.warning(f"⚠️ fetch existing plans: {e}")
         to_insert = [p for p in default_plans
                      if p["name"] not in existing_names]
-        to_update = [p for p in default_plans
-                     if p["name"] in existing_names]
         if to_insert:
             for p in to_insert:
                 try:
@@ -5227,16 +5232,40 @@ class Database(
                     logger.warning(
                         f"⚠️ insert plan {p['name']}: {pe}")
             logger.info(f"✅ عولج {len(to_insert)} باقة")
-        if to_update:
-            for p in to_update:
-                try:
-                    await self._execute_with_conn(
-                        conn,
-                        "UPDATE plans SET max_channels = ?, "
-                        "max_posts = ? WHERE name = ?",
-                        p["max_channels"], p["max_posts"], p["name"])
-                except Exception:
-                    pass
+        # Migrate only the legacy default trial plan. Keep owner-defined
+        # durations and descriptions unchanged.
+        trial_plan = next(
+            (p for p in default_plans if p["name"] == "تجربة" and p["price"] == 0),
+            None,
+        )
+        if trial_plan is not None:
+            try:
+                await self._execute_with_conn(
+                    conn,
+                    "UPDATE plans SET duration_days = ? "
+                    "WHERE name = ? AND price = 0 AND duration_days = 30",
+                    trial_plan["duration_days"], trial_plan["name"],
+                )
+                await self._execute_with_conn(
+                    conn,
+                    "UPDATE plans SET description = ? "
+                    "WHERE name = ? AND price = 0 AND description = ?",
+                    trial_plan["description"], trial_plan["name"],
+                    "تجربة مجانية 30 يوم",
+                )
+            except Exception as migration_error:
+                logger.warning(
+                    "⚠️ تعذر ترحيل باقة التجربة القديمة: %s",
+                    migration_error,
+                )
+
+        # Existing plans may have been customized by the owner/admin.
+        # Never overwrite their limits during startup; only insert missing defaults.
+        if existing_names:
+            logger.info(
+                "ℹ️ الحفاظ على إعدادات %d باقة موجودة دون تعديل",
+                len(existing_names),
+            )
 
     def _safety_check_mass_delete(
         self, kind: str, existing_count: int, to_delete_count: int,

@@ -47,6 +47,8 @@ import tempfile
 from datetime import datetime, timezone, date, time as dtime
 from pathlib import Path
 
+from postgres_cli import prepare_pg_cli_auth, remove_pgpass_file
+
 logger = logging.getLogger(__name__)
 
 # ── توقيعات الملفات ──────────────────────────────────────────
@@ -62,6 +64,22 @@ _MAX_DECOMPRESSED_BYTES = 2 * 1024 ** 3
 _TOOL_TIMEOUT_SECONDS = 900.0
 
 _COPY_CHUNK = 500  # صفوف لكل executemany
+
+
+async def _communicate_process(proc, timeout=_TOOL_TIMEOUT_SECONDS):
+    """Kill and reap external PostgreSQL tools on timeout or cancellation."""
+    communicate_task = asyncio.create_task(proc.communicate())
+    try:
+        return await asyncio.wait_for(
+            asyncio.shield(communicate_task), timeout=timeout)
+    except (asyncio.TimeoutError, asyncio.CancelledError):
+        if proc.returncode is None:
+            proc.kill()
+        try:
+            await communicate_task
+        except Exception:
+            await proc.wait()
+        raise
 
 
 # ── أدوات عامة ─────────────────────────────────────────────
@@ -300,17 +318,31 @@ def _make_converter(pg_type: str):
 
 # ── تفريغ gzip (بفحص حجم + حذف مؤقت) ──────────────────────
 def _gunzip(gz_path: Path):
-    gz_size = gz_path.stat().st_size
-    if gz_size > _MAX_DECOMPRESSED_BYTES:
-        raise ValueError(
-            f"ملف gz كبير جداً ({gz_size / 1024 ** 3:.2f}GB) — "
-            f"رفض التفريغ لتفادي OOM")
+    """Decompress gzip with a hard limit on actual expanded bytes."""
     fd, tmp_name = tempfile.mkstemp(prefix="restore_", suffix=".bin")
     os.close(fd)
-    with gzip.open(gz_path, "rb") as f_in, \
-            open(tmp_name, "wb") as f_out:
-        shutil.copyfileobj(f_in, f_out, length=1024 * 1024)
-    return Path(tmp_name)
+    tmp_path = Path(tmp_name)
+    total = 0
+    try:
+        with gzip.open(gz_path, "rb") as f_in, open(tmp_path, "wb") as f_out:
+            while True:
+                chunk = f_in.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > _MAX_DECOMPRESSED_BYTES:
+                    raise ValueError(
+                        "ملف gzip يتجاوز الحد الأقصى بعد فك الضغط "
+                        f"({_MAX_DECOMPRESSED_BYTES} bytes)")
+                f_out.write(chunk)
+        return tmp_path
+    except BaseException:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("تعذر حذف ملف gzip المؤقت بعد فشل التفريغ: %s",
+                           tmp_path)
+        raise
 
 
 def _read_head(path: Path, n: int = 512) -> bytes:
@@ -528,13 +560,19 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
         common = [t for t in data if t in pg_tables]
         skipped = [t for t in data if t not in pg_tables]
 
+        if not common:
+            return _err(
+                "لا توجد جداول مشتركة بين النسخة ومخطط PostgreSQL الحالي",
+                mode="sqlite")
+
         copied = {}
         async with conn.transaction():
             if common:
+                # أبقِ قيم sequences الحالية؛ setval أدناه يرفعها إلى
+                # أقصى ID مستورد دون إعادة ضبطها إلى 1 عند فشل التحديث.
                 await conn.execute(
                     "TRUNCATE TABLE " +
-                    ", ".join(_qi(t) for t in common) +
-                    " RESTART IDENTITY CASCADE")
+                    ", ".join(_qi(t) for t in common))
             for t in common:
                 cols_sql, rows = data[t]
                 pgcols = pg_cols[t]
@@ -563,6 +601,22 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
                     n += len(chunk)
                 copied[t] = n
 
+            # تحقق داخل المعاملة قبل COMMIT؛ أي اختلاف يعيد كل التغييرات.
+            verify = {}
+            for t in common:
+                pg_n = await conn.fetchval(
+                    "SELECT COUNT(*) FROM " + _qi(t))
+                sq_n = len(data[t][1])
+                verify[t] = (sq_n, pg_n)
+            mismatches = [t for t, (expected, actual) in verify.items()
+                          if expected != actual]
+            if mismatches:
+                raise RuntimeError(
+                    "فشل تحقق أعداد الصفوف؛ أُلغيت الاستعادة: " +
+                    ", ".join(
+                        f"{t} {verify[t][0]}≠{verify[t][1]}"
+                        for t in mismatches))
+
             # إصلاح sequences: setval(max(pk)) لكل جدول
             for t in common:
                 try:
@@ -590,25 +644,24 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
                         mx = await conn.fetchval(
                             "SELECT MAX(" + _qi(col) + ") FROM " + _qi(t))
                         if mx is not None:
+                            # PostgreSQL sequence changes are NOT rolled
+                            # back with the surrounding transaction. Never
+                            # move a sequence backwards: if a later step fails,
+                            # the restored rows roll back but a lowered
+                            # sequence would remain behind the old live rows.
                             await conn.execute(
-                                "SELECT setval($1, $2, true)", seq, int(mx))
+                                "SELECT setval("
+                                "$1, GREATEST("
+                                "COALESCE(pg_sequence_last_value($1::regclass), 1), "
+                                "$2), true)",
+                                seq, int(mx))
                 except Exception as e:
-                    logger.warning(
-                        f"⚠️ sequence fix {t}: {e}")
-
-        # التحقق من أعداد الصفوف (بعد commit)
-        verify = {}
-        for t in common:
-            try:
-                pg_n = await conn.fetchval(
-                    "SELECT COUNT(*) FROM " + _qi(t))
-            except Exception:
-                pg_n = -1
-            sq_n = len(data[t][1])
-            verify[t] = (sq_n, pg_n)
-
-        mismatches = [t for t, (a, b) in verify.items()
-                      if a != b and b >= 0]
+                    # A successful restore must never leave a serial/identity
+                    # sequence behind imported IDs. Raising inside the
+                    # transaction rolls back TRUNCATE and every inserted row.
+                    raise RuntimeError(
+                        f"فشل تحديث sequence للجدول {t}؛ أُلغيت الاستعادة: {e}"
+                    ) from e
 
         parts = []
         if dedup_removed:
@@ -617,13 +670,7 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
         parts.append(f"🗂️ الجداول: {len(common)}"
                       + (f" (متخطاة: {len(skipped)})" if skipped else ""))
         parts.append(f"📊 الصفوف: {sum(copied.values())}")
-        if mismatches:
-            parts.append("⚠️ تفاوت أعداد: " + ", ".join(
-                f"{t} {verify[t][0]}≠{verify[t][1]}"
-                for t in mismatches))
-        else:
-            parts.append("✅ تطابق أعداد الصفوف في كل الجداول")
-
+        parts.append("✅ تطابق أعداد الصفوف في كل الجداول")
         return {"ok": True, "mode": "sqlite",
                 "tables": common, "rows": sum(copied.values()),
                 "verify": verify,
@@ -639,7 +686,7 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
 # ═════════════════════════════════════════════════════════
 # 2) نسخة pg_dump نصية → psql -f
 # ═════════════════════════════════════════════════════════
-async def _restore_plain_sql(sql_path: Path, dsn: str) -> dict:
+async def _restore_plain_sql(sql_path: Path, dsn: str, env=None) -> dict:
     psql = _find_tool("psql")
     if not psql:
         return _err("psql غير موجود — ثبّت postgresql-client "
@@ -677,58 +724,57 @@ async def _restore_plain_sql(sql_path: Path, dsn: str) -> dict:
         removed = 0
 
     cmd = [psql, dsn, "-X", "-v", "ON_ERROR_STOP=1",
-           "-f", str(target)]
-    proc = await asyncio.create_subprocess_exec(
-        *cmd, stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE)
+           "--single-transaction", "-f", str(target)]
     try:
-        _, stderr = await asyncio.wait_for(
-            proc.communicate(), timeout=_TOOL_TIMEOUT_SECONDS)
-    except asyncio.TimeoutError:
-        proc.kill()
+        # Keep cleanup around process creation too: create_subprocess_exec can
+        # fail before a process exists, and every exit path must remove the
+        # deduplicated temporary SQL file.
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE, env=env)
+        try:
+            _, stderr = await _communicate_process(proc)
+        except asyncio.TimeoutError:
+            return _err("انتهت مهلة psql", mode="plain_sql")
+        ok = proc.returncode == 0
+        if not ok:
+            return _err((stderr or b"").decode(errors="replace")[-400:],
+                        mode="plain_sql")
+        detail = "📄 استعادة نسخة pg_dump (SQL) عبر psql — نجحت."
+        if removed:
+            detail += f" — حُذف {removed} صف مكرر من النسخة قبل الاستعادة."
+        return {"ok": True, "mode": "plain_sql", "tables": [],
+                "rows": 0, "verify": None,
+                "detail": detail,
+                "error": None}
+    finally:
         if tmp_dedup is not None:
             try:
-                tmp_dedup.unlink()
-            except Exception:
-                pass
-        return _err("انتهت مهلة psql", mode="plain_sql")
-    ok = proc.returncode == 0
-    if tmp_dedup is not None:
-        try:
-            tmp_dedup.unlink()
-        except Exception:
-            pass
-    if not ok:
-        return _err((stderr or b"").decode(errors="replace")[-400:],
-                    mode="plain_sql")
-    detail = "📄 استعادة نسخة pg_dump (SQL) عبر psql — نجحت."
-    if removed:
-        detail += f" — حُذف {removed} صف مكرر من النسخة قبل الاستعادة."
-    return {"ok": True, "mode": "plain_sql", "tables": [],
-            "rows": 0, "verify": None,
-            "detail": detail,
-            "error": None}
+                tmp_dedup.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("تعذر تنظيف ملف SQL المؤقت: %s", tmp_dedup)
 
 
 # ═════════════════════════════════════════════════════════
 # 3) نسخة pg_dump بصيغة custom (PGDMP) → pg_restore
 # ═════════════════════════════════════════════════════════
-async def _restore_custom_dump(dump_path: Path, dsn: str) -> dict:
+async def _restore_custom_dump(dump_path: Path, dsn: str, env=None) -> dict:
     pg_restore = _find_tool("pg_restore")
     if not pg_restore:
         return _err("pg_restore غير موجود — ثبّت postgresql-client",
                     mode="custom_dump")
-    cmd = [pg_restore, "--clean", "--if-exists", "--no-owner",
-           "--no-privileges", "--dbname", dsn, str(dump_path)]
+    cmd = [pg_restore, "--single-transaction", "--clean",
+           "--if-exists", "--no-owner", "--no-privileges",
+           "--dbname", dsn, str(dump_path)]
     proc = await asyncio.create_subprocess_exec(
         *cmd, stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE)
+        stderr=asyncio.subprocess.PIPE, env=env)
     try:
-        _, stderr = await asyncio.wait_for(
-            proc.communicate(), timeout=_TOOL_TIMEOUT_SECONDS)
+        _, stderr = await _communicate_process(proc)
     except asyncio.TimeoutError:
-        proc.kill()
         return _err("انتهت مهلة pg_restore", mode="custom_dump")
+    except asyncio.CancelledError:
+        raise
     if proc.returncode != 0:
         return _err((stderr or b"").decode(errors="replace")[-400:],
                     mode="custom_dump")
@@ -769,7 +815,12 @@ async def restore_backup_to_postgres(backup_path) -> dict:
                 return await _restore_sqlite(path, dsn)
 
             if head.startswith(PGDMP_MAGIC):
-                return await _restore_custom_dump(path, dsn)
+                safe_dsn, child_env, pgpass_path = prepare_pg_cli_auth(dsn)
+                try:
+                    return await _restore_custom_dump(
+                        path, safe_dsn, child_env)
+                finally:
+                    remove_pgpass_file(pgpass_path)
 
             # 🆕 v9.7.35-DETECT: توسيع كشف SQL النصي — بجانب توقيع
             # pg_dump (--) نقبل ملفات تبدأ بـ PRAGMA / BEGIN / CREATE /
@@ -781,7 +832,12 @@ async def restore_backup_to_postgres(backup_path) -> dict:
                     or head.lstrip().startswith(b"BEGIN")
                     or head.lstrip().startswith(b"CREATE")
                     or head.lstrip().startswith(b"INSERT")):
-                return await _restore_plain_sql(path, dsn)
+                safe_dsn, child_env, pgpass_path = prepare_pg_cli_auth(dsn)
+                try:
+                    return await _restore_plain_sql(
+                        path, safe_dsn, child_env)
+                finally:
+                    remove_pgpass_file(pgpass_path)
 
             return _err("صيغة نسخة غير معروفة "
                         "(وليست SQLite / pg_dump)", mode="detect")

@@ -24,11 +24,10 @@ idempotent (التشغيل الثاني لا يغيّر شيئاً)، وبلا �
      (يؤثر على التثبيتات الجديدة فقط).
 5) db_diagnostics.py
    - فحص الباقات التجريبية المكررة يطابق المدة القديمة (30) والجديدة (20).
-6) database.py :: _init_default_data (فرع to_update)
-   - عند كل إقلاع: أي باقة افتراضية بسعر 0 (التجربة فقط — لا توجد أخرى
-     بسعر 0) تُثبَّت على المدة الافتراضية → إصلاح تلقائي للقواعد القديمة
-     (30 → 20) بدون أي SQL يدوي. يعمل عبر _execute_with_conn الذي
-     يحوّل placeholders لكل قواعد البيانات (PG/MySQL/SQLite).
+6) database.py :: _init_default_data
+   - ترحيل باقة التجربة القديمة فقط عندما يكون السعر صفراً والمدة 30 يوماً.
+   - تحديث الوصف فقط إذا كان يطابق الوصف الافتراضي القديم.
+   - لا تُحدَّث حدود الباقات الموجودة، حفاظاً على تخصيصات المالك.
 
 المخرجات: تقرير في stdout. أي نمط مفقود → exit 1 (يفشل البناء ظاهراً).
 ================================================================================
@@ -53,20 +52,29 @@ def patch(rel_path: str, replacements) -> None:
         missing.append(f"{rel_path}: قراءة فشلت ({e})")
         return
     original = text
-    file_state = "clean"
+    pending = []
     for old, new in replacements:
-        if old in text:
-            text = text.replace(old, new)
-            file_state = "patched"
-        elif new in text:
-            if file_state == "clean":
-                file_state = "already"
+        old_count = text.count(old)
+        # احسب ظهور النص الجديد خارج المقاطع القديمة فقط؛ فقد يكون
+        # النص الجديد جزءاً من النص القديم (كما في رسالة التجربة).
+        remainder = text.replace(old, "", 1) if old_count == 1 else text
+        new_outside_old = remainder.count(new)
+        if old_count == 1 and new_outside_old == 0:
+            pending.append((old, new))
+        elif old_count == 0 and text.count(new) == 1:
+            continue
         else:
-            missing.append(f"{rel_path}: النمط غير موجود: {old[:70]!r}")
+            missing.append(
+                f"{rel_path}: نمط غير فريد/غير موجود "
+                f"(old={old_count}, new_outside_old={new_outside_old}): {old[:70]!r}")
+            return
+    # لا نكتب الملف إلا بعد التحقق من جميع أنماط هذا الملف.
+    for old, new in pending:
+        text = text.replace(old, new, 1)
     if text != original:
         p.write_text(text, encoding="utf-8", newline="")
         changed.append(rel_path)
-    elif file_state == "already":
+    else:
         already.append(rel_path)
 
 
@@ -98,43 +106,15 @@ patch("handlers/handlers_callback.py", [
 
 # ── 4) خطة "تجربة" الافتراضية للتثبيتات الجديدة ────────────────────
 # ── 4ب) إصلاح تلقائي عند الإقلاع: تثبيت مدة باقة التجربة (سعر 0) ──
-_OLD_TO_UPDATE = """        if to_update:
-            for p in to_update:
-                try:
-                    await self._execute_with_conn(
-                        conn,
-                        "UPDATE plans SET max_channels = ?, "
-                        "max_posts = ? WHERE name = ?",
-                        p["max_channels"], p["max_posts"], p["name"])
-                except Exception:
-                    pass
-"""
-_NEW_TO_UPDATE = """        if to_update:
-            for p in to_update:
-                try:
-                    if p.get("price") == 0:
-                        # 🆕 v9.7.40 TRIAL-20D: باقة التجربة (سعر 0) تُثبَّت
-                        # على المدة الافتراضية عند كل إقلاع — إصلاح تلقائي
-                        # للقواعد القديمة (30 يوماً) بدون SQL يدوي.
-                        await self._execute_with_conn(
-                            conn,
-                            "UPDATE plans SET duration_days = ? "
-                            "WHERE name = ? AND price = 0",
-                            p["duration_days"], p["name"])
-                    await self._execute_with_conn(
-                        conn,
-                        "UPDATE plans SET max_channels = ?, "
-                        "max_posts = ? WHERE name = ?",
-                        p["max_channels"], p["max_posts"], p["name"])
-                except Exception:
-                    pass
-"""
+# ── 4ب) ترحيل محدود للمدة القديمة يتم داخل database.py ────────────
+# لا نحقن تحديثات عامة للحدود؛ database.py يحتوي ترحيلاً مشروطاً
+# بالمدة القديمة 30 فقط ويحافظ على أي تخصيص يدوي.
+
 patch("database.py", [
     ('"description": "تجربة مجانية 30 يوم"',
      '"description": "تجربة مجانية"'),
     ('"price": 0, "duration_days": 30,',
      '"price": 0, "duration_days": 20,'),
-    (_OLD_TO_UPDATE, _NEW_TO_UPDATE),
 ])
 
 # ── 5) فحص /db_errors يتوافق مع المدة القديمة والجديدة ─────────────
@@ -160,8 +140,12 @@ try:
     _db = (BASE / "database.py").read_text(encoding="utf-8")
     assert '"UPDATE plans SET duration_days = ? "' in _db, \
         "سطر UPDATE duration_days غير موجود"
-    assert '"WHERE name = ? AND price = 0"' in _db, \
-        "شرط price = 0 غير موجود"
+    assert '"WHERE name = ? AND price = 0 AND duration_days = 30"' in _db, \
+        "شرط ترحيل المدة القديمة وحماية المدة المخصصة غير موجود"
+    assert '"UPDATE plans SET description = ? "' in _db, \
+        "ترحيل وصف التجربة الافتراضي غير موجود"
+    assert '"WHERE name = ? AND price = 0 AND description = ?"' in _db, \
+        "حماية وصف التجربة المخصص غير موجود"
 except Exception as e:
     missing.append(f"database.py: فحص الإصلاح التلقائي فشل ({e})")
 

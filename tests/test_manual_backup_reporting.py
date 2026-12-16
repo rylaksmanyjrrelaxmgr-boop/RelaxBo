@@ -1,0 +1,62 @@
+"""Regression guards for manual backup result reporting."""
+import ast
+from pathlib import Path
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class ManualBackupReportingTests(unittest.TestCase):
+    def test_manual_backup_waits_for_real_backup_result(self):
+        source = (ROOT / "handlers" / "handlers_command.py").read_text(
+            encoding="utf-8")
+        tree = ast.parse(source)
+        method = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.AsyncFunctionDef)
+            and node.name == "backup")
+        calls = [
+            node for node in ast.walk(method)
+            if isinstance(node, ast.Await)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Attribute)
+            and node.value.func.attr == "_do_backup"
+        ]
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(any(
+            kw.arg == "force"
+            and isinstance(kw.value, ast.Constant)
+            and kw.value.value is True
+            for kw in calls[0].value.keywords))
+        self.assertFalse(any(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "create_task"
+            for node in ast.walk(method)))
+
+    def test_backup_worker_returns_false_when_disabled_or_failed(self):
+        source = (ROOT / "utils.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        method = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.AsyncFunctionDef)
+            and node.name == "_do_backup")
+        self.assertEqual(method.args.args[-1].arg, "force")
+        self.assertIsInstance(method.args.defaults[-1], ast.Constant)
+        self.assertIs(method.args.defaults[-1].value, False)
+        returns = [
+            node.value.value for node in ast.walk(method)
+            if isinstance(node, ast.Return)
+            and isinstance(node.value, ast.Constant)
+        ]
+        self.assertIn(False, returns)
+        self.assertIn(True, returns)
+        self.assertIn(
+            "if not force and not await DB.get_auto_backup():", source)
+        self.assertIn(
+            "backup_file.stat().st_size <= 0", source)
+
+
+if __name__ == "__main__":
+    unittest.main()

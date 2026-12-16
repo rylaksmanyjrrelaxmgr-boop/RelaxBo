@@ -24,7 +24,7 @@ handlers_callback.py - معالج الأزرار (v9.7.32-BOT-KICKED-CLEANUP)
     - _handle_buy_subscription: شرط AND price > 0.
 =====================================================================
 """
-import asyncio, importlib, logging, json, time, shutil, os, re
+import asyncio, importlib, logging, json, time, shutil, os, re, gzip
 import html as _html, sys, inspect
 from datetime import timedelta, datetime, timezone
 from pathlib import Path
@@ -3839,7 +3839,7 @@ class CallbackHandlers:
             (TRUNCATE + نسخ + إصلاح sequences + تحقق أعداد الصفوف).
           - pg_dump نصي / مضغوط (.dump/.sql/.gz) → psql -f.
           - pg_dump بصيغة custom (PGDMP) → pg_restore.
-        الترتيب: نسخة أمان (best-effort) → إغلاق اتصالات البوت →
+        الترتيب: نسخة أمان إلزامية → إغلاق اتصالات البوت →
         الاستعادة → إعادة الاتصال (إياً كانت النتيجة) → التقرير.
         '''
         if _PG_RESTORE_LOCK.locked():
@@ -3853,23 +3853,60 @@ class CallbackHandlers:
             db_closed = False
             result = {'ok': False, 'error': 'لم تبدأ الاستعادة'}
             try:
-                # 0) نسخة أمان قبل الاستعادة (best-effort pg_dump)
+                # 0) نسخة أمان إلزامية قبل أي استعادة مدمّرة.
+                # لا نتابع إذا تعذر إنشاؤها أو التحقق من نجاحها.
                 try:
                     _pre = (PATHS.BACKUPS /
                         f"pre_restore_"
-                        f"{TimeUtils.mecca_now().strftime('%Y%m%d_%H%M%S')}.dump")
-                    if await DB.backup_database(_pre, compress=True):
-                        logger.info(
-                            f"🛡️ نسخة أمان قبل الاستعادة: {_pre.name}")
+                        f"{TimeUtils.mecca_now().strftime('%Y%m%d_%H%M%S_%f')}.dump")
+                    _backup_ok = await DB.backup_database(
+                        _pre, compress=True)
                 except Exception as _be:
-                    logger.warning(f"pre-restore safety backup: {_be}")
-                # 1) إغلاق اتصالات البوت أثناء الاستعادة
+                    logger.error(
+                        "❌ تعذر إنشاء نسخة أمان قبل الاستعادة: %s",
+                        type(_be).__name__)
+                    _backup_ok = False
+                if not _backup_ok:
+                    result = {
+                        'ok': False,
+                        'error': 'أُلغيت الاستعادة: تعذر إنشاء نسخة أمان قبل التنفيذ.',
+                    }
+                    await safe_send(
+                        context.bot, user_id,
+                        "❌ أُلغيت الاستعادة؛ لم يتم تغيير قاعدة البيانات "
+                        "لأن إنشاء نسخة الأمان السابقة للاستعادة فشل.")
+                    return
+                logger.info(
+                    "🛡️ نسخة أمان قبل الاستعادة: %s", _pre.name)
+
+                # 1) إغلاق اتصالات البوت شرط أساسي قبل تشغيل أداة الاستعادة.
+                close_fn = getattr(DB, 'close', None)
+                if not callable(close_fn):
+                    result = {
+                        'ok': False,
+                        'error': 'أُلغيت الاستعادة: لا تتوفر دالة إغلاق اتصالات قاعدة البيانات.',
+                    }
+                    await safe_send(
+                        context.bot, user_id,
+                        "❌ أُلغيت الاستعادة؛ تعذر التأكد من إغلاق "
+                        "اتصالات قاعدة البيانات.")
+                    return
                 try:
-                    close_fn = getattr(DB, 'close', None)
-                    if callable(close_fn):
-                        await close_fn(); db_closed = True
-                except Exception as e:
-                    logger.error(f"❌ DB close قبل الاستعادة: {e}")
+                    db_closed = True  # ensure finally attempts reconnect on close failure
+                    await close_fn(raise_on_error=True)
+                except Exception as _close_error:
+                    logger.error(
+                        "❌ تعذر إغلاق اتصالات قاعدة البيانات قبل الاستعادة: %s",
+                        type(_close_error).__name__)
+                    result = {
+                        'ok': False,
+                        'error': 'أُلغيت الاستعادة: فشل إغلاق اتصالات قاعدة البيانات.',
+                    }
+                    await safe_send(
+                        context.bot, user_id,
+                        "❌ أُلغيت الاستعادة؛ لم يتم تشغيلها لأن إغلاق "
+                        "اتصالات قاعدة البيانات فشل.")
+                    return
                 # 2) تنفيذ الاستعادة نفسها
                 try:
                     try:
@@ -3952,7 +3989,7 @@ class CallbackHandlers:
                 try:
                     _seen_backups = set()
                     _items = []
-                    for _pat in ("backup_*.db", "backup_*.dump",
+                    for _pat in ("backup_*.db", "backup_*.db.gz", "backup_*.dump",
                                  "backup_*.dump.gz", "backup_*.sql",
                                  "backup_*.sql.gz"):
                         for _b in PATHS.BACKUPS.glob(_pat):
@@ -4886,18 +4923,47 @@ class CallbackHandlers:
             if data in (CB.ADMIN_RESTORE, CB.ADMIN_RESTORE_SEL):
                 await CallbackHandlers._show_restore_backups(
                     update, context, query, user_id, lang); return
-            if data.startswith("admin_restore_file:"):
+            if (data.startswith("admin_restore_file:") or
+                    data.startswith("admin_restore_confirm:")):
+                _is_restore_confirmation = data.startswith(
+                    "admin_restore_confirm:")
                 fname = data.split(":", 1)[1]
+                # Callback payloads are user-controlled input. Restrict the
+                # name to generated backup files and keep Telegram callback
+                # data below its 64-byte limit.
+                if (not fname or len(fname) > 40 or
+                        not re.fullmatch(
+                            r"backup_[A-Za-z0-9_.-]+\.(?:db|db\.gz|dump|dump\.gz|sql|sql\.gz)",
+                            fname)):
+                    await safe_edit(query, "❌ اسم النسخة غير صالح.",
+                                    bot=context.bot); return
                 backup_file = PATHS.BACKUPS / fname
                 try:
-                    resolved = backup_file.resolve(strict=False)
-                    base = PATHS.BACKUPS.resolve(strict=False)
+                    resolved = backup_file.resolve(strict=True)
+                    base = PATHS.BACKUPS.resolve(strict=True)
                 except OSError:
-                    await safe_edit(query, "❌",
+                    await safe_edit(query, "❌ النسخة غير موجودة.",
                                     bot=context.bot); return
-                if resolved.parent != base or not backup_file.exists():
-                    await safe_edit(query, "❌",
+                if (resolved.parent != base or not resolved.is_file() or
+                        resolved.stat().st_size <= 0):
+                    await safe_edit(query, "❌ ملف النسخة غير صالح.",
                                     bot=context.bot); return
+                if not _is_restore_confirmation:
+                    _confirm_text = (
+                        "⚠️ <b>تأكيد استعادة قاعدة البيانات</b>\n\n"
+                        f"النسخة: <code>{_html.escape(fname)}</code>\n"
+                        "قد تستبدل هذه العملية البيانات الحالية. "
+                        "تأكد من اختيار النسخة الصحيحة قبل المتابعة.")
+                    _confirm_kb = InlineKeyboardMarkup([
+                        [InlineKeyboardButton(
+                            "⚠️ نعم، تأكيد الاستعادة",
+                            callback_data=f"admin_restore_confirm:{fname}")],
+                        [InlineKeyboardButton(
+                            "إلغاء", callback_data=CB.ADMIN_RESTORE)]])
+                    await safe_edit(
+                        query, _confirm_text, reply_markup=_confirm_kb,
+                        parse_mode="HTML", bot=context.bot)
+                    return
                 try: _db_type = getattr(DB, "DB_TYPE", "sqlite")
                 except Exception: _db_type = "sqlite"
                 if _db_type == "postgres":
@@ -4917,35 +4983,91 @@ class CallbackHandlers:
                         await _trans('restore_mysql_unsupported',
                                      lang, "⚠️"),
                         bot=context.bot); return
+                db_closed = False
                 try:
                     pre_restore = (PATHS.BACKUPS
                         / f"pre_restore_"
                           f"{TimeUtils.mecca_now().strftime('%Y%m%d_%H%M%S_%f')}.db")
+                    close_fn = getattr(DB, 'close', None)
+                    if not callable(close_fn):
+                        raise RuntimeError("لا تتوفر دالة إغلاق اتصالات قاعدة البيانات")
+                    db_closed = True  # reconnect even if strict close reports an error
+                    await close_fn(raise_on_error=True)
+                    # Snapshot only after SQLite connections are closed so
+                    # committed WAL data is not omitted from the safety copy.
                     shutil.copy2(PATHS.DB, pre_restore)
-                    db_closed = False
+                    # SQLite safety copies contain the full database; keep
+                    # them private just like the database_backup.py outputs.
+                    os.chmod(pre_restore, 0o600)
+                    if not pre_restore.is_file() or pre_restore.stat().st_size <= 0:
+                        raise RuntimeError("تعذر التحقق من نسخة الأمان الحالية")
+                    # Stage the restored database beside the live file and
+                    # atomically replace it; never copy over the live DB in-place.
+                    _staged_db = PATHS.DB.with_name(
+                        f".{PATHS.DB.name}.restore_"
+                        f"{TimeUtils.mecca_now().strftime('%Y%m%d_%H%M%S_%f')}.tmp")
                     try:
-                        close_fn = getattr(DB, 'close', None)
-                        if callable(close_fn):
-                            await close_fn(); db_closed = True
-                    except Exception: pass
-                    shutil.copy2(backup_file, PATHS.DB)
+                        def _stage_and_validate_sqlite_backup():
+                            if backup_file.suffix.lower() == ".gz":
+                                max_bytes = 2 * 1024 ** 3
+                                total = 0
+                                with gzip.open(backup_file, "rb") as src:
+                                    with open(_staged_db, "wb") as dst:
+                                        while True:
+                                            chunk = src.read(1024 * 1024)
+                                            if not chunk:
+                                                break
+                                            total += len(chunk)
+                                            if total > max_bytes:
+                                                raise RuntimeError(
+                                                    "حجم قاعدة البيانات بعد فك الضغط يتجاوز الحد المسموح")
+                                            dst.write(chunk)
+                            else:
+                                shutil.copy2(backup_file, _staged_db)
+
+                            if (not _staged_db.is_file() or
+                                    _staged_db.stat().st_size <= 0):
+                                raise RuntimeError(
+                                    "ملف الاستعادة المؤقت غير صالح")
+                            os.chmod(_staged_db, 0o600)
+
+                            import sqlite3
+                            _check_conn = sqlite3.connect(
+                                f"file:{_staged_db}?mode=ro",
+                                uri=True, timeout=5)
+                            try:
+                                _check = _check_conn.execute(
+                                    "PRAGMA quick_check").fetchone()
+                                if not _check or _check[0] != "ok":
+                                    raise RuntimeError(
+                                        "فشل فحص سلامة نسخة SQLite")
+                            finally:
+                                _check_conn.close()
+
+                        await asyncio.to_thread(
+                            _stage_and_validate_sqlite_backup)
+                        os.replace(_staged_db, PATHS.DB)
+                    finally:
+                        try:
+                            _staged_db.unlink(missing_ok=True)
+                        except OSError:
+                            pass
                     if db_closed:
                         reconnected = False
                         try:
                             reconnect_fn = getattr(
                                 DB, 'reconnect', None)
                             if callable(reconnect_fn):
-                                await reconnect_fn()
-                                reconnected = True
-                            else:
+                                reconnected = bool(await reconnect_fn())
+                            if not reconnected:
                                 for _name in ('initialize_db',
                                               'initialize',
                                               'pre_initialize'):
                                     _fn = getattr(DB, _name, None)
                                     if callable(_fn):
-                                        await _fn()
-                                        reconnected = True
-                                        break
+                                        reconnected = bool(await _fn())
+                                        if reconnected:
+                                            break
                         except Exception as e:
                             logger.error(
                                 f"❌ DB reconnect: {e}",
@@ -4965,6 +5087,30 @@ class CallbackHandlers:
                         await _trans('restore_success', lang, "✅"),
                         bot=context.bot)
                 except Exception as e:
+                    # A failed copy/replace must not leave the DB pool closed.
+                    if db_closed:
+                        _reconnected_after_error = False
+                        try:
+                            _reconnect = getattr(DB, 'reconnect', None)
+                            if callable(_reconnect):
+                                _reconnected_after_error = bool(
+                                    await _reconnect())
+                            if not _reconnected_after_error:
+                                for _name in ('initialize_db',
+                                              'initialize',
+                                              'pre_initialize'):
+                                    _fn = getattr(DB, _name, None)
+                                    if callable(_fn):
+                                        await _fn()
+                                        _reconnected_after_error = True
+                                        break
+                        except Exception as _re:
+                            logger.critical(
+                                "SQLite restore failed and DB reconnect failed: %s",
+                                type(_re).__name__, exc_info=True)
+                        if not _reconnected_after_error:
+                            logger.critical(
+                                "SQLite restore failed; database remains disconnected")
                     await safe_edit(query, f"❌ {str(e)[:100]}",
                                     bot=context.bot)
                 return

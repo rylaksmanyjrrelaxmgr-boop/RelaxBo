@@ -58,9 +58,63 @@ import asyncio
 import logging
 import tempfile
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+from postgres_cli import prepare_pg_cli_auth, remove_pgpass_file
 from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
+
+
+def _restrict_backup_permissions(path: Path) -> None:
+    """Require private POSIX permissions; remove the artifact if enforcement fails."""
+    if os.name != "posix":
+        return
+    try:
+        os.chmod(path, 0o600)
+        mode = os.stat(path, follow_symlinks=False).st_mode
+        if (mode & 0o077) != 0:
+            raise PermissionError("backup permissions remain accessible to group/others")
+    except OSError as exc:
+        # A database dump must never be reported as successful when it may be
+        # readable by other OS users. Remove the unsafe artifact before failing.
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            logger.critical(
+                "تعذر حذف نسخة احتياطية غير آمنة بعد فشل الصلاحيات: %s",
+                path.name)
+        raise PermissionError(
+            "تعذر ضمان صلاحيات النسخة الاحتياطية الخاصة (0600)"
+        ) from exc
+
+
+def _parse_mysql_database_url(database_url: str):
+    """Parse mysql:// or mysql+asyncmy:// URLs with percent-decoded fields."""
+    parsed = urlsplit(str(database_url or "").strip())
+    if parsed.scheme.lower() not in ("mysql", "mysql+asyncmy"):
+        raise ValueError("Unsupported MySQL DATABASE_URL scheme")
+    username = unquote(parsed.username or "")
+    password = unquote(parsed.password or "")
+    host = parsed.hostname or ""
+    port = parsed.port or 3306
+    database = unquote(parsed.path.lstrip("/"))
+    fields = (username, password, host, database)
+    if not username or not host or not database:
+        raise ValueError("MySQL DATABASE_URL is missing user, host, or database")
+    if any(any(ch in value for ch in ("\r", "\n", "\x00"))
+           for value in fields):
+        raise ValueError("MySQL connection fields contain unsupported control characters")
+    return username, password, host, port, database
+
+
+def _mysql_option_value(value: str) -> str:
+    """Quote a MySQL option-file value without allowing line injection."""
+    value = str(value)
+    if any(ch in value for ch in ("\r", "\n", "\x00")):
+        raise ValueError("MySQL option value contains unsupported control characters")
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
 
 # 🆕 v7.4.8 FIX-B5: حد أقصى لحجم الملف المضغوط قبل decompress.
 # السبب: منع OOM عند محاولة استعادة ملف ضخم (نظرياً GZIP يمكن
@@ -69,6 +123,98 @@ _MAX_DECOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB
 
 # حجم buffer لـ gzip (64KB يحقق توازناً جيداً بين السرعة والذاكرة)
 _GZIP_CHUNK_SIZE = 65536
+_SUBPROCESS_TIMEOUT_SECONDS = 900.0
+
+def _atomic_restore_sqlite(source: Path, destination: Path) -> None:
+    """Validate a staged SQLite copy, then atomically replace the live database."""
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(
+        prefix=f".{destination.name}.restore_", suffix=".tmp",
+        dir=str(destination.parent))
+    os.close(fd)
+    staged = Path(temp_name)
+    try:
+        shutil.copyfile(str(source), str(staged))
+        with staged.open("rb") as handle:
+            os.fsync(handle.fileno())
+
+        check = sqlite3.connect(str(staged))
+        try:
+            result = check.execute("PRAGMA quick_check").fetchone()
+            if not result or result[0] != "ok":
+                raise sqlite3.DatabaseError(
+                    f"SQLite restore failed integrity check: {result!r}")
+        finally:
+            check.close()
+
+        # Keep the existing database's access mode where possible.
+        if destination.exists():
+            os.chmod(staged, destination.stat().st_mode & 0o777)
+        elif os.name == "posix":
+            os.chmod(staged, 0o600)
+
+        os.replace(str(staged), str(destination))
+        if os.name == "posix":
+            dir_fd = os.open(str(destination.parent), os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+    finally:
+        try:
+            staged.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("تعذر حذف ملف استعادة SQLite المؤقت: %s",
+                           staged.name)
+
+
+
+def _decompress_gzip_limited(source: Path) -> Path:
+    """Expand gzip to a private temporary file with a hard output-size limit."""
+    fd, name = tempfile.mkstemp(prefix="relax_restore_", suffix=".bin")
+    target = Path(name)
+    total = 0
+    try:
+        with os.fdopen(fd, "wb") as output, gzip.open(source, "rb") as compressed:
+            while True:
+                chunk = compressed.read(_GZIP_CHUNK_SIZE)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > _MAX_DECOMPRESSED_BYTES:
+                    raise ValueError(
+                        "gzip restore exceeds the maximum expanded size "
+                        f"({_MAX_DECOMPRESSED_BYTES} bytes)")
+                output.write(chunk)
+        return target
+    except BaseException:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("تعذر حذف ملف gzip المؤقت بعد فشل التفريغ: %s",
+                           target)
+        raise
+
+
+async def _communicate_process(process, timeout=_SUBPROCESS_TIMEOUT_SECONDS):
+    """Bound subprocess lifetime and always reap it after timeout/cancellation."""
+    communicate_task = asyncio.create_task(process.communicate())
+    try:
+        return await asyncio.wait_for(
+            asyncio.shield(communicate_task), timeout=timeout)
+    except (asyncio.TimeoutError, asyncio.CancelledError):
+        if process.returncode is None:
+            process.kill()
+        try:
+            await communicate_task
+        except Exception:
+            await process.wait()
+        raise
 
 
 class BackupMixin:
@@ -108,6 +254,7 @@ class BackupMixin:
                 if (not compressed_path.exists()
                         or compressed_path.stat().st_size == 0):
                     return False
+                _restrict_backup_permissions(compressed_path)
                 try:
                     with gzip.open(compressed_path, "rb") as f:
                         f.read(1)
@@ -189,37 +336,76 @@ class BackupMixin:
                 )
                 backup_file.parent.mkdir(parents=True, exist_ok=True)
 
-                cmd = [
-                    pg_dump_path,
-                    "--clean",
-                    "--if-exists",
-                    "--no-owner",
-                    "--no-privileges",
-                    "--file",
-                    str(backup_file),
-                    self.DATABASE_URL,
-                ]
-                # ملاحظة: create_subprocess_exec غير حاجب (async native)
-                process = await asyncio.create_subprocess_exec(
-                    *cmd,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                stdout, stderr = await process.communicate()
+                safe_dsn, child_env, pgpass_path = prepare_pg_cli_auth(
+                    self.DATABASE_URL)
+                try:
+                    cmd = [
+                        pg_dump_path,
+                        "--clean",
+                        "--if-exists",
+                        "--no-owner",
+                        "--no-privileges",
+                        "--file",
+                        str(backup_file),
+                        safe_dsn,
+                    ]
+                    process = await asyncio.create_subprocess_exec(
+                        *cmd,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                        env=child_env,
+                    )
+                    try:
+                        stdout, stderr = await _communicate_process(process)
+                    except asyncio.TimeoutError:
+                        logger.error(
+                            "❌ انتهت مهلة pg_dump بعد %.0f ثانية",
+                            _SUBPROCESS_TIMEOUT_SECONDS)
+                        try:
+                            backup_file.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        return False
+                    except asyncio.CancelledError:
+                        # The helper kills and reaps pg_dump; never leave its
+                        # partial output where it could be mistaken for a backup.
+                        try:
+                            backup_file.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        raise
 
-                if process.returncode != 0:
-                    logger.error(f"❌ pg_dump فشل: {stderr.decode()}")
-                    return False
+                    if process.returncode != 0:
+                        logger.error("❌ pg_dump فشل: %s",
+                                     (stderr or b"").decode(errors="replace")[-1000:])
+                        try:
+                            backup_file.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        return False
+                    if not backup_file.is_file() or backup_file.stat().st_size <= 0:
+                        logger.error("❌ pg_dump returned success but produced no usable file")
+                        try:
+                            backup_file.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        return False
+                    _restrict_backup_permissions(backup_file)
 
-                if compress:
-                    compressed = await self._compress_backup(backup_file)
-                    if compressed:
-                        backup_file = compressed
+                    if compress:
+                        compressed = await self._compress_backup(backup_file)
+                        if compressed:
+                            backup_file = compressed
+                    if not backup_file.is_file() or backup_file.stat().st_size <= 0:
+                        logger.error("❌ PostgreSQL backup output is missing or empty")
+                        return False
 
-                logger.info(
-                    f"✅ نسخة احتياطية PostgreSQL: {backup_file.name}"
-                )
-                return True
+                    logger.info(
+                        f"✅ نسخة احتياطية PostgreSQL: {backup_file.name}"
+                    )
+                    return True
+                finally:
+                    remove_pgpass_file(pgpass_path)
 
             elif self.USE_MYSQL:
                 mysqldump_path = await self._find_pg_tool("mysqldump")
@@ -230,13 +416,14 @@ class BackupMixin:
                     )
                     return False
 
-                pattern = r"mysql(?:\+asyncmy)?://([^:]+):([^@]+)@([^:]+):(\d+)/(.+)"
-                match = re.match(pattern, self.DATABASE_URL)
-                if not match:
-                    logger.error("❌ فشل تحليل DATABASE_URL لـ MySQL")
+                try:
+                    user, password, host, port, database = (
+                        _parse_mysql_database_url(self.DATABASE_URL))
+                except (TypeError, ValueError) as parse_error:
+                    logger.error(
+                        "❌ فشل تحليل DATABASE_URL لـ MySQL: %s",
+                        type(parse_error).__name__)
                     return False
-
-                user, password, host, port, database = match.groups()
                 backup_file = (
                     backup_path
                     or self.PATHS.BACKUPS
@@ -247,7 +434,10 @@ class BackupMixin:
                 with tempfile.NamedTemporaryFile(
                     mode="w", delete=False
                 ) as f:
-                    f.write(f"[client]\nuser={user}\npassword={password}\n")
+                    f.write(
+                        "[client]\n"
+                        f"user={_mysql_option_value(user)}\n"
+                        f"password={_mysql_option_value(password)}\n")
                     f.flush()
                     temp_pass_file = f.name
 
@@ -269,13 +459,42 @@ class BackupMixin:
                         stdout=asyncio.subprocess.PIPE,
                         stderr=asyncio.subprocess.PIPE,
                     )
-                    stdout, stderr = await process.communicate()
+                    try:
+                        stdout, stderr = await _communicate_process(process)
+                    except asyncio.TimeoutError:
+                        logger.error("❌ انتهت مهلة mysqldump بعد %.0f ثانية",
+                                     _SUBPROCESS_TIMEOUT_SECONDS)
+                        try:
+                            backup_file.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        return False
+                    except asyncio.CancelledError:
+                        # Cancellation kills/reaps mysqldump in the helper;
+                        # remove any partial output before propagating it.
+                        try:
+                            backup_file.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        raise
 
                     if process.returncode != 0:
                         logger.error(
-                            f"❌ mysqldump فشل: {stderr.decode()}"
-                        )
+                            "❌ mysqldump فشل: %s",
+                            (stderr or b"").decode(errors="replace")[-1000:])
+                        try:
+                            backup_file.unlink(missing_ok=True)
+                        except OSError:
+                            pass
                         return False
+                    if not backup_file.is_file() or backup_file.stat().st_size <= 0:
+                        logger.error("❌ mysqldump returned success but produced no usable file")
+                        try:
+                            backup_file.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        return False
+                    _restrict_backup_permissions(backup_file)
 
                     if compress:
                         compressed = await self._compress_backup(backup_file)
@@ -323,6 +542,11 @@ class BackupMixin:
                         str(backup_file),
                     )
 
+                if not backup_file.is_file() or backup_file.stat().st_size <= 0:
+                    logger.error("❌ SQLite backup output is missing or empty")
+                    return False
+                _restrict_backup_permissions(backup_file)
+
                 if compress:
                     compressed = await self._compress_backup(backup_file)
                     if compressed:
@@ -343,6 +567,7 @@ class BackupMixin:
         backup_path: Path,
         decompress: bool = True,
     ) -> bool:
+        decompressed_temp: Optional[Path] = None
         try:
             if not backup_path.exists():
                 gz_path = backup_path.with_suffix(
@@ -351,58 +576,24 @@ class BackupMixin:
                 if gz_path.exists():
                     backup_path = gz_path
                 else:
-                    parent = backup_path.parent
-                    base = backup_path.stem
-                    possible = list(parent.glob(f"{base}*"))
-                    if possible:
-                        backup_path = possible[0]
-                    else:
-                        logger.error(
-                            f"❌ ملف النسخ الاحتياطي غير موجود: "
-                            f"{backup_path}"
-                        )
-                        return False
+                    # Never guess a backup by a broad filename prefix: that
+                    # can silently restore an older/unrelated sibling file.
+                    logger.error(
+                        "❌ ملف النسخ الاحتياطي غير موجود: %s",
+                        backup_path)
+                    return False
 
-            # 🆕 FIX-B2/B5/B6: decompress في thread + فحص حجم
-            decompressed_temp: Optional[Path] = None
+            # Decompress in a worker thread and enforce the limit against
+            # actual expanded bytes, not the compressed input size. Always use
+            # a unique temporary path; never trust/reuse a stale sibling file.
             if backup_path.suffix == ".gz" and decompress:
-                decompressed_path = backup_path.with_suffix("")
-                if not decompressed_path.exists():
-                    # 🆕 FIX-B5: فحص الحجم المتوقع تقريباً قبل التفريغ
-                    # (gzip عادةً يضغط بنسبة 3-10× — نتحقق من الحد)
-                    try:
-                        gz_size = backup_path.stat().st_size
-                        # if gz > 2GB, likely decompressed too big.
-                        if gz_size > _MAX_DECOMPRESSED_BYTES:
-                            logger.error(
-                                f"❌ ملف gz كبير جداً "
-                                f"({gz_size / (1024**3):.2f}GB) — "
-                                f"رفض التفريغ لتفادي OOM"
-                            )
-                            return False
-                    except Exception as _sz_e:
-                        logger.debug(
-                            f"restore: فحص حجم gz فشل: {_sz_e}"
-                        )
-
-                    # 🆕 FIX-B2: التفريغ في thread منفصل
-                    def _decompress() -> None:
-                        with gzip.open(backup_path, "rb") as f_in:
-                            with open(decompressed_path, "wb") as f_out:
-                                shutil.copyfileobj(
-                                    f_in, f_out,
-                                    length=_GZIP_CHUNK_SIZE,
-                                )
-
-                    try:
-                        await asyncio.to_thread(_decompress)
-                        decompressed_temp = decompressed_path
-                    except Exception as _dc_e:
-                        logger.error(
-                            f"❌ فشل تفريغ gz: {_dc_e}"
-                        )
-                        return False
-                backup_path = decompressed_path
+                try:
+                    decompressed_temp = await asyncio.to_thread(
+                        _decompress_gzip_limited, backup_path)
+                    backup_path = decompressed_temp
+                except Exception as _dc_e:
+                    logger.error("❌ فشل تفريغ gz: %s", _dc_e)
+                    return False
 
             if self.USE_POSTGRES:
                 pg_restore_path = await self._find_pg_tool("pg_restore")
@@ -413,31 +604,40 @@ class BackupMixin:
                     )
                     return False
 
-                cmd = [
-                    pg_restore_path,
-                    "--clean",
-                    "--if-exists",
-                    "--no-owner",
-                    "--no-privileges",
-                    "--dbname",
-                    self.DATABASE_URL,
-                    str(backup_path),
-                ]
-                process = await asyncio.create_subprocess_exec(
-                    *cmd,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                stdout, stderr = await process.communicate()
-
-                if process.returncode != 0:
-                    logger.error(
-                        f"❌ pg_restore فشل: {stderr.decode()}"
+                # Keep URI passwords out of argv/process listings and bound
+                # the restore process lifetime. The helper owns pgpass cleanup.
+                safe_dsn, child_env, pgpass_path = prepare_pg_cli_auth(
+                    self.DATABASE_URL)
+                try:
+                    cmd = [
+                        pg_restore_path,
+                        "--clean",
+                        "--if-exists",
+                        "--single-transaction",
+                        "--no-owner",
+                        "--no-privileges",
+                        "--dbname",
+                        safe_dsn,
+                        str(backup_path),
+                    ]
+                    process = await asyncio.create_subprocess_exec(
+                        *cmd,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                        env=child_env,
                     )
-                    return False
+                    stdout, stderr = await _communicate_process(process)
 
-                logger.info("✅ استعادة PostgreSQL تمت بنجاح")
-                return True
+                    if process.returncode != 0:
+                        logger.error(
+                            "❌ pg_restore فشل: %s",
+                            stderr.decode(errors="replace")[-4000:])
+                        return False
+
+                    logger.info("✅ استعادة PostgreSQL تمت بنجاح")
+                    return True
+                finally:
+                    remove_pgpass_file(pgpass_path)
 
             elif self.USE_MYSQL:
                 mysql_path = await self._find_pg_tool("mysql")
@@ -447,50 +647,61 @@ class BackupMixin:
                     )
                     return False
 
-                pattern = r"mysql(?:\+asyncmy)?://([^:]+):([^@]+)@([^:]+):(\d+)/(.+)"
-                match = re.match(pattern, self.DATABASE_URL)
-                if not match:
-                    return False
-
-                user, password, host, port, database = match.groups()
+                # Parse credentials with URL semantics (percent escapes and
+                # IPv6 included); never put the password in process arguments.
+                user, password, host, port, database = (
+                    _parse_mysql_database_url(self.DATABASE_URL))
                 with tempfile.NamedTemporaryFile(
-                    mode="w", delete=False
-                ) as f:
-                    f.write(f"[client]\nuser={user}\npassword={password}\n")
-                    f.flush()
-                    temp_pass_file = f.name
+                    mode="w", encoding="utf-8", delete=False
+                ) as credentials:
+                    credentials.write(
+                        "[client]\n"
+                        f"user={_mysql_option_value(user)}\n"
+                        f"password={_mysql_option_value(password)}\n"
+                        f"host={_mysql_option_value(host)}\n"
+                        f"port={port}\n"
+                    )
+                    credentials.flush()
+                    temp_pass_file = credentials.name
 
                 try:
                     cmd = [
                         mysql_path,
                         f"--defaults-extra-file={temp_pass_file}",
-                        f"--host={host}",
-                        f"--port={port}",
-                        database,
-                        "-e",
-                        f"source {backup_path}",
+                        f"--database={database}",
                     ]
-                    process = await asyncio.create_subprocess_exec(
-                        *cmd,
-                        stdout=asyncio.subprocess.PIPE,
-                        stderr=asyncio.subprocess.PIPE,
-                    )
-                    await process.communicate()
-                    return process.returncode == 0
+                    # Feed the dump on stdin instead of constructing a mysql
+                    # "source ..." command from a filesystem path.
+                    with backup_path.open("rb") as sql_input:
+                        process = await asyncio.create_subprocess_exec(
+                            *cmd,
+                            stdin=sql_input,
+                            stdout=asyncio.subprocess.PIPE,
+                            stderr=asyncio.subprocess.PIPE,
+                        )
+                        stdout, stderr = await _communicate_process(process)
+                    if process.returncode != 0:
+                        logger.error(
+                            "❌ mysql restore failed: %s",
+                            stderr.decode(errors="replace")[-4000:])
+                        return False
+                    return True
                 finally:
                     try:
                         os.unlink(temp_pass_file)
-                    except Exception:
-                        pass
+                    except OSError:
+                        logger.warning(
+                            "تعذر حذف ملف اعتماد MySQL المؤقت: %s",
+                            temp_pass_file)
 
             else:
                 # SQLite
                 await self.close()
-                # 🆕 FIX-B4: shutil.copy2 إلى thread منفصل
+                # Stage and validate beside the live DB, then replace atomically.
                 await asyncio.to_thread(
-                    shutil.copy2,
-                    str(backup_path),
-                    str(self.PATHS.DB),
+                    _atomic_restore_sqlite,
+                    backup_path,
+                    self.PATHS.DB,
                 )
                 await self.initialize()
 

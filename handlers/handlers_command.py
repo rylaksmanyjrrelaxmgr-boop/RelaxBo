@@ -2056,15 +2056,22 @@ class CommandHandlers:
         )
         try:
             from utils import BackgroundTasks
-            asyncio.create_task(BackgroundTasks._do_backup())
+            success = await BackgroundTasks._do_backup(force=True)
+            if success:
+                message = await _trans(
+                    'backup_done', lang, "✅ تم أخذ نسخة احتياطية")
+            else:
+                message = await _trans(
+                    'backup_failed', lang, "❌ فشل إنشاء النسخة الاحتياطية")
             await _safe_edit_or_send(
-                update, context,
-                await _trans('backup_done', lang, "✅ تم أخذ نسخة احتياطية"),
-                parse_mode=None,
+                update, context, message, parse_mode=None,
             )
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
+            logger.error("Manual backup command failed: %s", e, exc_info=True)
             await _safe_edit_or_send(
-                update, context, f"❌ {str(e)[:50]}",
+                update, context, "❌ تعذر إنشاء النسخة الاحتياطية.",
                 parse_mode=None,
             )
 

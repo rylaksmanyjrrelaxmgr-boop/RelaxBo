@@ -42,13 +42,13 @@ COPY . .
 # (نفس قياس RTT كان يُوصف "مسافة جغرافية" في verdict و"لا مشكلة" في
 # bottleneck)، (3) توضيح DB_POOL_SIZE مقابل PG_MAX_CONNECTIONS في
 # pool_health_monitor + قراءة سقف الخادم الفعلي من pg_settings.
-RUN python3 fix_pool_headroom_v9738.py || echo "fix_pool_headroom_v9738.py failed"
+RUN python3 fix_pool_headroom_v9738.py
 
 # v9.7.40 TRIAL-20D: التجربة المجانية 20 يوماً بدلاً من 30 + رسالة تفعيل
 # بلا ذكر المدة (locales/ar.json + نصوص fallback في المعالجين) + خطة
 # "تجربة" الافتراضية 20 يوماً للتثبيتات الجديدة + توافق فحص /db_errors
 # مع المدة القديمة والجديدة. السكربت idempotent — يُطبَّق عند build time.
-RUN python3 fix_trial_20days_v9740.py || echo "fix_trial_20days_v9740.py failed"
+RUN python3 fix_trial_20days_v9740.py
 
 EXPOSE 10000
 

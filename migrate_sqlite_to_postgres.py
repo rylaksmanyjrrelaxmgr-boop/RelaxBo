@@ -88,6 +88,22 @@ def normalize_dsn(dsn: str, sslmode: str) -> str:
     return dsn
 
 
+def build_truncate_sql(table_names):
+    """Build a non-cascading TRUNCATE for exactly the selected tables."""
+    names = list(dict.fromkeys(table_names))
+    if not names:
+        return None
+    return "TRUNCATE TABLE " + ", ".join(q(name) for name in names) + ";"
+
+
+def build_drop_sql(table_names):
+    """Drop only the named tables; external FK dependencies must fail safely."""
+    names = list(dict.fromkeys(table_names))
+    if not names:
+        return None
+    return "DROP TABLE IF EXISTS " + ", ".join(q(name) for name in names) + ";"
+
+
 def q(name: str) -> str:
     """توليد معرّف PostgreSQL آمن: صغير بدون أقواس إن أمكن."""
     if re.fullmatch(r"[a-z_][a-z0-9_]*", name or ""):
@@ -373,17 +389,26 @@ class Migrator:
 
     def create_tables(self):
         cur = self.dst.cursor()
-        if self.args.drop:
-            for t in reversed(self.tables):
-                cur.execute("DROP TABLE IF EXISTS " + q(t.name) + " CASCADE;")
-        for stmt in self.build_ddl():
-            try:
+        current_stmt = "<DROP/CREATE SCHEMA>"
+        try:
+            if self.args.drop:
+                drop_sql = build_drop_sql(t.name for t in self.tables)
+                if drop_sql:
+                    # One non-cascading statement: external dependencies fail
+                    # safely. Keep DROP and all CREATE statements in one
+                    # transaction so a later DDL error restores the old schema.
+                    current_stmt = drop_sql
+                    cur.execute(drop_sql)
+            for stmt in self.build_ddl():
+                current_stmt = stmt
                 cur.execute(stmt)
-                self.dst.commit()
-            except psycopg2.Error as e:
-                self.dst.rollback()
-                sys.exit(f"[خطأ] فشل إنشاء الجداول: {e}\nالعبارة:\n{stmt}\n"
-                         "إن كانت الجداول موجودة مسبقاً أضف --drop أو استخدم --mode data-only.")
+            # Commit the destructive drop only after every table was created.
+            self.dst.commit()
+        except psycopg2.Error as e:
+            self.dst.rollback()
+            sys.exit(f"[خطأ] فشل إنشاء الجداول: {e}\nالعبارة:\n{current_stmt}\n"
+                     "تم التراجع عن معاملة المخطط. إن كانت الجداول موجودة مسبقاً "
+                     "أضف --drop أو استخدم --mode data-only.")
         self.log(f"[مخطط] أُنشئت {len(self.tables)} جدولاً في PostgreSQL")
 
     # ---------------- المرحلة 3: نسخ البيانات ----------------
@@ -459,7 +484,11 @@ class Migrator:
                 batch = [tuple(r) for r in rows]
             try:
                 execute_values(cur_out, insert, batch, page_size=self.args.batch)
-                self.dst.commit()
+                # With --truncate, keep the truncate and every inserted batch
+                # in one transaction. A failed batch then restores the
+                # pre-migration target rows instead of leaving it half-empty.
+                if not self.args.truncate:
+                    self.dst.commit()
             except psycopg2.Error as e:
                 self.dst.rollback()
                 sys.exit(f"[خطأ] فشل إدراج بيانات الجول {t.name}: {e}")
@@ -624,13 +653,23 @@ class Migrator:
         if self.args.mode == "full":
             self.create_tables()
         elif self.args.truncate:
-            cur = self.dst.cursor()
-            for t in self.tables:
-                if self.pg_columns_of(t.name):
-                    cur.execute("TRUNCATE TABLE " + q(t.name) + " CASCADE;")
-            self.dst.commit()
+            # Truncate only the explicitly selected target tables. Never use
+            # CASCADE here: it can silently empty related tables outside
+            # --only/--skip selection. PostgreSQL will fail safely if an
+            # external FK dependency was not included in this selection.
+            existing = [
+                t.name for t in self.tables if self.pg_columns_of(t.name)
+            ]
+            truncate_sql = build_truncate_sql(existing)
+            if truncate_sql:
+                cur = self.dst.cursor()
+                cur.execute(truncate_sql)
+                # Deliberately do not commit yet: copy_table will insert all
+                # selected rows in this same transaction.
         for t in self.tables:
             self.copy_table(t)
+        if self.args.truncate:
+            self.dst.commit()
         if self.args.mode == "full":
             self.create_indexes()
         self.add_foreign_keys()

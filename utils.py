@@ -95,6 +95,7 @@ import aiohttp.web as web
 
 from config import CONFIG, PATHS
 from database import DB
+from health_state import is_ready as _is_health_ready
 
 # v5.7.32 SQL_INJECTION_FIX: column/table name validation
 import re as _re_sql_fix
@@ -4005,12 +4006,12 @@ class BackgroundTasks:
                 logger.error("❌ Backup error: %s", e)
 
     @staticmethod
-    async def _do_backup() -> None:
+    async def _do_backup(force: bool = False) -> bool:
         t_start = time.monotonic()
         try:
-            if not await DB.get_auto_backup():
+            if not force and not await DB.get_auto_backup():
                 logger.debug("⏭️ _do_backup: auto_backup معطّل")
-                return
+                return False
 
             PATHS.BACKUPS.mkdir(parents=True, exist_ok=True)
             backup_file = (
@@ -4041,18 +4042,38 @@ class BackgroundTasks:
                     and getattr(DB, "DB_TYPE", "sqlite") == "sqlite"):
                 try:
                     def _backup_sync():
+                        import os as os_sync
                         import sqlite3 as sqlite3_sync
+
+                        # A failed primary backup may have left a partial file.
+                        # The fallback always starts from a fresh destination.
+                        backup_file.unlink(missing_ok=True)
                         source = sqlite3_sync.connect(str(PATHS.DB))
-                        dest = sqlite3_sync.connect(str(backup_file))
                         try:
-                            with dest:
-                                source.backup(dest)
+                            dest = sqlite3_sync.connect(str(backup_file))
+                            try:
+                                with dest:
+                                    source.backup(dest)
+                            finally:
+                                dest.close()
                         finally:
-                            dest.close()
                             source.close()
+
+                        # SQLite backups contain the full database; reject an
+                        # empty artifact and restrict it before reporting success.
+                        if (not backup_file.is_file()
+                                or backup_file.stat().st_size <= 0):
+                            raise RuntimeError("SQLite backup output is missing or empty")
+                        if os_sync.name == "posix":
+                            os_sync.chmod(backup_file, 0o600)
+
                     await asyncio.to_thread(_backup_sync)
                     success = True
                 except Exception as e:
+                    try:
+                        backup_file.unlink(missing_ok=True)
+                    except OSError:
+                        pass
                     logger.error("❌ SQLite backup failed: %s", e)
                     success = False
 
@@ -4067,7 +4088,19 @@ class BackgroundTasks:
                     _BACKUP_TIMEOUT_SECONDS,
                     backup_file.name,
                 )
-                return
+                return False
+
+            # A backend must not report success without a usable artifact.
+            if (not backup_file.is_file()
+                    or backup_file.stat().st_size <= 0):
+                logger.error(
+                    "❌ backup backend returned success without a valid file: %s",
+                    backup_file.name)
+                try:
+                    backup_file.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                return False
 
             try:
                 await DB.set_setting(
@@ -4109,8 +4142,12 @@ class BackgroundTasks:
                 cleanup_count,
                 total_elapsed,
             )
+            return True
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
             logger.error("❌ _do_backup: %s", e, exc_info=True)
+            return False
 
     @staticmethod
     async def reminders(bot) -> None:
@@ -4564,11 +4601,17 @@ async def webhook_handler(request):
         return web.Response(status=500, text="Internal Error")
 
 
+async def _health_handler(request):
+    if _is_health_ready():
+        return web.Response(text="OK", status=200)
+    return web.Response(text="Booting", status=503)
+
+
 async def setup_webhook(app, port: int):
     global _telegram_app
     _telegram_app = app
     web_app = web.Application()
-    web_app.router.add_get('/health', lambda r: web.Response(text="OK"))
+    web_app.router.add_get('/health', _health_handler)
     web_app.router.add_get('/', lambda r: web.Response(
         text="🌿 Relax Manager"))
     web_app.router.add_post(f"/{CONFIG.TOKEN}", webhook_handler)
