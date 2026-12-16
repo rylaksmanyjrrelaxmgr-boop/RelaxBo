@@ -389,20 +389,26 @@ class Migrator:
 
     def create_tables(self):
         cur = self.dst.cursor()
-        if self.args.drop:
-            drop_sql = build_drop_sql(t.name for t in self.tables)
-            if drop_sql:
-                # One non-cascading statement is atomic: dependencies outside
-                # the selected source schema abort instead of being deleted.
-                cur.execute(drop_sql)
-        for stmt in self.build_ddl():
-            try:
+        current_stmt = "<DROP/CREATE SCHEMA>"
+        try:
+            if self.args.drop:
+                drop_sql = build_drop_sql(t.name for t in self.tables)
+                if drop_sql:
+                    # One non-cascading statement: external dependencies fail
+                    # safely. Keep DROP and all CREATE statements in one
+                    # transaction so a later DDL error restores the old schema.
+                    current_stmt = drop_sql
+                    cur.execute(drop_sql)
+            for stmt in self.build_ddl():
+                current_stmt = stmt
                 cur.execute(stmt)
-                self.dst.commit()
-            except psycopg2.Error as e:
-                self.dst.rollback()
-                sys.exit(f"[خطأ] فشل إنشاء الجداول: {e}\nالعبارة:\n{stmt}\n"
-                         "إن كانت الجداول موجودة مسبقاً أضف --drop أو استخدم --mode data-only.")
+            # Commit the destructive drop only after every table was created.
+            self.dst.commit()
+        except psycopg2.Error as e:
+            self.dst.rollback()
+            sys.exit(f"[خطأ] فشل إنشاء الجداول: {e}\nالعبارة:\n{current_stmt}\n"
+                     "تم التراجع عن معاملة المخطط. إن كانت الجداول موجودة مسبقاً "
+                     "أضف --drop أو استخدم --mode data-only.")
         self.log(f"[مخطط] أُنشئت {len(self.tables)} جدولاً في PostgreSQL")
 
     # ---------------- المرحلة 3: نسخ البيانات ----------------
