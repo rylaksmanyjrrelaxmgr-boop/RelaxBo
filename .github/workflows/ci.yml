@@ -23,5 +23,9 @@ jobs:
           python-version: "3.12"
       - name: Compile all Python files
         run: python -m compileall -q .
+      - name: Test Render build-time patches
+        run: |
+          python3 fix_pool_headroom_v9738.py
+          python3 fix_trial_20days_v9740.py
       - name: Build production Docker image
         run: docker build --pull --tag relaxbo-ci:pr .
