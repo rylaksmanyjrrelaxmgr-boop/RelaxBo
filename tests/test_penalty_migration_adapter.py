@@ -36,10 +36,13 @@ class PenaltyMigrationAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(db.calls[-1][0], "fetch")
         self.assertEqual(
             [call[0] for call in db.calls],
-            ["fetch", "execute", "execute", "execute", "execute", "fetch"],
+            ["execute", "fetch", "execute", "execute", "execute", "execute", "execute", "fetch"],
         )
-        select_sql = db.calls[0][1]
+        create_sql = db.calls[0][1]
+        select_sql = db.calls[1][1]
         upsert_sql = db.calls[-2][1]
+        self.assertIn("CREATE TABLE IF NOT EXISTS bootstrap_meta", create_sql)
+        self.assertIn("key VARCHAR(255) PRIMARY KEY", create_sql)
         self.assertNotIn("$1", select_sql)
         self.assertNotIn("{}", select_sql)
         self.assertIn("ON CONFLICT (key)", upsert_sql)
@@ -52,8 +55,11 @@ class PenaltyMigrationAdapterTests(unittest.IsolatedAsyncioTestCase):
         ):
             await database.Database._migrate_penalty_defaults(db)
 
-        select_sql = db.calls[0][1]
+        create_sql = db.calls[0][1]
+        select_sql = db.calls[1][1]
         upsert_sql = db.calls[-1][1]
+        self.assertIn("CREATE TABLE IF NOT EXISTS bootstrap_meta", create_sql)
+        self.assertIn("key VARCHAR(255) PRIMARY KEY", create_sql)
         self.assertIn("SELECT value", select_sql)
         self.assertIn("WHERE key = ?", select_sql)
         self.assertIn("ON CONFLICT (key)", upsert_sql)
@@ -67,8 +73,11 @@ class PenaltyMigrationAdapterTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(database, "USE_MYSQL", True):
             await database.Database._migrate_penalty_defaults(db)
 
-        select_sql = db.calls[0][1]
+        create_sql = db.calls[0][1]
+        select_sql = db.calls[1][1]
         upsert_sql = db.calls[-1][1]
+        self.assertIn("CREATE TABLE IF NOT EXISTS bootstrap_meta", create_sql)
+        self.assertIn("`key` VARCHAR(255) PRIMARY KEY", create_sql)
         self.assertIn("SELECT `value`", select_sql)
         self.assertIn("WHERE `key` = ?", select_sql)
         self.assertIn("ON DUPLICATE KEY UPDATE", upsert_sql)
