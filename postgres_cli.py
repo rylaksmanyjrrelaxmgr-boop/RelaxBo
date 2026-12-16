@@ -25,7 +25,7 @@ def prepare_pg_cli_auth(dsn: str):
     parsed = urlsplit(raw)
     if parsed.scheme.lower() not in ("postgres", "postgresql",
                                      "postgresql+asyncpg"):
-        if "password=" in raw.lower():
+        if "password=" in raw.lower() or "sslpassword=" in raw.lower():
             raise ValueError("PostgreSQL keyword DSN with inline password is unsupported")
         return raw, None, None
 
@@ -36,7 +36,11 @@ def prepare_pg_cli_auth(dsn: str):
     safe_query_parts = []
     for part in query_parts:
         key, sep, value = part.partition("=")
-        if unquote(key).lower() == "password":
+        query_key = unquote(key).lower()
+        if query_key == "sslpassword":
+            raise ValueError(
+                "PostgreSQL sslpassword URI parameter is unsupported for CLI auth")
+        if query_key == "password":
             password_values.append(unquote(value) if sep else "")
         else:
             safe_query_parts.append(part)
