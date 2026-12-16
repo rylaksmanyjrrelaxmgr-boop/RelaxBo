@@ -69,6 +69,8 @@ from urllib.parse import urlparse
 from typing import Set, Any, Dict, Optional, List, Tuple, Callable, Awaitable
 from aiohttp import web
 
+from health_state import is_ready as _is_health_ready, set_ready as _set_health_ready
+
 if __name__ == "__main__":
     _existing_bot = sys.modules.get('bot')
     _main_mod = sys.modules.get('__main__')
@@ -546,6 +548,12 @@ _boot_state: Dict[str, Any] = {
 }
 
 
+async def _early_health(request: web.Request) -> web.Response:
+    if _is_health_ready():
+        return web.Response(text="OK", status=200)
+    return web.Response(text="Booting", status=503)
+
+
 async def _early_catchall(request: web.Request) -> web.Response:
     if request.method != "POST":
         return web.Response(text="OK", status=200)
@@ -567,7 +575,7 @@ async def _early_catchall(request: web.Request) -> web.Response:
 
 async def _start_early_health_server(port: int, max_attempts: int = 20):
     web_app = web.Application()
-    web_app.router.add_route('*', '/health', lambda r: web.Response(text="OK"))
+    web_app.router.add_route('*', '/health', _early_health)
     web_app.router.add_get('/', lambda r: web.Response(text="🌿 Relax Manager"))
     web_app.router.add_route('*', '/{tail:.*}', _early_catchall)
 
@@ -2753,6 +2761,7 @@ async def cmd_db_full_check(update, context):
 # ═══════════════════════════════════════════════════════════════════
 
 async def main():
+    _set_health_ready(False)
     t_start = time.monotonic()
     _shutdown_event = asyncio.Event()
 
@@ -3529,6 +3538,8 @@ async def main():
                 _boot_state["webhook_ready"] = True
 
             await _run_post_init_hooks(app)
+            _set_health_ready(True)
+            logger.info("✅ HEALTH READY: startup hooks completed")
 
             try:
                 async with aiohttp.ClientSession() as session:
@@ -3578,6 +3589,8 @@ async def main():
                 )
                 logger.warning("⚠️ POLLING STARTED")
                 await _run_post_init_hooks(app)
+                _set_health_ready(True)
+                logger.info("✅ HEALTH READY: polling startup completed")
                 await _shutdown_event.wait()
                 logger.info("📴 إغلاق...")
             finally:
@@ -3591,6 +3604,7 @@ async def main():
                     except Exception:
                         pass
     finally:
+        _set_health_ready(False)
         try:
             await _shutdown_group_log()
         except Exception:
