@@ -23,7 +23,7 @@ class RestoreStateGuardTests(unittest.TestCase):
                   / "handlers" / "handlers_callback.py").read_text(
                       encoding="utf-8")
         self.assertIn('"backup_*.db.gz"', source)
-        self.assertIn('db\\\\.gz', source)
+        self.assertIn(r'db\.gz', source)
 
     def test_postgres_restore_verifies_rows_inside_transaction_without_cascade(self):
         source = (Path(__file__).resolve().parents[1]
