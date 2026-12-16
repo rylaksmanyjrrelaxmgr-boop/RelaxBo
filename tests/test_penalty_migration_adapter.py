@@ -1,0 +1,60 @@
+import unittest
+from contextlib import asynccontextmanager
+from unittest.mock import patch
+
+import database
+
+
+class _MigrationDB:
+    def __init__(self, already=False):
+        self.already = already
+        self.calls = []
+
+    @asynccontextmanager
+    async def transaction(self):
+        yield object()
+
+    async def _fetchval_with_conn(self, conn, query, *params, default=None):
+        self.calls.append(("fetch", query, params))
+        return "1" if self.already else default
+
+    async def _execute_with_conn(self, conn, query, *params):
+        self.calls.append(("execute", query, params))
+        return "UPDATE 1"
+
+
+class PenaltyMigrationAdapterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_migration_uses_adapter_and_is_idempotent_for_postgres(self):
+        db = _MigrationDB()
+        with patch.object(database, "USE_MYSQL", False):
+            await database.Database._migrate_penalty_defaults(db)
+            await database.Database._migrate_penalty_defaults(
+                _MigrationDB(already=True)
+            )
+
+        self.assertEqual(
+            [call[0] for call in db.calls],
+            ["fetch", "execute", "execute", "execute", "execute"],
+        )
+        select_sql = db.calls[0][1]
+        upsert_sql = db.calls[-1][1]
+        self.assertNotIn("$1", select_sql)
+        self.assertNotIn("{}", select_sql)
+        self.assertIn("ON CONFLICT (key)", upsert_sql)
+        self.assertEqual(db.calls[-1][2], ("penalty_migrated_v5776", "1"))
+
+    async def test_migration_uses_mysql_upsert_syntax(self):
+        db = _MigrationDB()
+        with patch.object(database, "USE_MYSQL", True):
+            await database.Database._migrate_penalty_defaults(db)
+
+        select_sql = db.calls[0][1]
+        upsert_sql = db.calls[-1][1]
+        self.assertIn("SELECT `value`", select_sql)
+        self.assertIn("WHERE `key` = ?", select_sql)
+        self.assertIn("ON DUPLICATE KEY UPDATE", upsert_sql)
+        self.assertIn("`value` = VALUES(`value`)", upsert_sql)
+
+
+if __name__ == "__main__":
+    unittest.main()
