@@ -16,7 +16,7 @@ class PostgresPoolMinSizeTests(unittest.TestCase):
             patch,
         )
         source = Path("database.py").read_text(encoding="utf-8")
-        self.assertIn('"min_size": max(10, self._min_connections),', source)
+        self.assertIn('"min_size": min(max(1, self._min_connections), self._max_connections),', source)
 
 
 if __name__ == "__main__":
