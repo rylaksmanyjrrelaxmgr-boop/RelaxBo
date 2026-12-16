@@ -18,7 +18,7 @@ class PostgreSQLCliAuthTests(unittest.TestCase):
             self.assertEqual(env["PGPASSFILE"], str(path))
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
             line = path.read_text(encoding="utf-8")
-            self.assertEqual(line, r"db.example:5433:appdb:relax@user:p\\:a\\\\ss\\:word" + "\n")
+            self.assertEqual(line, r"db.example:5433:appdb:relax@user:p\:a\\ss\:word" + "\n")
         finally:
             remove_pgpass_file(path)
         self.assertFalse(path.exists())
