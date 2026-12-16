@@ -494,6 +494,7 @@ class BackupMixin:
         backup_path: Path,
         decompress: bool = True,
     ) -> bool:
+        decompressed_temp: Optional[Path] = None
         try:
             if not backup_path.exists():
                 gz_path = backup_path.with_suffix(
@@ -517,7 +518,6 @@ class BackupMixin:
             # Decompress in a worker thread and enforce the limit against
             # actual expanded bytes, not the compressed input size. Always use
             # a unique temporary path; never trust/reuse a stale sibling file.
-            decompressed_temp: Optional[Path] = None
             if backup_path.suffix == ".gz" and decompress:
                 try:
                     decompressed_temp = await asyncio.to_thread(
