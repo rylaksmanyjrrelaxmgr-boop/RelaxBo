@@ -18,6 +18,21 @@ class RestoreStateGuardTests(unittest.TestCase):
             state_init, first_try,
             "db_closed must be initialized before operations that can fail")
 
+    def test_postgres_restore_verifies_rows_inside_transaction_without_cascade(self):
+        source = (Path(__file__).resolve().parents[1]
+                  / "handlers" / "pg_restore_fix.py").read_text(
+                      encoding="utf-8")
+        start = source.index("async def _restore_sqlite(")
+        end = source.index("# ═", start)
+        restore = source[start:end]
+        transaction_start = restore.index("async with conn.transaction():")
+        verification = restore.index("verify = {}")
+        transaction_end = restore.index("\n        #", verification)
+        self.assertLess(transaction_start, verification)
+        self.assertLess(verification, transaction_end)
+        self.assertNotIn("RESTART IDENTITY CASCADE", restore)
+        self.assertIn("raise RuntimeError(", restore[verification:transaction_end])
+
 
 if __name__ == "__main__":
     unittest.main()
