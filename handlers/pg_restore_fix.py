@@ -318,17 +318,31 @@ def _make_converter(pg_type: str):
 
 # ── تفريغ gzip (بفحص حجم + حذف مؤقت) ──────────────────────
 def _gunzip(gz_path: Path):
-    gz_size = gz_path.stat().st_size
-    if gz_size > _MAX_DECOMPRESSED_BYTES:
-        raise ValueError(
-            f"ملف gz كبير جداً ({gz_size / 1024 ** 3:.2f}GB) — "
-            f"رفض التفريغ لتفادي OOM")
+    """Decompress gzip with a hard limit on actual expanded bytes."""
     fd, tmp_name = tempfile.mkstemp(prefix="restore_", suffix=".bin")
     os.close(fd)
-    with gzip.open(gz_path, "rb") as f_in, \
-            open(tmp_name, "wb") as f_out:
-        shutil.copyfileobj(f_in, f_out, length=1024 * 1024)
-    return Path(tmp_name)
+    tmp_path = Path(tmp_name)
+    total = 0
+    try:
+        with gzip.open(gz_path, "rb") as f_in, open(tmp_path, "wb") as f_out:
+            while True:
+                chunk = f_in.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > _MAX_DECOMPRESSED_BYTES:
+                    raise ValueError(
+                        "ملف gzip يتجاوز الحد الأقصى بعد فك الضغط "
+                        f"({_MAX_DECOMPRESSED_BYTES} bytes)")
+                f_out.write(chunk)
+        return tmp_path
+    except BaseException:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("تعذر حذف ملف gzip المؤقت بعد فشل التفريغ: %s",
+                           tmp_path)
+        raise
 
 
 def _read_head(path: Path, n: int = 512) -> bytes:
