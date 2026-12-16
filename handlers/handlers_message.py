@@ -3768,6 +3768,10 @@ def _contains_banned_word(text, banned_word) -> bool:
             return _bwm_contains(text, banned_word)
         normalized_text = _normalize_text(text).lower()
         normalized_word = _normalize_text(str(banned_word)).lower()
+        # Keep the legacy fallback's Arabic normalization aligned with the
+        # primary BWM matcher (hamza/alif variants, taa marbuta, yaa, and tatweel).
+        normalized_text = normalized_text.replace(_BWM_TATWEEL, '').translate(_BWM_UNIFY_TABLE)
+        normalized_word = normalized_word.replace(_BWM_TATWEEL, '').translate(_BWM_UNIFY_TABLE)
         if not normalized_word:
             return False
         pattern = _get_banned_pattern(normalized_word)
