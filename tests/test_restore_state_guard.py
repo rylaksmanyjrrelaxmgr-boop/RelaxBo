@@ -39,7 +39,9 @@ class RestoreStateGuardTests(unittest.TestCase):
         transaction_end = restore.index("\n        parts = []", verification)
         self.assertLess(transaction_start, verification)
         self.assertLess(verification, transaction_end)
-        self.assertNotIn("RESTART IDENTITY CASCADE", restore)
+        self.assertNotIn("RESTART IDENTITY", restore)
+        self.assertIn("sequence_warnings", restore)
+        self.assertIn("لا توجد جداول مشتركة", restore)
         self.assertIn("raise RuntimeError(", restore[verification:transaction_end])
 
 
