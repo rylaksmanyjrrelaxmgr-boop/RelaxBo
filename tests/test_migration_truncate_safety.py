@@ -40,6 +40,44 @@ class MigrationTruncateSafetyTests(unittest.TestCase):
     def test_empty_selection_does_not_issue_truncate(self):
         self.assertIsNone(self.build_sql([]))
 
+    def test_truncate_and_copy_commit_only_after_all_batches(self):
+        tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
+        copy_fn = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "copy_table")
+        guarded_batch_commit = any(
+            isinstance(node, ast.If)
+            and ast.unparse(node.test) == "not self.args.truncate"
+            and any(
+                isinstance(child, ast.Call)
+                and isinstance(child.func, ast.Attribute)
+                and child.func.attr == "commit"
+                for stmt in node.body for child in ast.walk(stmt))
+            for node in ast.walk(copy_fn))
+        self.assertTrue(guarded_batch_commit)
+
+        run_fn = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "run")
+        copy_loop = next(
+            i for i, node in enumerate(run_fn.body)
+            if isinstance(node, ast.For)
+            and any(
+                isinstance(child, ast.Call)
+                and isinstance(child.func, ast.Attribute)
+                and child.func.attr == "copy_table"
+                for stmt in node.body for child in ast.walk(stmt)))
+        final_commit = next(
+            i for i, node in enumerate(run_fn.body)
+            if isinstance(node, ast.If)
+            and ast.unparse(node.test) == "self.args.truncate"
+            and any(
+                isinstance(child, ast.Call)
+                and isinstance(child.func, ast.Attribute)
+                and child.func.attr == "commit"
+                for stmt in node.body for child in ast.walk(stmt)))
+        self.assertGreater(final_commit, copy_loop)
+
 
 if __name__ == "__main__":
     unittest.main()
