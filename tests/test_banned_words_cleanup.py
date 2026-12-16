@@ -130,6 +130,7 @@ class BannedWordsCleanupTests(unittest.TestCase):
         for message in (
             "بلاغ: استغلال،طفل هنا",
             "بلاغ: استغلال؛طفل هنا",
+            "بلاغ: استغلال·طفل هنا",
         ):
             with self.subTest(message=message):
                 self.assertTrue(
