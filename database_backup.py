@@ -113,6 +113,37 @@ _GZIP_CHUNK_SIZE = 65536
 _SUBPROCESS_TIMEOUT_SECONDS = 900.0
 
 
+def _decompress_gzip_limited(source: Path) -> Path:
+    """Expand gzip to a private temporary file with a hard output-size limit."""
+    fd, name = tempfile.mkstemp(prefix="relax_restore_", suffix=".bin")
+    target = Path(name)
+    total = 0
+    try:
+        with os.fdopen(fd, "wb") as output, gzip.open(source, "rb") as compressed:
+            while True:
+                chunk = compressed.read(_GZIP_CHUNK_SIZE)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > _MAX_DECOMPRESSED_BYTES:
+                    raise ValueError(
+                        "gzip restore exceeds the maximum expanded size "
+                        f"({_MAX_DECOMPRESSED_BYTES} bytes)")
+                output.write(chunk)
+        return target
+    except BaseException:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("تعذر حذف ملف gzip المؤقت بعد فشل التفريغ: %s",
+                           target)
+        raise
+
+
 async def _communicate_process(process, timeout=_SUBPROCESS_TIMEOUT_SECONDS):
     """Bound subprocess lifetime and always reap it after timeout/cancellation."""
     communicate_task = asyncio.create_task(process.communicate())
@@ -483,46 +514,18 @@ class BackupMixin:
                         )
                         return False
 
-            # 🆕 FIX-B2/B5/B6: decompress في thread + فحص حجم
+            # Decompress in a worker thread and enforce the limit against
+            # actual expanded bytes, not the compressed input size. Always use
+            # a unique temporary path; never trust/reuse a stale sibling file.
             decompressed_temp: Optional[Path] = None
             if backup_path.suffix == ".gz" and decompress:
-                decompressed_path = backup_path.with_suffix("")
-                if not decompressed_path.exists():
-                    # 🆕 FIX-B5: فحص الحجم المتوقع تقريباً قبل التفريغ
-                    # (gzip عادةً يضغط بنسبة 3-10× — نتحقق من الحد)
-                    try:
-                        gz_size = backup_path.stat().st_size
-                        # if gz > 2GB, likely decompressed too big.
-                        if gz_size > _MAX_DECOMPRESSED_BYTES:
-                            logger.error(
-                                f"❌ ملف gz كبير جداً "
-                                f"({gz_size / (1024**3):.2f}GB) — "
-                                f"رفض التفريغ لتفادي OOM"
-                            )
-                            return False
-                    except Exception as _sz_e:
-                        logger.debug(
-                            f"restore: فحص حجم gz فشل: {_sz_e}"
-                        )
-
-                    # 🆕 FIX-B2: التفريغ في thread منفصل
-                    def _decompress() -> None:
-                        with gzip.open(backup_path, "rb") as f_in:
-                            with open(decompressed_path, "wb") as f_out:
-                                shutil.copyfileobj(
-                                    f_in, f_out,
-                                    length=_GZIP_CHUNK_SIZE,
-                                )
-
-                    try:
-                        await asyncio.to_thread(_decompress)
-                        decompressed_temp = decompressed_path
-                    except Exception as _dc_e:
-                        logger.error(
-                            f"❌ فشل تفريغ gz: {_dc_e}"
-                        )
-                        return False
-                backup_path = decompressed_path
+                try:
+                    decompressed_temp = await asyncio.to_thread(
+                        _decompress_gzip_limited, backup_path)
+                    backup_path = decompressed_temp
+                except Exception as _dc_e:
+                    logger.error("❌ فشل تفريغ gz: %s", _dc_e)
+                    return False
 
             if self.USE_POSTGRES:
                 pg_restore_path = await self._find_pg_tool("pg_restore")
