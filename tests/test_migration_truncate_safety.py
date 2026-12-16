@@ -10,7 +10,7 @@ SOURCE = (Path(__file__).resolve().parents[1]
 
 def _load_sql_builder():
     tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
-    wanted = {"q", "build_truncate_sql"}
+    wanted = {"q", "build_truncate_sql", "build_drop_sql"}
     nodes = [
         node for node in tree.body
         if isinstance(node, ast.FunctionDef) and node.name in wanted
@@ -19,13 +19,13 @@ def _load_sql_builder():
     namespace = {"re": re}
     exec(compile(ast.Module(body=nodes, type_ignores=[]),
                  str(SOURCE), "exec"), namespace)
-    return namespace["build_truncate_sql"]
+    return namespace["build_truncate_sql"], namespace["build_drop_sql"]
 
 
 class MigrationTruncateSafetyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.build_sql = staticmethod(_load_sql_builder())
+        cls.build_sql, cls.build_drop_sql = _load_sql_builder()\n        cls.build_sql = staticmethod(cls.build_sql)\n        cls.build_drop_sql = staticmethod(cls.build_drop_sql)
 
     def test_truncate_is_limited_to_selected_tables_without_cascade(self):
         sql = self.build_sql(["users", "posts"])
@@ -39,6 +39,32 @@ class MigrationTruncateSafetyTests(unittest.TestCase):
 
     def test_empty_selection_does_not_issue_truncate(self):
         self.assertIsNone(self.build_sql([]))
+
+    def test_drop_is_non_cascading_and_limited_to_named_tables(self):
+        sql = self.build_drop_sql(["users", "posts", "users"])
+        self.assertEqual(sql, "DROP TABLE IF EXISTS users, posts;")
+        self.assertNotIn("CASCADE", sql.upper())
+
+    def test_drop_quotes_identifiers_and_empty_selection_is_noop(self):
+        self.assertEqual(
+            self.build_drop_sql(["user data", 'odd"name']),
+            'DROP TABLE IF EXISTS "user data", "odd""name";')
+        self.assertIsNone(self.build_drop_sql([]))
+
+    def test_create_tables_uses_single_non_cascading_drop_statement(self):
+        tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
+        method = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "create_tables")
+        calls = [
+            ast.unparse(node)
+            for node in ast.walk(method)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "build_drop_sql"
+        ]
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn("CASCADE", ast.unparse(method).upper())
 
     def test_truncate_and_copy_commit_only_after_all_batches(self):
         tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
