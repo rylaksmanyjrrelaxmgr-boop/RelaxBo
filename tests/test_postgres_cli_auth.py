@@ -1,6 +1,8 @@
-import os
+import asyncio
 import stat
 import unittest
+
+from database_backup import _communicate_process
 
 from postgres_cli import prepare_pg_cli_auth, remove_pgpass_file
 
@@ -29,6 +31,33 @@ class PostgreSQLCliAuthTests(unittest.TestCase):
         self.assertEqual(safe_dsn, dsn)
         self.assertIsNone(env)
         self.assertIsNone(path)
+
+
+    def test_backup_subprocess_is_killed_and_reaped_on_timeout(self):
+        class SlowProcess:
+            def __init__(self):
+                self.returncode = None
+                self.killed = False
+                self.finished = False
+
+            async def communicate(self):
+                await asyncio.sleep(0.02)
+                self.finished = True
+                return b"", b""
+
+            def kill(self):
+                self.killed = True
+                self.returncode = -9
+
+            async def wait(self):
+                self.finished = True
+                return self.returncode
+
+        process = SlowProcess()
+        with self.assertRaises(asyncio.TimeoutError):
+            asyncio.run(_communicate_process(process, timeout=0.001))
+        self.assertTrue(process.killed)
+        self.assertTrue(process.finished)
 
     def test_keyword_dsn_with_inline_password_is_rejected(self):
         with self.assertRaises(ValueError):
