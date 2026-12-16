@@ -3892,8 +3892,8 @@ class CallbackHandlers:
                         "اتصالات قاعدة البيانات.")
                     return
                 try:
-                    await close_fn()
-                    db_closed = True
+                    db_closed = True  # ensure finally attempts reconnect on close failure
+                    await close_fn(raise_on_error=True)
                 except Exception as _close_error:
                     logger.error(
                         "❌ تعذر إغلاق اتصالات قاعدة البيانات قبل الاستعادة: %s",
@@ -4990,8 +4990,8 @@ class CallbackHandlers:
                     close_fn = getattr(DB, 'close', None)
                     if not callable(close_fn):
                         raise RuntimeError("لا تتوفر دالة إغلاق اتصالات قاعدة البيانات")
-                    await close_fn()
-                    db_closed = True
+                    db_closed = True  # reconnect even if strict close reports an error
+                    await close_fn(raise_on_error=True)
                     # Snapshot only after SQLite connections are closed so
                     # committed WAL data is not omitted from the safety copy.
                     shutil.copy2(PATHS.DB, pre_restore)
