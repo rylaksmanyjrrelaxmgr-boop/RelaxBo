@@ -309,6 +309,14 @@ class BackupMixin:
                         except OSError:
                             pass
                         return False
+                    except asyncio.CancelledError:
+                        # The helper kills and reaps pg_dump; never leave its
+                        # partial output where it could be mistaken for a backup.
+                        try:
+                            backup_file.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        raise
 
                     if process.returncode != 0:
                         logger.error("❌ pg_dump فشل: %s",
@@ -404,6 +412,14 @@ class BackupMixin:
                         except OSError:
                             pass
                         return False
+                    except asyncio.CancelledError:
+                        # Cancellation kills/reaps mysqldump in the helper;
+                        # remove any partial output before propagating it.
+                        try:
+                            backup_file.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        raise
 
                     if process.returncode != 0:
                         logger.error(
