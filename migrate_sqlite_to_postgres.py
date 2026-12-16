@@ -96,6 +96,14 @@ def build_truncate_sql(table_names):
     return "TRUNCATE TABLE " + ", ".join(q(name) for name in names) + ";"
 
 
+def build_drop_sql(table_names):
+    """Drop only the named tables; external FK dependencies must fail safely."""
+    names = list(dict.fromkeys(table_names))
+    if not names:
+        return None
+    return "DROP TABLE IF EXISTS " + ", ".join(q(name) for name in names) + ";"
+
+
 def q(name: str) -> str:
     """توليد معرّف PostgreSQL آمن: صغير بدون أقواس إن أمكن."""
     if re.fullmatch(r"[a-z_][a-z0-9_]*", name or ""):
@@ -382,8 +390,11 @@ class Migrator:
     def create_tables(self):
         cur = self.dst.cursor()
         if self.args.drop:
-            for t in reversed(self.tables):
-                cur.execute("DROP TABLE IF EXISTS " + q(t.name) + " CASCADE;")
+            drop_sql = build_drop_sql(t.name for t in self.tables)
+            if drop_sql:
+                # One non-cascading statement is atomic: dependencies outside
+                # the selected source schema abort instead of being deleted.
+                cur.execute(drop_sql)
         for stmt in self.build_ddl():
             try:
                 cur.execute(stmt)
