@@ -3,8 +3,6 @@ name: RelaxBo CI
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [fix/logical-safety-audit-2026-12-16]
   workflow_dispatch:
 
 permissions:
