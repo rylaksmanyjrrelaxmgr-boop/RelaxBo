@@ -57,7 +57,7 @@ def patch(rel_path: str, replacements) -> None:
     for old, new in replacements:
         old_count = text.count(old)
         new_count = text.count(new)
-        if old_count == 1:
+        if old_count == 1 and new_count == 0:
             pending.append((old, new))
         elif old_count == 0 and new_count == 1:
             continue
