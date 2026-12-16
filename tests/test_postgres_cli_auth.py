@@ -39,6 +39,22 @@ class PostgreSQLCliAuthTests(unittest.TestCase):
         finally:
             remove_pgpass_file(path)
 
+    def test_ipv6_host_is_bracketed_in_pgpass(self):
+        dsn = "postgresql://bot:secret@[2001:db8::1]:5432/relax"
+        safe_dsn, env, path = prepare_pg_cli_auth(dsn)
+        try:
+            self.assertIn("@[2001:db8::1]:5432", safe_dsn)
+            self.assertEqual(
+                path.read_text(encoding="utf-8"),
+                "[2001:db8::1]:5432:relax:bot:secret" + chr(10))
+        finally:
+            remove_pgpass_file(path)
+
+    def test_newline_in_password_is_rejected(self):
+        with self.assertRaises(ValueError):
+            prepare_pg_cli_auth(
+                "postgresql://bot:bad%0Ainjected@db.example:5432/relax")
+
     def test_conflicting_uri_password_sources_are_rejected(self):
         with self.assertRaises(ValueError):
             prepare_pg_cli_auth(
