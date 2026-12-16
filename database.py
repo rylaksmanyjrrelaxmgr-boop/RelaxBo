@@ -5170,8 +5170,6 @@ class Database(
             logger.warning(f"⚠️ fetch existing plans: {e}")
         to_insert = [p for p in default_plans
                      if p["name"] not in existing_names]
-        to_update = [p for p in default_plans
-                     if p["name"] in existing_names]
         if to_insert:
             for p in to_insert:
                 try:
@@ -5227,16 +5225,13 @@ class Database(
                     logger.warning(
                         f"⚠️ insert plan {p['name']}: {pe}")
             logger.info(f"✅ عولج {len(to_insert)} باقة")
-        if to_update:
-            for p in to_update:
-                try:
-                    await self._execute_with_conn(
-                        conn,
-                        "UPDATE plans SET max_channels = ?, "
-                        "max_posts = ? WHERE name = ?",
-                        p["max_channels"], p["max_posts"], p["name"])
-                except Exception:
-                    pass
+        # Existing plans may have been customized by the owner/admin.
+        # Never overwrite their limits during startup; only insert missing defaults.
+        if existing_names:
+            logger.info(
+                "ℹ️ الحفاظ على إعدادات %d باقة موجودة دون تعديل",
+                len(existing_names),
+            )
 
     def _safety_check_mass_delete(
         self, kind: str, existing_count: int, to_delete_count: int,
