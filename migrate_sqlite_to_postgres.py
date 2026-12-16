@@ -88,6 +88,14 @@ def normalize_dsn(dsn: str, sslmode: str) -> str:
     return dsn
 
 
+def build_truncate_sql(table_names):
+    """Build a non-cascading TRUNCATE for exactly the selected tables."""
+    names = list(dict.fromkeys(table_names))
+    if not names:
+        return None
+    return "TRUNCATE TABLE " + ", ".join(q(name) for name in names) + ";"
+
+
 def q(name: str) -> str:
     """توليد معرّف PostgreSQL آمن: صغير بدون أقواس إن أمكن."""
     if re.fullmatch(r"[a-z_][a-z0-9_]*", name or ""):
@@ -624,11 +632,18 @@ class Migrator:
         if self.args.mode == "full":
             self.create_tables()
         elif self.args.truncate:
-            cur = self.dst.cursor()
-            for t in self.tables:
-                if self.pg_columns_of(t.name):
-                    cur.execute("TRUNCATE TABLE " + q(t.name) + " CASCADE;")
-            self.dst.commit()
+            # Truncate only the explicitly selected target tables. Never use
+            # CASCADE here: it can silently empty related tables outside
+            # --only/--skip selection. PostgreSQL will fail safely if an
+            # external FK dependency was not included in this selection.
+            existing = [
+                t.name for t in self.tables if self.pg_columns_of(t.name)
+            ]
+            truncate_sql = build_truncate_sql(existing)
+            if truncate_sql:
+                cur = self.dst.cursor()
+                cur.execute(truncate_sql)
+                self.dst.commit()
         for t in self.tables:
             self.copy_table(t)
         if self.args.mode == "full":
