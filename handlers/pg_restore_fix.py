@@ -705,7 +705,7 @@ async def _restore_plain_sql(sql_path: Path, dsn: str, env=None) -> dict:
         removed = 0
 
     cmd = [psql, dsn, "-X", "-v", "ON_ERROR_STOP=1",
-           "-f", str(target)]
+           "--single-transaction", "-f", str(target)]
     proc = await asyncio.create_subprocess_exec(
         *cmd, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE, env=env)
@@ -751,8 +751,9 @@ async def _restore_custom_dump(dump_path: Path, dsn: str, env=None) -> dict:
     if not pg_restore:
         return _err("pg_restore غير موجود — ثبّت postgresql-client",
                     mode="custom_dump")
-    cmd = [pg_restore, "--clean", "--if-exists", "--no-owner",
-           "--no-privileges", "--dbname", dsn, str(dump_path)]
+    cmd = [pg_restore, "--single-transaction", "--clean",
+           "--if-exists", "--no-owner", "--no-privileges",
+           "--dbname", dsn, str(dump_path)]
     proc = await asyncio.create_subprocess_exec(
         *cmd, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE, env=env)
