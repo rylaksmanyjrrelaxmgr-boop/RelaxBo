@@ -61,7 +61,72 @@ def _load_checker(banned_words, *, wait_for=None, executor=None):
     return namespace["_bwm_check_nonblocking"]
 
 
+_UTILS_SOURCE = (_REPO_ROOT / "utils.py").read_text(encoding="utf-8")
+_UTILS_TREE = ast.parse(_UTILS_SOURCE)
+_CACHE_FUNCTIONS = [
+    node for node in _UTILS_TREE.body
+    if isinstance(node, ast.AsyncFunctionDef)
+    and node.name in {"_get_global_words_cached", "get_banned_words_cached"}
+]
+
+
+def _load_cache_reader(db, *, cache_enabled=True):
+    lock = asyncio.Lock()
+    namespace = {
+        "asyncio": asyncio,
+        "time": __import__("time"),
+        "List": List,
+        "logger": _Logger(),
+        "DB": db,
+        "_ENABLE_BANNED_WORDS_CACHE": cache_enabled,
+        "_BANNED_WORDS_CACHE_TTL": 60,
+        "_GLOBAL_WORDS_TTL": 1800,
+        "_banned_words_cache": {},
+        "_banned_words_cache_time": {},
+        "_global_words_cache": [],
+        "_global_words_loaded_at": 0.0,
+        "_global_words_lock": asyncio.Lock(),
+        "_get_or_create_banned_words_lock": lambda _chat_id: _resolved_lock(lock),
+        "_normalize_word": lambda word: word.strip().lower() if isinstance(word, str) and word.strip() else None,
+    }
+    module = ast.Module(body=_CACHE_FUNCTIONS, type_ignores=[])
+    exec(
+        compile(ast.fix_missing_locations(module), "<banned-word-cache-test>", "exec"),
+        namespace,
+    )
+    return namespace
+
+
+async def _resolved_lock(lock):
+    return lock
+
+
 class BannedWordFallbackOnUnavailableTests(unittest.IsolatedAsyncioTestCase):
+    async def test_strict_local_cache_fetch_propagates_database_errors(self):
+        class BrokenDB:
+            async def get_banned_words(self, _chat_id):
+                raise RuntimeError("database unavailable")
+
+        namespace = _load_cache_reader(BrokenDB())
+        fetch_words = namespace["get_banned_words_cached"]
+        with self.assertRaisesRegex(RuntimeError, "database unavailable"):
+            await fetch_words(123, raise_on_error=True)
+        self.assertEqual(await fetch_words(123), [])
+
+    async def test_strict_global_cache_fetch_propagates_database_errors(self):
+        class PartiallyBrokenDB:
+            async def get_banned_words(self, chat_id):
+                if chat_id == -1:
+                    raise RuntimeError("global database unavailable")
+                return []
+
+        namespace = _load_cache_reader(PartiallyBrokenDB())
+        fetch_words = namespace["get_banned_words_cached"]
+        with self.assertRaisesRegex(RuntimeError, "global database unavailable"):
+            await fetch_words(123, raise_on_error=True)
+        # Existing callers retain the legacy non-raising behavior by default.
+        self.assertEqual(await fetch_words(123), [])
+
     async def test_empty_word_list_is_a_completed_no_match(self):
         async def get_words(_chat_id, *, raise_on_error=False):
             return []
