@@ -51,8 +51,12 @@ def _compile_actual_caller_branch(namespace):
 
 
 class BannedWordCallerFallbackFlowTests(unittest.IsolatedAsyncioTestCase):
-    def _namespace(self, primary_result, words):
+    def _namespace(self, primary_result, words, *, wait_for=None):
         calls = {"fetch_words": 0}
+        asyncio_api = SimpleNamespace(
+            wait_for=wait_for or asyncio.wait_for,
+            TimeoutError=asyncio.TimeoutError,
+        )
 
         async def primary_check(*args):
             return primary_result
@@ -66,7 +70,7 @@ class BannedWordCallerFallbackFlowTests(unittest.IsolatedAsyncioTestCase):
 
         _MessageHandlers.deleted = False
         namespace = {
-            "asyncio": asyncio,
+            "asyncio": asyncio_api,
             "logger": _Logger(),
             "_banned_words_enabled": True,
             "_HAS_BWM": True,
@@ -101,6 +105,25 @@ class BannedWordCallerFallbackFlowTests(unittest.IsolatedAsyncioTestCase):
 
         await run_branch()
 
+        self.assertEqual(calls["fetch_words"], 0)
+        self.assertFalse(_MessageHandlers.deleted)
+
+    async def test_fallback_cache_timeout_does_not_block_message_handler(self):
+        timeouts = []
+
+        async def timeout_wait(awaitable, timeout):
+            timeouts.append(timeout)
+            awaitable.close()
+            raise asyncio.TimeoutError()
+
+        namespace, calls = self._namespace(
+            None, ["blocked"], wait_for=timeout_wait
+        )
+        run_branch = _compile_actual_caller_branch(namespace)
+
+        await run_branch()
+
+        self.assertEqual(timeouts, [1.5])
         self.assertEqual(calls["fetch_words"], 0)
         self.assertFalse(_MessageHandlers.deleted)
 
