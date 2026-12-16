@@ -4983,6 +4983,7 @@ class CallbackHandlers:
                         await _trans('restore_mysql_unsupported',
                                      lang, "⚠️"),
                         bot=context.bot); return
+                db_closed = False
                 try:
                     pre_restore = (PATHS.BACKUPS
                         / f"pre_restore_"
