@@ -63,6 +63,17 @@ def prepare_pg_cli_auth(dsn: str):
     port = str(parsed.port or "*")
     database = unquote(parsed.path.lstrip("/")) or "*"
 
+    # PGPASSFILE is line-oriented: unlike ':' and '\\', CR/LF cannot
+    # be safely escaped and could inject additional credential records.
+    fields = (host, port, database, username, password)
+    if any(any(ch in value for ch in ("\r", "\n", "\x00"))
+           for value in fields):
+        raise ValueError("PostgreSQL credentials contain unsupported control characters")
+
+    # libpq expects IPv6 literals in pgpass host fields to be bracketed.
+    pgpass_host = (f"[{host}]" if ":" in host and not host.startswith("[")
+                   else host)
+
     def esc(value: str) -> str:
         return _pgpass_escape(value)
 
@@ -71,7 +82,7 @@ def prepare_pg_cli_auth(dsn: str):
     try:
         os.fchmod(fd, 0o600)
         line = ":".join(esc(v) for v in
-                        (host, port, database, username, password)) + "\n"
+                        (pgpass_host, port, database, username, password)) + "\n"
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(line)
 
