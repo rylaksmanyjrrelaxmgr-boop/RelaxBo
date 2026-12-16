@@ -5225,6 +5225,33 @@ class Database(
                     logger.warning(
                         f"⚠️ insert plan {p['name']}: {pe}")
             logger.info(f"✅ عولج {len(to_insert)} باقة")
+        # Migrate only the legacy default trial plan. Keep owner-defined
+        # durations and descriptions unchanged.
+        trial_plan = next(
+            (p for p in default_plans if p["name"] == "تجربة" and p["price"] == 0),
+            None,
+        )
+        if trial_plan is not None:
+            try:
+                await self._execute_with_conn(
+                    conn,
+                    "UPDATE plans SET duration_days = ? "
+                    "WHERE name = ? AND price = 0 AND duration_days = 30",
+                    trial_plan["duration_days"], trial_plan["name"],
+                )
+                await self._execute_with_conn(
+                    conn,
+                    "UPDATE plans SET description = ? "
+                    "WHERE name = ? AND price = 0 AND description = ?",
+                    trial_plan["description"], trial_plan["name"],
+                    "تجربة مجانية 30 يوم",
+                )
+            except Exception as migration_error:
+                logger.warning(
+                    "⚠️ تعذر ترحيل باقة التجربة القديمة: %s",
+                    migration_error,
+                )
+
         # Existing plans may have been customized by the owner/admin.
         # Never overwrite their limits during startup; only insert missing defaults.
         if existing_names:
