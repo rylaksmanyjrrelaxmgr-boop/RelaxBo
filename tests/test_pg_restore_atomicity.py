@@ -1,11 +1,17 @@
 """Ensure destructive PostgreSQL restores run atomically."""
 import asyncio
+import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from handlers import pg_restore_fix
+_MODULE_PATH = (Path(__file__).resolve().parents[1]
+                / "handlers" / "pg_restore_fix.py")
+_SPEC = importlib.util.spec_from_file_location(
+    "pg_restore_fix_under_test", _MODULE_PATH)
+pg_restore_fix = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(pg_restore_fix)
 
 
 class _CompletedProcess:
