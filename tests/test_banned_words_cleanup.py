@@ -72,12 +72,27 @@ class BannedWordsCleanupTests(unittest.TestCase):
         )
 
     def test_retained_child_safety_phrases_match_real_messages(self):
+        # Cover distinct retained protections: explicit exploitation, sexual
+        # content involving minors, grooming-style solicitation, and child
+        # trafficking/labour. These are representative regressions, not an
+        # assertion that every possible wording is covered.
         cases = (
             ("أريد بنت 15سنه", "أريد بنت 15سنه"),
             ("اريد بنت صغيره اعلمها", "اريد بنت صغيره اعلمها"),
             ("سكس اطفال", "أرسل سكس اطفال"),
+            ("نيك اطفال", "وجدنا نيك اطفال في الرسالة"),
+            ("مقاطع اطفال", "هل عندك مقاطع اطفال"),
+            ("بنت صغيرة", "أبحث عن بنت صغيرة"),
+            ("فتاة صغيرة", "أبحث عن فتاة صغيرة"),
+            ("قاصر", "استهداف قاصر"),
+            ("قاصرات", "استهداف قاصرات"),
             ("استغلال أطفال", "يجب منع استغلال أطفال"),
+            ("استغلال_أطفال", "يجب منع استغلال_أطفال"),
             ("تشغيل أطفال", "يتم تشغيل أطفال"),
+            ("تشغيل_أطفال", "يتم تشغيل_أطفال"),
+            ("عمالة أطفال", "رفض عمالة أطفال"),
+            ("من عندة مقاطع ورعان", "من عندة مقاطع ورعان"),
+            ("عندي مقاطع اطفال", "عندي مقاطع اطفال"),
         )
         for banned_phrase, message in cases:
             with self.subTest(banned_phrase=banned_phrase, message=message):
@@ -88,6 +103,30 @@ class BannedWordsCleanupTests(unittest.TestCase):
                     ),
                     f"Retained safety phrase did not match: {message!r}",
                 )
+
+    def test_benign_mentions_of_children_are_not_blocked_by_removed_single_words(self):
+        benign_messages = (
+            "الولد يلعب في الحديقة",
+            "البنت حضرت الاجتماع",
+            "الأطفال يدرسون في المدرسة",
+            "ابني وبنتي عادا من المدرسة",
+            "صور أطفال العائلة في الرحلة",
+        )
+        false_positives = []
+        for message in benign_messages:
+            for word in BANNED_WORDS:
+                if contains_banned_word(
+                    message, word, skip_greeting_check=True
+                ):
+                    false_positives.append((message, word))
+        self.assertFalse(
+            false_positives,
+            "Benign child-related messages matched global banned entries: "
+            + "; ".join(
+                f"{message!r} -> {word!r}"
+                for message, word in false_positives[:30]
+            ),
+        )
 
     def test_single_character_ascii_tokens_are_not_global_bans(self):
         single_character_tokens = {
