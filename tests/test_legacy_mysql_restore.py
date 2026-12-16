@@ -54,6 +54,47 @@ class LegacyMySQLRestoreTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(observed["stdin"])
             self.assertFalse(Path(observed["credentials_path"]).exists())
 
+    async def test_legacy_postgres_restore_sanitizes_dsn_and_uses_transaction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dump = Path(directory) / "backup.dump"
+            dump.write_bytes(b"custom-format-dump")
+
+            backup = _DummyBackup.__new__(_DummyBackup)
+            backup.USE_POSTGRES = True
+            backup.USE_MYSQL = False
+            backup.DATABASE_URL = "postgresql://restore-user:supersecret@db/relax"
+
+            observed = {}
+            pgpass = Path(directory) / "pgpass"
+
+            async def fake_create(*args, **kwargs):
+                observed["argv"] = args
+                observed["env"] = kwargs.get("env")
+                return type("Process", (), {"returncode": 0})()
+
+            with patch.object(
+                database_backup, "prepare_pg_cli_auth",
+                return_value=("postgresql://restore-user@db/relax",
+                              {"PGPASSFILE": str(pgpass)}, pgpass)
+            ) as prepare, patch.object(
+                database_backup, "remove_pgpass_file"
+            ) as cleanup, patch.object(
+                database_backup.asyncio, "create_subprocess_exec",
+                new=AsyncMock(side_effect=fake_create)
+            ), patch.object(
+                database_backup, "_communicate_process",
+                new=AsyncMock(return_value=(b"", b""))
+            ):
+                self.assertTrue(await backup.restore_database(dump, decompress=False))
+
+            argv_text = " ".join(str(value) for value in observed["argv"])
+            self.assertNotIn("supersecret", argv_text)
+            self.assertIn("--single-transaction", observed["argv"])
+            self.assertIn("postgresql://restore-user@db/relax", observed["argv"])
+            self.assertEqual(observed["env"], {"PGPASSFILE": str(pgpass)})
+            prepare.assert_called_once_with(backup.DATABASE_URL)
+            cleanup.assert_called_once_with(pgpass)
+
 
 if __name__ == "__main__":
     unittest.main()
