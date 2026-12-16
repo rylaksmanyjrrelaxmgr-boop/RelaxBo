@@ -3839,7 +3839,7 @@ class CallbackHandlers:
             (TRUNCATE + نسخ + إصلاح sequences + تحقق أعداد الصفوف).
           - pg_dump نصي / مضغوط (.dump/.sql/.gz) → psql -f.
           - pg_dump بصيغة custom (PGDMP) → pg_restore.
-        الترتيب: نسخة أمان (best-effort) → إغلاق اتصالات البوت →
+        الترتيب: نسخة أمان إلزامية → إغلاق اتصالات البوت →
         الاستعادة → إعادة الاتصال (إياً كانت النتيجة) → التقرير.
         '''
         if _PG_RESTORE_LOCK.locked():
