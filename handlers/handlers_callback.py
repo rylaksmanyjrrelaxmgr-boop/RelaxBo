@@ -24,7 +24,7 @@ handlers_callback.py - معالج الأزرار (v9.7.32-BOT-KICKED-CLEANUP)
     - _handle_buy_subscription: شرط AND price > 0.
 =====================================================================
 """
-import asyncio, importlib, logging, json, time, shutil, os, re
+import asyncio, importlib, logging, json, time, shutil, os, re, gzip
 import html as _html, sys, inspect
 from datetime import timedelta, datetime, timezone
 from pathlib import Path
@@ -5004,9 +5004,44 @@ class CallbackHandlers:
                         f".{PATHS.DB.name}.restore_"
                         f"{TimeUtils.mecca_now().strftime('%Y%m%d_%H%M%S_%f')}.tmp")
                     try:
-                        shutil.copy2(backup_file, _staged_db)
-                        if not _staged_db.is_file() or _staged_db.stat().st_size <= 0:
-                            raise RuntimeError("ملف الاستعادة المؤقت غير صالح")
+                        def _stage_and_validate_sqlite_backup():
+                            if backup_file.suffix.lower() == ".gz":
+                                max_bytes = 2 * 1024 ** 3
+                                total = 0
+                                with gzip.open(backup_file, "rb") as src, \\
+                                        open(_staged_db, "wb") as dst:
+                                    while True:
+                                        chunk = src.read(1024 * 1024)
+                                        if not chunk:
+                                            break
+                                        total += len(chunk)
+                                        if total > max_bytes:
+                                            raise RuntimeError(
+                                                "حجم قاعدة البيانات بعد فك الضغط يتجاوز الحد المسموح")
+                                        dst.write(chunk)
+                            else:
+                                shutil.copy2(backup_file, _staged_db)
+
+                            if (not _staged_db.is_file() or
+                                    _staged_db.stat().st_size <= 0):
+                                raise RuntimeError(
+                                    "ملف الاستعادة المؤقت غير صالح")
+
+                            import sqlite3
+                            _check_conn = sqlite3.connect(
+                                f"file:{_staged_db}?mode=ro",
+                                uri=True, timeout=5)
+                            try:
+                                _check = _check_conn.execute(
+                                    "PRAGMA quick_check").fetchone()
+                                if not _check or _check[0] != "ok":
+                                    raise RuntimeError(
+                                        "فشل فحص سلامة نسخة SQLite")
+                            finally:
+                                _check_conn.close()
+
+                        await asyncio.to_thread(
+                            _stage_and_validate_sqlite_backup)
                         os.replace(_staged_db, PATHS.DB)
                     finally:
                         try:
