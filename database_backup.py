@@ -503,17 +503,12 @@ class BackupMixin:
                 if gz_path.exists():
                     backup_path = gz_path
                 else:
-                    parent = backup_path.parent
-                    base = backup_path.stem
-                    possible = list(parent.glob(f"{base}*"))
-                    if possible:
-                        backup_path = possible[0]
-                    else:
-                        logger.error(
-                            f"❌ ملف النسخ الاحتياطي غير موجود: "
-                            f"{backup_path}"
-                        )
-                        return False
+                    # Never guess a backup by a broad filename prefix: that
+                    # can silently restore an older/unrelated sibling file.
+                    logger.error(
+                        "❌ ملف النسخ الاحتياطي غير موجود: %s",
+                        backup_path)
+                    return False
 
             # Decompress in a worker thread and enforce the limit against
             # actual expanded bytes, not the compressed input size. Always use
