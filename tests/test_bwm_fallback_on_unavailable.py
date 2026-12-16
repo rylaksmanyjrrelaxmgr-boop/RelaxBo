@@ -63,28 +63,28 @@ def _load_checker(banned_words, *, wait_for=None, executor=None):
 
 class BannedWordFallbackOnUnavailableTests(unittest.IsolatedAsyncioTestCase):
     async def test_empty_word_list_is_a_completed_no_match(self):
-        async def get_words(_chat_id):
+        async def get_words(_chat_id, *, raise_on_error=False):
             return []
 
         checker = _load_checker(get_words)
         self.assertEqual(await checker("ordinary message", 123), "")
 
     async def test_cache_timeout_is_reported_as_unavailable(self):
-        async def get_words(_chat_id):
+        async def get_words(_chat_id, *, raise_on_error=False):
             raise asyncio.TimeoutError()
 
         checker = _load_checker(get_words)
         self.assertIsNone(await checker("ordinary message", 123))
 
     async def test_completed_scan_without_match_is_not_unavailable(self):
-        async def get_words(_chat_id):
+        async def get_words(_chat_id, *, raise_on_error=False):
             return ["blocked"]
 
         checker = _load_checker(get_words)
         self.assertEqual(await checker("ordinary message", 123), "")
 
     async def test_completed_scan_returns_the_matching_word(self):
-        async def get_words(_chat_id):
+        async def get_words(_chat_id, *, raise_on_error=False):
             return ["blocked"]
 
         checker = _load_checker(get_words)
@@ -92,7 +92,7 @@ class BannedWordFallbackOnUnavailableTests(unittest.IsolatedAsyncioTestCase):
 
 
     async def test_executor_timeout_is_reported_as_unavailable(self):
-        async def get_words(_chat_id):
+        async def get_words(_chat_id, *, raise_on_error=False):
             return ["blocked"]
 
         async def timeout_executor_wait(awaitable, timeout):
@@ -107,7 +107,7 @@ class BannedWordFallbackOnUnavailableTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await checker("ordinary message", 123))
 
     async def test_executor_error_is_reported_as_unavailable(self):
-        async def get_words(_chat_id):
+        async def get_words(_chat_id, *, raise_on_error=False):
             return ["blocked"]
 
         class BrokenExecutor:
@@ -116,6 +116,39 @@ class BannedWordFallbackOnUnavailableTests(unittest.IsolatedAsyncioTestCase):
 
         checker = _load_checker(get_words, executor=BrokenExecutor())
         self.assertIsNone(await checker("ordinary message", 123))
+
+    async def test_cache_fetch_is_requested_in_strict_mode(self):
+        calls = []
+
+        async def get_words(_chat_id, *, raise_on_error=False):
+            calls.append(raise_on_error)
+            raise RuntimeError("database temporarily unavailable")
+
+        checker = _load_checker(get_words)
+        self.assertIsNone(await checker("ordinary message", 123))
+        self.assertEqual(calls, [True])
+
+    def test_primary_and_legacy_fetches_request_strict_cache_errors(self):
+        tree = ast.parse(_SOURCE)
+        calls = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "get_banned_words_cached"
+        ]
+        strict_calls = [
+            node for node in calls
+            if any(
+                keyword.arg == "raise_on_error"
+                and isinstance(keyword.value, ast.Constant)
+                and keyword.value.value is True
+                for keyword in node.keywords
+            )
+        ]
+        self.assertGreaterEqual(
+            len(strict_calls), 2,
+            "Both primary scan and legacy retry must distinguish DB errors from an empty list.",
+        )
 
     def test_caller_only_marks_non_none_results_as_handled(self):
         tree = ast.parse(_SOURCE)
