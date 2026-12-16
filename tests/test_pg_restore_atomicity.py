@@ -77,6 +77,31 @@ class PostgreSQLRestoreAtomicityTests(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_gzip_restore_enforces_expanded_size_limit_and_cleans_temp(self):
+        import gzip
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "large.sql.gz"
+            with gzip.open(source, "wb") as handle:
+                handle.write(b"x" * 128)
+
+            created = {}
+            real_mkstemp = tempfile.mkstemp
+
+            def tracked_mkstemp(*args, **kwargs):
+                fd, name = real_mkstemp(*args, **kwargs)
+                created["path"] = Path(name)
+                return fd, name
+
+            with patch.object(pg_restore_fix, "_MAX_DECOMPRESSED_BYTES", 32), \
+                 patch.object(pg_restore_fix.tempfile, "mkstemp",
+                              side_effect=tracked_mkstemp):
+                with self.assertRaises(ValueError):
+                    pg_restore_fix._gunzip(source)
+
+            self.assertIn("path", created)
+            self.assertFalse(created["path"].exists())
+
     def test_custom_dump_restore_uses_single_transaction(self):
         async def run():
             captured = {}
