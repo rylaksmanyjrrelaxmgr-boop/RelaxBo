@@ -18,6 +18,13 @@ class RestoreStateGuardTests(unittest.TestCase):
             state_init, first_try,
             "db_closed must be initialized before operations that can fail")
 
+    def test_compressed_sqlite_backups_are_selectable_for_restore(self):
+        source = (Path(__file__).resolve().parents[1]
+                  / "handlers" / "handlers_callback.py").read_text(
+                      encoding="utf-8")
+        self.assertIn('"backup_*.db.gz"', source)
+        self.assertIn('db\\\\.gz', source)
+
     def test_postgres_restore_verifies_rows_inside_transaction_without_cascade(self):
         source = (Path(__file__).resolve().parents[1]
                   / "handlers" / "pg_restore_fix.py").read_text(
