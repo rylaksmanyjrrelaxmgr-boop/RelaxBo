@@ -4923,18 +4923,47 @@ class CallbackHandlers:
             if data in (CB.ADMIN_RESTORE, CB.ADMIN_RESTORE_SEL):
                 await CallbackHandlers._show_restore_backups(
                     update, context, query, user_id, lang); return
-            if data.startswith("admin_restore_file:"):
+            if (data.startswith("admin_restore_file:") or
+                    data.startswith("admin_restore_confirm:")):
+                _is_restore_confirmation = data.startswith(
+                    "admin_restore_confirm:")
                 fname = data.split(":", 1)[1]
+                # Callback payloads are user-controlled input. Restrict the
+                # name to generated backup files and keep Telegram callback
+                # data below its 64-byte limit.
+                if (not fname or len(fname) > 40 or
+                        not re.fullmatch(
+                            r"backup_[A-Za-z0-9_.-]+\\.(?:db|dump|dump\\.gz|sql|sql\\.gz)",
+                            fname)):
+                    await safe_edit(query, "❌ اسم النسخة غير صالح.",
+                                    bot=context.bot); return
                 backup_file = PATHS.BACKUPS / fname
                 try:
-                    resolved = backup_file.resolve(strict=False)
-                    base = PATHS.BACKUPS.resolve(strict=False)
+                    resolved = backup_file.resolve(strict=True)
+                    base = PATHS.BACKUPS.resolve(strict=True)
                 except OSError:
-                    await safe_edit(query, "❌",
+                    await safe_edit(query, "❌ النسخة غير موجودة.",
                                     bot=context.bot); return
-                if resolved.parent != base or not backup_file.exists():
-                    await safe_edit(query, "❌",
+                if (resolved.parent != base or not resolved.is_file() or
+                        resolved.stat().st_size <= 0):
+                    await safe_edit(query, "❌ ملف النسخة غير صالح.",
                                     bot=context.bot); return
+                if not _is_restore_confirmation:
+                    _confirm_text = (
+                        "⚠️ <b>تأكيد استعادة قاعدة البيانات</b>\\n\\n"
+                        f"النسخة: <code>{_html.escape(fname)}</code>\\n"
+                        "قد تستبدل هذه العملية البيانات الحالية. "
+                        "تأكد من اختيار النسخة الصحيحة قبل المتابعة.")
+                    _confirm_kb = InlineKeyboardMarkup([
+                        [InlineKeyboardButton(
+                            "⚠️ نعم، تأكيد الاستعادة",
+                            callback_data=f"admin_restore_confirm:{fname}")],
+                        [InlineKeyboardButton(
+                            "إلغاء", callback_data=CB.ADMIN_RESTORE)]])
+                    await safe_edit(
+                        query, _confirm_text, reply_markup=_confirm_kb,
+                        parse_mode="HTML", bot=context.bot)
+                    return
                 try: _db_type = getattr(DB, "DB_TYPE", "sqlite")
                 except Exception: _db_type = "sqlite"
                 if _db_type == "postgres":
@@ -4959,12 +4988,13 @@ class CallbackHandlers:
                         / f"pre_restore_"
                           f"{TimeUtils.mecca_now().strftime('%Y%m%d_%H%M%S_%f')}.db")
                     shutil.copy2(PATHS.DB, pre_restore)
-                    db_closed = False
-                    try:
-                        close_fn = getattr(DB, 'close', None)
-                        if callable(close_fn):
-                            await close_fn(); db_closed = True
-                    except Exception: pass
+                    if not pre_restore.is_file() or pre_restore.stat().st_size <= 0:
+                        raise RuntimeError("تعذر التحقق من نسخة الأمان الحالية")
+                    close_fn = getattr(DB, 'close', None)
+                    if not callable(close_fn):
+                        raise RuntimeError("لا تتوفر دالة إغلاق اتصالات قاعدة البيانات")
+                    await close_fn()
+                    db_closed = True
                     shutil.copy2(backup_file, PATHS.DB)
                     if db_closed:
                         reconnected = False
