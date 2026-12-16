@@ -4379,6 +4379,7 @@ class MessageHandlers:
         _stage_ms = (time.monotonic() - _stage_t0) * 1000
         if _stage_ms >= 500:
             logger.warning("⏱️ GROUP-STAGE settings_load=%.0fms | chat=%s", _stage_ms, chat_id)
+        _stage_t0 = time.monotonic()
         if not isinstance(settings, dict):
             settings = {}
 
