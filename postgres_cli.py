@@ -50,7 +50,7 @@ def prepare_pg_cli_auth(dsn: str):
     try:
         os.fchmod(fd, 0o600)
         line = ":".join(esc(v) for v in
-                        (host, port, database, username, password)) + "\\n"
+                        (host, port, database, username, password)) + "\n"
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(line)
 
