@@ -24,7 +24,7 @@ def _load_sql_builder():
 class MigrationTruncateSafetyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.build_sql = _load_sql_builder()
+        cls.build_sql = staticmethod(_load_sql_builder())
 
     def test_truncate_is_limited_to_selected_tables_without_cascade(self):
         sql = self.build_sql(["users", "posts"])
