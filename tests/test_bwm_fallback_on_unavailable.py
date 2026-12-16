@@ -1,0 +1,113 @@
+"""Regression tests for banned-word fallback when the async scan is unavailable."""
+
+import ast
+import asyncio
+import unittest
+from pathlib import Path
+from typing import List, Optional
+
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_SOURCE = (_REPO_ROOT / "handlers" / "handlers_message.py").read_text(
+    encoding="utf-8"
+)
+_TREE = ast.parse(_SOURCE)
+_FUNCTION = next(
+    node for node in _TREE.body
+    if isinstance(node, ast.AsyncFunctionDef)
+    and node.name == "_bwm_check_nonblocking"
+)
+
+
+class _Logger:
+    def debug(self, *args, **kwargs):
+        pass
+
+    def warning(self, *args, **kwargs):
+        pass
+
+
+def _load_checker(banned_words):
+    namespace = {
+        "asyncio": asyncio,
+        "Optional": Optional,
+        "List": List,
+        "logger": _Logger(),
+        "_HAS_BWM": True,
+        "_bwm_contains": object(),
+        "get_banned_words_cached": banned_words,
+        "_get_bwm_executor": lambda: None,
+        "_normalize_text": lambda value: value,
+        "_BWM_TATWEEL": chr(0x0640),
+        "_BWM_UNIFY_TABLE": str.maketrans({}),
+        "_BWM_SEP_SET": set(" -_.|/*+=~^"),
+        "_bwm_word_forms": lambda word: (
+            word.replace(chr(0x0640), ""),
+            word.replace(chr(0x0640), ""),
+        ),
+    }
+    module = ast.Module(body=[_FUNCTION], type_ignores=[])
+    exec(
+        compile(ast.fix_missing_locations(module), "<bwm-test>", "exec"),
+        namespace,
+    )
+    return namespace["_bwm_check_nonblocking"]
+
+
+class BannedWordFallbackOnUnavailableTests(unittest.IsolatedAsyncioTestCase):
+    async def test_empty_word_list_is_a_completed_no_match(self):
+        async def get_words(_chat_id):
+            return []
+
+        checker = _load_checker(get_words)
+        self.assertEqual(await checker("ordinary message", 123), "")
+
+    async def test_cache_timeout_is_reported_as_unavailable(self):
+        async def get_words(_chat_id):
+            raise asyncio.TimeoutError()
+
+        checker = _load_checker(get_words)
+        self.assertIsNone(await checker("ordinary message", 123))
+
+    async def test_completed_scan_without_match_is_not_unavailable(self):
+        async def get_words(_chat_id):
+            return ["blocked"]
+
+        checker = _load_checker(get_words)
+        self.assertEqual(await checker("ordinary message", 123), "")
+
+    async def test_completed_scan_returns_the_matching_word(self):
+        async def get_words(_chat_id):
+            return ["blocked"]
+
+        checker = _load_checker(get_words)
+        self.assertEqual(await checker("this is blocked", 123), "blocked")
+
+    def test_caller_only_marks_non_none_results_as_handled(self):
+        tree = ast.parse(_SOURCE)
+        assignments = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name)
+                and target.id == "bwm_handled"
+                for target in node.targets
+            )
+        ]
+        self.assertTrue(
+            any(
+                isinstance(node.value, ast.Compare)
+                and isinstance(node.value.left, ast.Name)
+                and node.value.left.id == "bwm_result"
+                and len(node.value.ops) == 1
+                and isinstance(node.value.ops[0], ast.IsNot)
+                and isinstance(node.value.comparators[0], ast.Constant)
+                and node.value.comparators[0].value is None
+                for node in assignments
+            ),
+            "BWM failure must leave the legacy fallback enabled.",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
