@@ -56,15 +56,18 @@ def patch(rel_path: str, replacements) -> None:
     pending = []
     for old, new in replacements:
         old_count = text.count(old)
-        new_count = text.count(new)
-        if old_count == 1 and new_count == 0:
+        # احسب ظهور النص الجديد خارج المقاطع القديمة فقط؛ فقد يكون
+        # النص الجديد جزءاً من النص القديم (كما في رسالة التجربة).
+        remainder = text.replace(old, "", 1) if old_count == 1 else text
+        new_outside_old = remainder.count(new)
+        if old_count == 1 and new_outside_old == 0:
             pending.append((old, new))
-        elif old_count == 0 and new_count == 1:
+        elif old_count == 0 and text.count(new) == 1:
             continue
         else:
             missing.append(
                 f"{rel_path}: نمط غير فريد/غير موجود "
-                f"(old={old_count}, new={new_count}): {old[:70]!r}")
+                f"(old={old_count}, new_outside_old={new_outside_old}): {old[:70]!r}")
             return
     # لا نكتب الملف إلا بعد التحقق من جميع أنماط هذا الملف.
     for old, new in pending:
