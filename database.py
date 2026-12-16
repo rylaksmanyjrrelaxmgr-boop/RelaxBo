@@ -3003,13 +3003,6 @@ class Database(
                           AND p.is_active = 1
                         GROUP BY s.user_id
                     """)
-                    try:
-                        await conn.execute(
-                            "CREATE UNIQUE INDEX IF NOT EXISTS "
-                            "idx_mv_active_user_limits_user_id "
-                            "ON mv_active_user_limits(user_id)")
-                    except Exception as idx_e:
-                        logger.warning(f"⚠️ فهرس MV: {idx_e}")
                     logger.info("✅ mv_active_user_limits أُنشئ")
                 except Exception as create_e:
                     err_lower = str(create_e).lower()
@@ -3027,6 +3020,17 @@ class Database(
                         return False
             else:
                 logger.info("⏩ mv_active_user_limits موجود")
+
+            # Ensure older materialized views also receive the lookup index.
+            # Previously this ran only during initial view creation.
+            try:
+                await conn.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS "
+                    "idx_mv_active_user_limits_user_id "
+                    "ON mv_active_user_limits(user_id)")
+            except Exception as idx_e:
+                logger.warning(f"⚠️ فهرس MV: {idx_e}")
+
             row_count = await conn.fetchval(
                 "SELECT COUNT(*) FROM mv_active_user_limits")
             if not row_count:
