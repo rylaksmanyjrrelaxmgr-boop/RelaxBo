@@ -2708,7 +2708,7 @@ class Database(
     async def _pg_pool_factory(self):
         try:
             create_kwargs: Dict[str, Any] = {
-                "min_size": max(1, min(self._min_connections, self._max_connections)),
+                "min_size": max(10, self._min_connections),
                 "max_size": self._max_connections,
                 "max_inactive_connection_lifetime": PG_MAX_INACTIVE_LIFETIME,
                 "command_timeout": PG_COMMAND_TIMEOUT,
