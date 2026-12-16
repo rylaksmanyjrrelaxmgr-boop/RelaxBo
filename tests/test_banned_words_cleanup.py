@@ -116,6 +116,20 @@ class BannedWordsCleanupTests(unittest.TestCase):
             )
         )
 
+    def test_primary_compact_matching_handles_arabic_punctuation(self):
+        # Arabic comma/semicolon are common separator-evasion characters and
+        # must be treated consistently by the primary and legacy matchers.
+        for message in (
+            "بلاغ: استغلال،طفل هنا",
+            "بلاغ: استغلال؛طفل هنا",
+        ):
+            with self.subTest(message=message):
+                self.assertTrue(
+                    contains_banned_word(
+                        message, "استغلال طفل", skip_greeting_check=True
+                    )
+                )
+
     def test_retained_child_safety_phrases_match_real_messages(self):
         # Cover distinct retained protections: explicit exploitation, sexual
         # content involving minors, grooming-style solicitation, and child
