@@ -102,6 +102,89 @@ class PostgreSQLRestoreAtomicityTests(unittest.TestCase):
             self.assertIn("path", created)
             self.assertFalse(created["path"].exists())
 
+
+    def test_sqlite_restore_sequence_failure_exits_transaction_and_rolls_back(self):
+        import sqlite3
+        import sys
+        import types
+        from unittest.mock import AsyncMock, patch
+
+        class Transaction:
+            def __init__(self):
+                self.entered = False
+                self.rolled_back = False
+
+            async def __aenter__(self):
+                self.entered = True
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb):
+                self.rolled_back = exc_type is not None
+                return False
+
+        class FakeConnection:
+            def __init__(self):
+                self.tx = Transaction()
+                self.closed = False
+
+            def transaction(self):
+                return self.tx
+
+            async def fetch(self, query, *args):
+                if "information_schema.tables" in query:
+                    return [{"table_name": "items"}]
+                if "information_schema.columns" in query:
+                    return [{"column_name": "id", "data_type": "integer"}]
+                if "information_schema.table_constraints" in query:
+                    return [{"column_name": "id"}]
+                raise AssertionError("Unexpected fetch query: " + query)
+
+            async def fetchval(self, query, *args):
+                if "pg_get_serial_sequence" in query:
+                    return "public.items_id_seq"
+                if "SELECT MAX(" in query:
+                    return 7
+                if "SELECT COUNT(*)" in query:
+                    return 1
+                raise AssertionError("Unexpected fetchval query: " + query)
+
+            async def execute(self, query, *args):
+                if "setval(" in query:
+                    raise RuntimeError("simulated setval failure")
+                return "OK"
+
+            async def executemany(self, query, args):
+                return None
+
+            async def close(self):
+                self.closed = True
+
+        async def run():
+            with tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "source.db"
+                con = sqlite3.connect(source)
+                try:
+                    con.execute("CREATE TABLE items (id INTEGER PRIMARY KEY)")
+                    con.execute("INSERT INTO items (id) VALUES (7)")
+                    con.commit()
+                finally:
+                    con.close()
+
+                fake_conn = FakeConnection()
+                fake_asyncpg = types.SimpleNamespace(
+                    connect=AsyncMock(return_value=fake_conn))
+                with patch.dict(sys.modules, {"asyncpg": fake_asyncpg}):
+                    with self.assertRaisesRegex(
+                        RuntimeError, "فشل تحديث sequence"):
+                        await pg_restore_fix._restore_sqlite(
+                            source, "postgresql://bot@db.example/app")
+
+                self.assertTrue(fake_conn.tx.entered)
+                self.assertTrue(fake_conn.tx.rolled_back)
+                self.assertTrue(fake_conn.closed)
+
+        asyncio.run(run())
+
     def test_custom_dump_restore_uses_single_transaction(self):
         async def run():
             captured = {}
