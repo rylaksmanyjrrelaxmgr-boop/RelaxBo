@@ -95,7 +95,9 @@ class PostgreSQLRestoreLiveTests(unittest.TestCase):
 
     def test_failed_insert_rolls_back_truncate_and_partial_copy(self):
         source = self._source([(10, 100), (11, "not-an-integer")])
-        with self.assertRaises(RuntimeError):
+        # Conversion fails after TRUNCATE but still inside the transaction;
+        # the exception type is ValueError before asyncpg.executemany is reached.
+        with self.assertRaises(ValueError):
             asyncio.run(pg_restore_fix._restore_sqlite(source, _DSN))
 
         async def verify():
