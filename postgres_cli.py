@@ -14,9 +14,9 @@ def _pgpass_escape(value: str) -> str:
 def prepare_pg_cli_auth(dsn: str):
     """Return (sanitized_dsn, child_env, temporary_pgpass_path).
 
-    Passwords from PostgreSQL URI DSNs are moved to a mode-0600 PGPASSFILE,
-    so pg_dump/psql/pg_restore never receive them in argv. Keyword DSNs that
-    embed a password are rejected rather than passed to process listings.
+    Passwords in URI user-info or query parameters are moved to a mode-0600
+    PGPASSFILE, so PostgreSQL tools never receive them in argv. Keyword DSNs
+    that embed a password are rejected rather than passed to process listings.
     """
     raw = str(dsn or "").strip()
     if not raw:
@@ -26,13 +26,34 @@ def prepare_pg_cli_auth(dsn: str):
     if parsed.scheme.lower() not in ("postgres", "postgresql",
                                      "postgresql+asyncpg"):
         if "password=" in raw.lower():
-            raise ValueError(
-                "PostgreSQL keyword DSN with inline password is unsupported")
+            raise ValueError("PostgreSQL keyword DSN with inline password is unsupported")
         return raw, None, None
 
-    password = unquote(parsed.password or "")
+    # Preserve non-password query parameters byte-for-byte. Parsing and
+    # rebuilding the whole query can change '+' and other URI encodings.
+    query_parts = parsed.query.split("&") if parsed.query else []
+    password_values = []
+    safe_query_parts = []
+    for part in query_parts:
+        key, sep, value = part.partition("=")
+        if unquote(key).lower() == "password":
+            password_values.append(unquote(value) if sep else "")
+        else:
+            safe_query_parts.append(part)
+    if len(password_values) > 1:
+        raise ValueError("PostgreSQL URI contains duplicate password parameters")
+
+    uri_password = unquote(parsed.password or "")
+    query_password = password_values[0] if password_values else ""
+    if uri_password and query_password and uri_password != query_password:
+        raise ValueError("PostgreSQL URI contains conflicting password values")
+    password = uri_password or query_password
+    safe_query = "&".join(safe_query_parts)
+
     if not password:
-        return raw, None, None
+        safe_dsn = urlunsplit((
+            parsed.scheme, parsed.netloc, parsed.path, safe_query, parsed.fragment))
+        return safe_dsn, None, None
 
     username = unquote(parsed.username or "")
     if not username:
@@ -62,9 +83,8 @@ def prepare_pg_cli_auth(dsn: str):
         scheme = ("postgresql" if parsed.scheme.lower() ==
                   "postgresql+asyncpg" else parsed.scheme)
         safe_dsn = urlunsplit((
-            scheme, netloc, parsed.path, parsed.query, parsed.fragment))
+            scheme, netloc, parsed.path, safe_query, parsed.fragment))
         child_env = os.environ.copy()
-        # Ensure libpq uses the private passfile, not an inherited password.
         child_env.pop("PGPASSWORD", None)
         child_env["PGPASSFILE"] = str(pgpass_path)
         return safe_dsn, child_env, pgpass_path
@@ -78,7 +98,6 @@ def prepare_pg_cli_auth(dsn: str):
         except OSError:
             pass
         raise
-
 
 def remove_pgpass_file(path) -> None:
     if path:
