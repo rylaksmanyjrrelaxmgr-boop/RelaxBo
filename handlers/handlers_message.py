@@ -655,6 +655,7 @@ def _run_sync_in_pool_available() -> bool:
 _ANTIFLOOD_ENABLED = _env_flag("ANTIFLOOD_ENABLED", True)
 _SLOW_MODE_AUTO = _env_flag("SLOW_MODE_AUTO", True)
 _SLOW_MODE_UNSUPPORTED = False
+_SLOW_MODE_LAST_WARN_TS = 0.0
 
 _MULTILAYER_ENABLED = (
     _env_flag("MULTILAYER_ENABLED", True)
@@ -4180,11 +4181,12 @@ class MessageHandlers:
 
     @staticmethod
     async def _apply_slow_mode(context, chat_id, settings):
-        global _SLOW_MODE_UNSUPPORTED
+        global _SLOW_MODE_UNSUPPORTED, _SLOW_MODE_LAST_WARN_TS
         if not _SLOW_MODE_AUTO:
             return
         if _SLOW_MODE_UNSUPPORTED:
             return
+        _slow_started = time.monotonic()
         try:
             slow_on = _as_bool(settings.get('slow_mode', 0), False)
             try:
@@ -4311,6 +4313,16 @@ class MessageHandlers:
                         "🐌 SLOW-MODE failed (transient) | "
                         "chat=%s err=%s",
                         chat_id, _api_error)
+                    _warn_now = time.monotonic()
+                    if _warn_now - _SLOW_MODE_LAST_WARN_TS >= 60.0:
+                        _SLOW_MODE_LAST_WARN_TS = _warn_now
+                        _safe_error = re.sub(
+                            r"\\b\\d{8,10}:[A-Za-z0-9_-]{30,}\\b",
+                            "<TOKEN>", str(_api_error or "unknown"))
+                        logger.warning(
+                            "🐌 SLOW-MODE API failed | chat=%s elapsed=%.0fms err=%s",
+                            chat_id, (_warn_now - _slow_started) * 1000.0,
+                            _safe_error[:160])
         except Exception as e:
             logger.debug("_apply_slow_mode: %s", e)
 
