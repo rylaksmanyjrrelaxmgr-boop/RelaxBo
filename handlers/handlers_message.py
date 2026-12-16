@@ -5038,7 +5038,7 @@ class MessageHandlers:
             logger.warning("⏱️ GROUP-STAGE translation=%.0fms | chat=%s", _stage_ms, chat_id)
         _stage_t0 = time.monotonic()
 
-        _reply_source = ctx.text or ctx.caption)
+        _reply_source = ctx.text or ctx.caption
         if _reply_source and not is_anonymous:
             await MessageHandlers._process_auto_reply(
                 update, context, chat_id, _reply_source, user_id,
