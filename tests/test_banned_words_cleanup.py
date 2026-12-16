@@ -47,7 +47,8 @@ finally:
 class BannedWordsCleanupTests(unittest.TestCase):
     def test_common_innocent_words_are_not_global_bans(self):
         innocent_words = {
-            "ولد", "امي", "ابي", "اختي", "ملكة", "عبد", "لبن",
+            "ولد", "طفل", "طفلة", "أطفال", "اطفال",
+            "امي", "ابي", "اختي", "ملكة", "عبد", "لبن",
             "ريال", "بوس", "قات", "سباب", "يسب", "لكم", "ضرب",
             "قاعدة", "مساج", "مستحي", "فار", "سيد", "a", "/start",
             "[تم إزالة الرابط المشبوه]",
