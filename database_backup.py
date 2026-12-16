@@ -570,41 +570,52 @@ class BackupMixin:
                     )
                     return False
 
-                pattern = r"mysql(?:\+asyncmy)?://([^:]+):([^@]+)@([^:]+):(\d+)/(.+)"
-                match = re.match(pattern, self.DATABASE_URL)
-                if not match:
-                    return False
-
-                user, password, host, port, database = match.groups()
+                # Parse credentials with URL semantics (percent escapes and
+                # IPv6 included); never put the password in process arguments.
+                user, password, host, port, database = (
+                    _parse_mysql_database_url(self.DATABASE_URL))
                 with tempfile.NamedTemporaryFile(
-                    mode="w", delete=False
-                ) as f:
-                    f.write(f"[client]\nuser={user}\npassword={password}\n")
-                    f.flush()
-                    temp_pass_file = f.name
+                    mode="w", encoding="utf-8", delete=False
+                ) as credentials:
+                    credentials.write(
+                        "[client]\n"
+                        f"user={_mysql_option_value(user)}\n"
+                        f"password={_mysql_option_value(password)}\n"
+                        f"host={_mysql_option_value(host)}\n"
+                        f"port={port}\n"
+                    )
+                    credentials.flush()
+                    temp_pass_file = credentials.name
 
                 try:
                     cmd = [
                         mysql_path,
                         f"--defaults-extra-file={temp_pass_file}",
-                        f"--host={host}",
-                        f"--port={port}",
-                        database,
-                        "-e",
-                        f"source {backup_path}",
+                        f"--database={database}",
                     ]
-                    process = await asyncio.create_subprocess_exec(
-                        *cmd,
-                        stdout=asyncio.subprocess.PIPE,
-                        stderr=asyncio.subprocess.PIPE,
-                    )
-                    await process.communicate()
-                    return process.returncode == 0
+                    # Feed the dump on stdin instead of constructing a mysql
+                    # "source ..." command from a filesystem path.
+                    with backup_path.open("rb") as sql_input:
+                        process = await asyncio.create_subprocess_exec(
+                            *cmd,
+                            stdin=sql_input,
+                            stdout=asyncio.subprocess.PIPE,
+                            stderr=asyncio.subprocess.PIPE,
+                        )
+                        stdout, stderr = await _communicate_process(process)
+                    if process.returncode != 0:
+                        logger.error(
+                            "❌ mysql restore failed: %s",
+                            stderr.decode(errors="replace")[-4000:])
+                        return False
+                    return True
                 finally:
                     try:
                         os.unlink(temp_pass_file)
-                    except Exception:
-                        pass
+                    except OSError:
+                        logger.warning(
+                            "تعذر حذف ملف اعتماد MySQL المؤقت: %s",
+                            temp_pass_file)
 
             else:
                 # SQLite
