@@ -89,7 +89,7 @@ def _parse_mysql_database_url(database_url: str):
     fields = (username, password, host, database)
     if not username or not host or not database:
         raise ValueError("MySQL DATABASE_URL is missing user, host, or database")
-    if any(any(ch in value for ch in ("\\r", "\\n", "\\x00"))
+    if any(any(ch in value for ch in ("\r", "\n", "\x00"))
            for value in fields):
         raise ValueError("MySQL connection fields contain unsupported control characters")
     return username, password, host, port, database
@@ -98,9 +98,9 @@ def _parse_mysql_database_url(database_url: str):
 def _mysql_option_value(value: str) -> str:
     """Quote a MySQL option-file value without allowing line injection."""
     value = str(value)
-    if any(ch in value for ch in ("\\r", "\\n", "\\x00")):
+    if any(ch in value for ch in ("\r", "\n", "\x00")):
         raise ValueError("MySQL option value contains unsupported control characters")
-    return '"' + value.replace("\\\\", "\\\\\\\\").replace('"', '\\\\"') + '"'
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 # 🆕 v7.4.8 FIX-B5: حد أقصى لحجم الملف المضغوط قبل decompress.
