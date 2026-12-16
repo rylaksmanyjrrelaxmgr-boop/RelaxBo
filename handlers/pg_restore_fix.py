@@ -706,41 +706,34 @@ async def _restore_plain_sql(sql_path: Path, dsn: str, env=None) -> dict:
 
     cmd = [psql, dsn, "-X", "-v", "ON_ERROR_STOP=1",
            "--single-transaction", "-f", str(target)]
-    proc = await asyncio.create_subprocess_exec(
-        *cmd, stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE, env=env)
     try:
-        _, stderr = await _communicate_process(proc)
-    except asyncio.TimeoutError:
-        if tmp_dedup is not None:
-            try:
-                tmp_dedup.unlink()
-            except Exception:
-                pass
-        return _err("انتهت مهلة psql", mode="plain_sql")
-    except asyncio.CancelledError:
-        if tmp_dedup is not None:
-            try:
-                tmp_dedup.unlink()
-            except Exception:
-                pass
-        raise
-    ok = proc.returncode == 0
-    if tmp_dedup is not None:
+        # Keep cleanup around process creation too: create_subprocess_exec can
+        # fail before a process exists, and every exit path must remove the
+        # deduplicated temporary SQL file.
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE, env=env)
         try:
-            tmp_dedup.unlink()
-        except Exception:
-            pass
-    if not ok:
-        return _err((stderr or b"").decode(errors="replace")[-400:],
-                    mode="plain_sql")
-    detail = "📄 استعادة نسخة pg_dump (SQL) عبر psql — نجحت."
-    if removed:
-        detail += f" — حُذف {removed} صف مكرر من النسخة قبل الاستعادة."
-    return {"ok": True, "mode": "plain_sql", "tables": [],
-            "rows": 0, "verify": None,
-            "detail": detail,
-            "error": None}
+            _, stderr = await _communicate_process(proc)
+        except asyncio.TimeoutError:
+            return _err("انتهت مهلة psql", mode="plain_sql")
+        ok = proc.returncode == 0
+        if not ok:
+            return _err((stderr or b"").decode(errors="replace")[-400:],
+                        mode="plain_sql")
+        detail = "📄 استعادة نسخة pg_dump (SQL) عبر psql — نجحت."
+        if removed:
+            detail += f" — حُذف {removed} صف مكرر من النسخة قبل الاستعادة."
+        return {"ok": True, "mode": "plain_sql", "tables": [],
+                "rows": 0, "verify": None,
+                "detail": detail,
+                "error": None}
+    finally:
+        if tmp_dedup is not None:
+            try:
+                tmp_dedup.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("تعذر تنظيف ملف SQL المؤقت: %s", tmp_dedup)
 
 
 # ═════════════════════════════════════════════════════════
