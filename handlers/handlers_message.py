@@ -3773,7 +3773,7 @@ def _contains_banned_word(text, banned_word) -> bool:
         pattern = _get_banned_pattern(normalized_word)
         if pattern is not None and pattern.search(normalized_text):
             return True
-        if ANTIEVASION_COMPACT_WORDS and len(normalized_word) >= 3:
+        if ANTIEVASION_COMPACT_WORDS and len(normalized_word) >= 5:
             compact_text = re.sub(_WORD_SEP_CLASS, '', normalized_text)
             compact_word = re.sub(_WORD_SEP_CLASS, '', normalized_word)
             if compact_word and compact_word in compact_text:
