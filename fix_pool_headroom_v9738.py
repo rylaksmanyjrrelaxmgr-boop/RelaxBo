@@ -80,10 +80,10 @@ _DB_INIT_NEW = r'''            # v9.7.38 FIX-POOL-HEADROOM-V9738: أُلغيت �
                 self._max_connections = 1'''
 
 _DB_MIN_OLD = r'''                "min_size": max(10, self._min_connections),'''
-_DB_MIN_NEW = r'''                "min_size": min(max(10, self._min_connections), self._max_connections),'''
+_DB_MIN_NEW = r'''                "min_size": min(max(1, self._min_connections), self._max_connections),'''
 
 _DB_LOG_OLD = r'''                    f"(min={max(10, self._min_connections)}, "'''
-_DB_LOG_NEW = r'''                    f"(min={min(max(10, self._min_connections), self._max_connections)}, "'''
+_DB_LOG_NEW = r'''                    f"(min={min(max(1, self._min_connections), self._max_connections)}, "'''
 
 # ---------------------------------------------------------------------
 # (2) db_diagnostics.py
