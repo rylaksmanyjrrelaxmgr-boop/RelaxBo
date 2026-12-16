@@ -4996,6 +4996,9 @@ class CallbackHandlers:
                     # Snapshot only after SQLite connections are closed so
                     # committed WAL data is not omitted from the safety copy.
                     shutil.copy2(PATHS.DB, pre_restore)
+                    # SQLite safety copies contain the full database; keep
+                    # them private just like the database_backup.py outputs.
+                    os.chmod(pre_restore, 0o600)
                     if not pre_restore.is_file() or pre_restore.stat().st_size <= 0:
                         raise RuntimeError("تعذر التحقق من نسخة الأمان الحالية")
                     # Stage the restored database beside the live file and
@@ -5026,6 +5029,7 @@ class CallbackHandlers:
                                     _staged_db.stat().st_size <= 0):
                                 raise RuntimeError(
                                     "ملف الاستعادة المؤقت غير صالح")
+                            os.chmod(_staged_db, 0o600)
 
                             import sqlite3
                             _check_conn = sqlite3.connect(
