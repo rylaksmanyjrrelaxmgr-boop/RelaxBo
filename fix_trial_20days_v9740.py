@@ -126,7 +126,8 @@ _NEW_TO_UPDATE = """        if to_update:
                         await self._execute_with_conn(
                             conn,
                             "UPDATE plans SET duration_days = ? "
-                            "WHERE name = ? AND price = 0",
+                            "WHERE name = ? AND price = 0 "
+                            "AND duration_days = 30",
                             p["duration_days"], p["name"])
                         # حدّث الوصف الافتراضي القديم فقط؛ لا تستبدل وصفاً
                         # خصصه مالك البوت يدوياً.
