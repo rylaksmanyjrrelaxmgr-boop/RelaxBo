@@ -140,10 +140,8 @@ try:
     _db = (BASE / "database.py").read_text(encoding="utf-8")
     assert '"UPDATE plans SET duration_days = ? "' in _db, \
         "سطر UPDATE duration_days غير موجود"
-    assert '"WHERE name = ? AND price = 0 "' in _db, \
-        "شرط price = 0 غير موجود"
-    assert '"AND duration_days = 30"' in _db, \
-        "حماية المدة المخصصة غير موجودة"
+    assert '"WHERE name = ? AND price = 0 AND duration_days = 30"' in _db, \
+        "شرط ترحيل المدة القديمة وحماية المدة المخصصة غير موجود"
     assert '"UPDATE plans SET description = ? "' in _db, \
         "ترحيل وصف التجربة الافتراضي غير موجود"
     assert '"WHERE name = ? AND price = 0 AND description = ?"' in _db, \
