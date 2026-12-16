@@ -4,6 +4,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import sys
 import time
 import types
 import unittest
@@ -82,10 +83,6 @@ class SlowMode404RegressionTests(unittest.IsolatedAsyncioTestCase):
             "_SLOW_MODE_LAST_WARN_TS": 0.0,
             "_BOT_DATA_SLOW_MODE_PRUNE_THRESHOLD": 100000,
             "_BOT_DATA_SLOW_MODE_PRUNE_COOLDOWN": 60.0,
-            "aiohttp": types.SimpleNamespace(
-                ClientTimeout=lambda total: total,
-                ClientSession=_FakeSession,
-            ),
         }
         exec(compile(isolated_module, str(source_path), "exec"), cls.namespace)
 
@@ -98,7 +95,11 @@ class SlowMode404RegressionTests(unittest.IsolatedAsyncioTestCase):
         )
         settings = {"slow_mode": True, "slow_mode_seconds": 30}
 
-        await handlers._apply_slow_mode(context, -100123, settings)
+        fake_aiohttp = types.ModuleType("aiohttp")
+        fake_aiohttp.ClientTimeout = lambda total: total
+        fake_aiohttp.ClientSession = _FakeSession
+        with unittest.mock.patch.dict(sys.modules, {"aiohttp": fake_aiohttp}):
+            await handlers._apply_slow_mode(context, -100123, settings)
 
         self.assertTrue(self.namespace["_SLOW_MODE_UNSUPPORTED"])
         self.assertEqual(len(_FakeSession.instances), 1)
