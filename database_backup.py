@@ -536,31 +536,40 @@ class BackupMixin:
                     )
                     return False
 
-                cmd = [
-                    pg_restore_path,
-                    "--clean",
-                    "--if-exists",
-                    "--no-owner",
-                    "--no-privileges",
-                    "--dbname",
-                    self.DATABASE_URL,
-                    str(backup_path),
-                ]
-                process = await asyncio.create_subprocess_exec(
-                    *cmd,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                stdout, stderr = await process.communicate()
-
-                if process.returncode != 0:
-                    logger.error(
-                        f"❌ pg_restore فشل: {stderr.decode()}"
+                # Keep URI passwords out of argv/process listings and bound
+                # the restore process lifetime. The helper owns pgpass cleanup.
+                safe_dsn, child_env, pgpass_path = prepare_pg_cli_auth(
+                    self.DATABASE_URL)
+                try:
+                    cmd = [
+                        pg_restore_path,
+                        "--clean",
+                        "--if-exists",
+                        "--single-transaction",
+                        "--no-owner",
+                        "--no-privileges",
+                        "--dbname",
+                        safe_dsn,
+                        str(backup_path),
+                    ]
+                    process = await asyncio.create_subprocess_exec(
+                        *cmd,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                        env=child_env,
                     )
-                    return False
+                    stdout, stderr = await _communicate_process(process)
 
-                logger.info("✅ استعادة PostgreSQL تمت بنجاح")
-                return True
+                    if process.returncode != 0:
+                        logger.error(
+                            "❌ pg_restore فشل: %s",
+                            stderr.decode(errors="replace")[-4000:])
+                        return False
+
+                    logger.info("✅ استعادة PostgreSQL تمت بنجاح")
+                    return True
+                finally:
+                    remove_pgpass_file(pgpass_path)
 
             elif self.USE_MYSQL:
                 mysql_path = await self._find_pg_tool("mysql")
