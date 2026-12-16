@@ -467,7 +467,11 @@ class Migrator:
                 batch = [tuple(r) for r in rows]
             try:
                 execute_values(cur_out, insert, batch, page_size=self.args.batch)
-                self.dst.commit()
+                # With --truncate, keep the truncate and every inserted batch
+                # in one transaction. A failed batch then restores the
+                # pre-migration target rows instead of leaving it half-empty.
+                if not self.args.truncate:
+                    self.dst.commit()
             except psycopg2.Error as e:
                 self.dst.rollback()
                 sys.exit(f"[خطأ] فشل إدراج بيانات الجول {t.name}: {e}")
@@ -643,9 +647,12 @@ class Migrator:
             if truncate_sql:
                 cur = self.dst.cursor()
                 cur.execute(truncate_sql)
-                self.dst.commit()
+                # Deliberately do not commit yet: copy_table will insert all
+                # selected rows in this same transaction.
         for t in self.tables:
             self.copy_table(t)
+        if self.args.truncate:
+            self.dst.commit()
         if self.args.mode == "full":
             self.create_indexes()
         self.add_foreign_keys()
