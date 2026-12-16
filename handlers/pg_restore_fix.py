@@ -552,7 +552,7 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
                 await conn.execute(
                     "TRUNCATE TABLE " +
                     ", ".join(_qi(t) for t in common) +
-                    " RESTART IDENTITY CASCADE")
+                    " RESTART IDENTITY")
             for t in common:
                 cols_sql, rows = data[t]
                 pgcols = pg_cols[t]
@@ -580,6 +580,22 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
                             f"({', '.join(use_cols)}): {e}") from e
                     n += len(chunk)
                 copied[t] = n
+
+            # تحقق داخل المعاملة قبل COMMIT؛ أي اختلاف يعيد كل التغييرات.
+            verify = {}
+            for t in common:
+                pg_n = await conn.fetchval(
+                    "SELECT COUNT(*) FROM " + _qi(t))
+                sq_n = len(data[t][1])
+                verify[t] = (sq_n, pg_n)
+            mismatches = [t for t, (expected, actual) in verify.items()
+                          if expected != actual]
+            if mismatches:
+                raise RuntimeError(
+                    "فشل تحقق أعداد الصفوف؛ أُلغيت الاستعادة: " +
+                    ", ".join(
+                        f"{t} {verify[t][0]}≠{verify[t][1]}"
+                        for t in mismatches))
 
             # إصلاح sequences: setval(max(pk)) لكل جدول
             for t in common:
@@ -614,20 +630,6 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
                     logger.warning(
                         f"⚠️ sequence fix {t}: {e}")
 
-        # التحقق من أعداد الصفوف (بعد commit)
-        verify = {}
-        for t in common:
-            try:
-                pg_n = await conn.fetchval(
-                    "SELECT COUNT(*) FROM " + _qi(t))
-            except Exception:
-                pg_n = -1
-            sq_n = len(data[t][1])
-            verify[t] = (sq_n, pg_n)
-
-        mismatches = [t for t, (a, b) in verify.items()
-                      if a != b and b >= 0]
-
         parts = []
         if dedup_removed:
             parts.append(
@@ -635,12 +637,7 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
         parts.append(f"🗂️ الجداول: {len(common)}"
                       + (f" (متخطاة: {len(skipped)})" if skipped else ""))
         parts.append(f"📊 الصفوف: {sum(copied.values())}")
-        if mismatches:
-            parts.append("⚠️ تفاوت أعداد: " + ", ".join(
-                f"{t} {verify[t][0]}≠{verify[t][1]}"
-                for t in mismatches))
-        else:
-            parts.append("✅ تطابق أعداد الصفوف في كل الجداول")
+        parts.append("✅ تطابق أعداد الصفوف في كل الجداول")
 
         return {"ok": True, "mode": "sqlite",
                 "tables": common, "rows": sum(copied.values()),
