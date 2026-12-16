@@ -6335,6 +6335,14 @@ class Database(
             else:
                 key_col, value_col = "key", "value"
 
+            # This marker table is not part of the legacy schema on all
+            # installations; create it before reading the one-time flag.
+            await self._execute_with_conn(
+                conn,
+                "CREATE TABLE IF NOT EXISTS bootstrap_meta "
+                f"({key_col} VARCHAR(255) PRIMARY KEY, {value_col} TEXT)",
+            )
+
             already = await self._fetchval_with_conn(
                 conn,
                 f"SELECT {value_col} FROM bootstrap_meta WHERE {key_col} = ?",
