@@ -32,6 +32,11 @@ try:
         "handlers.messages.banned_words_manager"
     )
     contains_banned_word = _manager_module.contains_banned_word
+    if not getattr(_manager_module, "_HAS_DETECTOR_HELPERS", False):
+        raise AssertionError(
+            "Tests require the real handlers_message_detectors normalizer"
+        )
+    _actual_normalize_text = _manager_module._normalize_text
 finally:
     for _name in tuple(sys.modules):
         if _name == "handlers" or _name.startswith("handlers."):
@@ -187,7 +192,6 @@ class LegacyFallbackMatcherTests(unittest.TestCase):
     def setUpClass(cls):
         import ast
         import re
-        import unicodedata
         from collections import OrderedDict
         from typing import Optional
 
@@ -210,9 +214,6 @@ class LegacyFallbackMatcherTests(unittest.TestCase):
                 f"Could not extract legacy matcher functions: {wanted - found}"
             )
 
-        def normalize(value):
-            return unicodedata.normalize("NFKC", str(value)).casefold()
-
         namespace = {
             "re": re,
             "OrderedDict": OrderedDict,
@@ -223,7 +224,7 @@ class LegacyFallbackMatcherTests(unittest.TestCase):
             "_compiled_spaced_patterns": OrderedDict(),
             "_HAS_BWM": False,
             "_bwm_contains": None,
-            "_normalize_text": normalize,
+            "_normalize_text": _actual_normalize_text,
             "ANTIEVASION_COMPACT_WORDS": True,
         }
         module = ast.Module(body=nodes, type_ignores=[])
@@ -247,6 +248,18 @@ class LegacyFallbackMatcherTests(unittest.TestCase):
         self.assertFalse(self.legacy_contains("فنيك", "نيك"))
         self.assertTrue(self.legacy_contains("هذا نيك هنا", "نيك"))
         self.assertTrue(self.legacy_contains("هذا ن ي ك هنا", "نيك"))
+
+    def test_fallback_uses_the_real_detector_arabic_normalizer(self):
+        # Both production paths use handlers_message_detectors._normalize_text.
+        # Ensure the test harness does too, including Arabic diacritic removal.
+        self.assertEqual(
+            _actual_normalize_text("نِيك"),
+            _actual_normalize_text("نيك"),
+        )
+        self.assertTrue(self.legacy_contains("نِيك", "نيك"))
+        self.assertTrue(
+            contains_banned_word("نِيك", "نيك", skip_greeting_check=True)
+        )
 
     def test_fallback_does_not_block_benign_child_related_messages(self):
         benign_messages = (
