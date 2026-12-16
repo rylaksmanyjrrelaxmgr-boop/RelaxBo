@@ -36,14 +36,14 @@ class PenaltyMigrationAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(db.calls[-1][0], "fetch")
         self.assertEqual(
             [call[0] for call in db.calls],
-            ["fetch", "execute", "execute", "execute", "execute"],
+            ["fetch", "execute", "execute", "execute", "execute", "fetch"],
         )
         select_sql = db.calls[0][1]
-        upsert_sql = db.calls[-1][1]
+        upsert_sql = db.calls[-2][1]
         self.assertNotIn("$1", select_sql)
         self.assertNotIn("{}", select_sql)
         self.assertIn("ON CONFLICT (key)", upsert_sql)
-        self.assertEqual(db.calls[-1][2], ("penalty_migrated_v5776", "1"))
+        self.assertEqual(db.calls[-2][2], ("penalty_migrated_v5776", "1"))
 
     async def test_migration_uses_mysql_upsert_syntax(self):
         db = _MigrationDB()
