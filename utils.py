@@ -4005,12 +4005,12 @@ class BackgroundTasks:
                 logger.error("❌ Backup error: %s", e)
 
     @staticmethod
-    async def _do_backup() -> None:
+    async def _do_backup(force: bool = False) -> bool:
         t_start = time.monotonic()
         try:
-            if not await DB.get_auto_backup():
+            if not force and not await DB.get_auto_backup():
                 logger.debug("⏭️ _do_backup: auto_backup معطّل")
-                return
+                return False
 
             PATHS.BACKUPS.mkdir(parents=True, exist_ok=True)
             backup_file = (
@@ -4087,7 +4087,19 @@ class BackgroundTasks:
                     _BACKUP_TIMEOUT_SECONDS,
                     backup_file.name,
                 )
-                return
+                return False
+
+            # A backend must not report success without a usable artifact.
+            if (not backup_file.is_file()
+                    or backup_file.stat().st_size <= 0):
+                logger.error(
+                    "❌ backup backend returned success without a valid file: %s",
+                    backup_file.name)
+                try:
+                    backup_file.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                return False
 
             try:
                 await DB.set_setting(
@@ -4129,8 +4141,12 @@ class BackgroundTasks:
                 cleanup_count,
                 total_elapsed,
             )
+            return True
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
             logger.error("❌ _do_backup: %s", e, exc_info=True)
+            return False
 
     @staticmethod
     async def reminders(bot) -> None:
