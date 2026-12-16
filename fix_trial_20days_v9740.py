@@ -178,8 +178,10 @@ try:
     _db = (BASE / "database.py").read_text(encoding="utf-8")
     assert '"UPDATE plans SET duration_days = ? "' in _db, \
         "سطر UPDATE duration_days غير موجود"
-    assert '"WHERE name = ? AND price = 0"' in _db, \
+    assert '"WHERE name = ? AND price = 0 "' in _db, \
         "شرط price = 0 غير موجود"
+    assert '"AND duration_days = 30"' in _db, \
+        "حماية المدة المخصصة غير موجودة"
 except Exception as e:
     missing.append(f"database.py: فحص الإصلاح التلقائي فشل ({e})")
 
