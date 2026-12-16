@@ -44,6 +44,10 @@ class RestoreStateGuardTests(unittest.TestCase):
         sequence_logic = restore[restore.index("# إصلاح sequences"):transaction_end]
         self.assertIn("raise RuntimeError(", sequence_logic)
         self.assertIn("أُلغيت الاستعادة", sequence_logic)
+        # setval is not transactional in PostgreSQL; rollback safety requires
+        # never lowering a sequence that may belong to the pre-restore data.
+        self.assertIn("pg_sequence_last_value($1::regclass)", sequence_logic)
+        self.assertIn("GREATEST(", sequence_logic)
         self.assertNotIn("sequence_warnings", restore)
         self.assertNotIn("logger.warning", sequence_logic)
 
