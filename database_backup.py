@@ -58,6 +58,7 @@ import asyncio
 import logging
 import tempfile
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 from postgres_cli import prepare_pg_cli_auth, remove_pgpass_file
 from typing import Dict, List, Optional
@@ -73,6 +74,33 @@ def _restrict_backup_permissions(path: Path) -> None:
         logger.warning(
             "تعذر تقييد صلاحيات ملف النسخة الاحتياطية: %s",
             type(exc).__name__)
+
+
+def _parse_mysql_database_url(database_url: str):
+    """Parse mysql:// or mysql+asyncmy:// URLs with percent-decoded fields."""
+    parsed = urlsplit(str(database_url or "").strip())
+    if parsed.scheme.lower() not in ("mysql", "mysql+asyncmy"):
+        raise ValueError("Unsupported MySQL DATABASE_URL scheme")
+    username = unquote(parsed.username or "")
+    password = unquote(parsed.password or "")
+    host = parsed.hostname or ""
+    port = parsed.port or 3306
+    database = unquote(parsed.path.lstrip("/"))
+    fields = (username, password, host, database)
+    if not username or not host or not database:
+        raise ValueError("MySQL DATABASE_URL is missing user, host, or database")
+    if any(any(ch in value for ch in ("\\r", "\\n", "\\x00"))
+           for value in fields):
+        raise ValueError("MySQL connection fields contain unsupported control characters")
+    return username, password, host, port, database
+
+
+def _mysql_option_value(value: str) -> str:
+    """Quote a MySQL option-file value without allowing line injection."""
+    value = str(value)
+    if any(ch in value for ch in ("\\r", "\\n", "\\x00")):
+        raise ValueError("MySQL option value contains unsupported control characters")
+    return '"' + value.replace("\\\\", "\\\\\\\\").replace('"', '\\\\"') + '"'
 
 
 # 🆕 v7.4.8 FIX-B5: حد أقصى لحجم الملف المضغوط قبل decompress.
@@ -292,13 +320,14 @@ class BackupMixin:
                     )
                     return False
 
-                pattern = r"mysql(?:\+asyncmy)?://([^:]+):([^@]+)@([^:]+):(\d+)/(.+)"
-                match = re.match(pattern, self.DATABASE_URL)
-                if not match:
-                    logger.error("❌ فشل تحليل DATABASE_URL لـ MySQL")
+                try:
+                    user, password, host, port, database = (
+                        _parse_mysql_database_url(self.DATABASE_URL))
+                except (TypeError, ValueError) as parse_error:
+                    logger.error(
+                        "❌ فشل تحليل DATABASE_URL لـ MySQL: %s",
+                        type(parse_error).__name__)
                     return False
-
-                user, password, host, port, database = match.groups()
                 backup_file = (
                     backup_path
                     or self.PATHS.BACKUPS
@@ -309,7 +338,10 @@ class BackupMixin:
                 with tempfile.NamedTemporaryFile(
                     mode="w", delete=False
                 ) as f:
-                    f.write(f"[client]\nuser={user}\npassword={password}\n")
+                    f.write(
+                        "[client]\n"
+                        f"user={_mysql_option_value(user)}\n"
+                        f"password={_mysql_option_value(password)}\n")
                     f.flush()
                     temp_pass_file = f.name
 
