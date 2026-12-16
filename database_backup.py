@@ -58,6 +58,8 @@ import asyncio
 import logging
 import tempfile
 from pathlib import Path
+
+from postgres_cli import prepare_pg_cli_auth, remove_pgpass_file
 from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -206,51 +208,57 @@ class BackupMixin:
                 )
                 backup_file.parent.mkdir(parents=True, exist_ok=True)
 
-                cmd = [
-                    pg_dump_path,
-                    "--clean",
-                    "--if-exists",
-                    "--no-owner",
-                    "--no-privileges",
-                    "--file",
-                    str(backup_file),
-                    self.DATABASE_URL,
-                ]
-                # ملاحظة: create_subprocess_exec غير حاجب (async native)
-                process = await asyncio.create_subprocess_exec(
-                    *cmd,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
+                safe_dsn, child_env, pgpass_path = prepare_pg_cli_auth(
+                    self.DATABASE_URL)
                 try:
-                    stdout, stderr = await _communicate_process(process)
-                except asyncio.TimeoutError:
-                    logger.error("❌ انتهت مهلة pg_dump بعد %.0f ثانية",
-                                 _SUBPROCESS_TIMEOUT_SECONDS)
+                    cmd = [
+                        pg_dump_path,
+                        "--clean",
+                        "--if-exists",
+                        "--no-owner",
+                        "--no-privileges",
+                        "--file",
+                        str(backup_file),
+                        safe_dsn,
+                    ]
+                    process = await asyncio.create_subprocess_exec(
+                        *cmd,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                        env=child_env,
+                    )
                     try:
-                        backup_file.unlink(missing_ok=True)
-                    except OSError:
-                        pass
-                    return False
+                        stdout, stderr = await _communicate_process(process)
+                    except asyncio.TimeoutError:
+                        logger.error(
+                            "❌ انتهت مهلة pg_dump بعد %.0f ثانية",
+                            _SUBPROCESS_TIMEOUT_SECONDS)
+                        try:
+                            backup_file.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        return False
 
-                if process.returncode != 0:
-                    logger.error("❌ pg_dump فشل: %s",
-                                 (stderr or b"").decode(errors="replace")[-1000:])
-                    try:
-                        backup_file.unlink(missing_ok=True)
-                    except OSError:
-                        pass
-                    return False
+                    if process.returncode != 0:
+                        logger.error("❌ pg_dump فشل: %s",
+                                     (stderr or b"").decode(errors="replace")[-1000:])
+                        try:
+                            backup_file.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        return False
 
                 if compress:
                     compressed = await self._compress_backup(backup_file)
                     if compressed:
                         backup_file = compressed
 
-                logger.info(
-                    f"✅ نسخة احتياطية PostgreSQL: {backup_file.name}"
-                )
-                return True
+                    logger.info(
+                        f"✅ نسخة احتياطية PostgreSQL: {backup_file.name}"
+                    )
+                    return True
+                finally:
+                    remove_pgpass_file(pgpass_path)
 
             elif self.USE_MYSQL:
                 mysqldump_path = await self._find_pg_tool("mysqldump")
