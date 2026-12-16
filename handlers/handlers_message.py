@@ -3717,7 +3717,7 @@ except ImportError:
 _compiled_banned_patterns: "OrderedDict[str, re.Pattern]" = OrderedDict()
 _compiled_spaced_patterns: "OrderedDict[str, re.Pattern]" = OrderedDict()
 
-_WORD_SEP_CLASS = r'[\s\-_.|/*+=~^´`°•●○◦▪▫■□♦♢※]'
+_WORD_SEP_CLASS = r'[\s\-_.|/*+=~^´\`°·،؛•●○◦▪▫■□♦♢※]'
 
 
 def _get_banned_pattern(banned_word: str) -> Optional[re.Pattern]:
@@ -3778,11 +3778,37 @@ def _contains_banned_word(text, banned_word) -> bool:
         if pattern is not None and pattern.search(normalized_text):
             return True
         if ANTIEVASION_COMPACT_WORDS and len(normalized_word) >= 3:
-            if len(normalized_word) >= 5:
-                compact_text = re.sub(_WORD_SEP_CLASS, '', normalized_text)
-                compact_word = re.sub(_WORD_SEP_CLASS, '', normalized_word)
-                if compact_word and compact_word in compact_text:
-                    return True
+            # Keep compact matching aligned with the primary matcher: retain
+            # source positions so a hit inside a longer token is not blocked.
+            compact_parts = []
+            compact_map = []
+            for _ci, _ch in enumerate(normalized_text):
+                if re.fullmatch(_WORD_SEP_CLASS, _ch):
+                    continue
+                compact_parts.append(_ch)
+                compact_map.append(_ci)
+            compact_text = ''.join(compact_parts)
+            compact_word = re.sub(_WORD_SEP_CLASS, '', normalized_word)
+            if compact_word and len(compact_word) >= 3:
+                idx = 0
+                while True:
+                    pos = compact_text.find(compact_word, idx)
+                    if pos < 0:
+                        break
+                    end = pos + len(compact_word)
+                    orig_start = compact_map[pos]
+                    orig_end = compact_map[end - 1] + 1
+                    left_ok = (
+                        orig_start == 0
+                        or not normalized_text[orig_start - 1].isalnum()
+                    )
+                    right_ok = (
+                        orig_end >= len(normalized_text)
+                        or not normalized_text[orig_end].isalnum()
+                    )
+                    if left_ok and right_ok:
+                        return True
+                    idx = pos + 1
             spaced_pattern = _get_spaced_banned_pattern(normalized_word)
             if spaced_pattern is not None and spaced_pattern.search(normalized_text):
                 return True
