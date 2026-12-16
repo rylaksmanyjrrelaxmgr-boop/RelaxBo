@@ -4987,14 +4987,16 @@ class CallbackHandlers:
                     pre_restore = (PATHS.BACKUPS
                         / f"pre_restore_"
                           f"{TimeUtils.mecca_now().strftime('%Y%m%d_%H%M%S_%f')}.db")
-                    shutil.copy2(PATHS.DB, pre_restore)
-                    if not pre_restore.is_file() or pre_restore.stat().st_size <= 0:
-                        raise RuntimeError("تعذر التحقق من نسخة الأمان الحالية")
                     close_fn = getattr(DB, 'close', None)
                     if not callable(close_fn):
                         raise RuntimeError("لا تتوفر دالة إغلاق اتصالات قاعدة البيانات")
                     await close_fn()
                     db_closed = True
+                    # Snapshot only after SQLite connections are closed so
+                    # committed WAL data is not omitted from the safety copy.
+                    shutil.copy2(PATHS.DB, pre_restore)
+                    if not pre_restore.is_file() or pre_restore.stat().st_size <= 0:
+                        raise RuntimeError("تعذر التحقق من نسخة الأمان الحالية")
                     # Stage the restored database beside the live file and
                     # atomically replace it; never copy over the live DB in-place.
                     _staged_db = PATHS.DB.with_name(
