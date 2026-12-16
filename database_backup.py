@@ -247,11 +247,21 @@ class BackupMixin:
                         except OSError:
                             pass
                         return False
+                    if not backup_file.is_file() or backup_file.stat().st_size <= 0:
+                        logger.error("❌ pg_dump returned success but produced no usable file")
+                        try:
+                            backup_file.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        return False
 
                     if compress:
                         compressed = await self._compress_backup(backup_file)
                         if compressed:
                             backup_file = compressed
+                    if not backup_file.is_file() or backup_file.stat().st_size <= 0:
+                        logger.error("❌ PostgreSQL backup output is missing or empty")
+                        return False
 
                     logger.info(
                         f"✅ نسخة احتياطية PostgreSQL: {backup_file.name}"
