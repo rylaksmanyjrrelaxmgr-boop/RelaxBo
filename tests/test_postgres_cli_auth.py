@@ -34,7 +34,7 @@ class PostgreSQLCliAuthTests(unittest.TestCase):
             self.assertIn("sslmode=require", safe_dsn)
             self.assertEqual(
                 path.read_text(encoding="utf-8"),
-                "db.example:5432:relax:bot:s@cret\\n")
+                "db.example:5432:relax:bot:s@cret" + chr(10))
             self.assertEqual(env["PGPASSFILE"], str(path))
         finally:
             remove_pgpass_file(path)
