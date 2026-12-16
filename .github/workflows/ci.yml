@@ -27,5 +27,7 @@ jobs:
           python3 fix_trial_20days_v9740.py
       - name: Test trial migration against SQLite
         run: python -m unittest discover -s tests -v
+      - name: Test restore safety guards
+        run: python -m unittest discover -s tests -p "test_restore_state_guard.py" -v
       - name: Build production Docker image
         run: docker build --pull --tag relaxbo-ci:pr .
