@@ -290,6 +290,43 @@ class BannedWordsCleanupTests(unittest.TestCase):
         )
 
 
+    def test_specific_financial_and_job_scam_phrases_remain_detectable(self):
+        suspicious_cases = (
+            ("ربح المال", "أرسل لك طريقة ربح المال بسرعة"),
+            ("عمل حر براتب", "لدينا عمل حر براتب يومي مضمون"),
+            ("مساعدة مالية", "احصل على مساعدة مالية فورية"),
+            ("تحديث الضمان", "سجل الآن لتحديث الضمان"),
+            ("صرف معونة", "رابط صرف معونة عاجلة"),
+            ("اعفاء قروض", "قدم طلب اعفاء قروض الآن"),
+            ("فحص فيزا", "خدمة فحص فيزا للحسابات"),
+            ("رصيد_باي_بال", "احصل على رصيد_باي_بال مجاني"),
+        )
+        for phrase, message in suspicious_cases:
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, BANNED_WORDS)
+                self.assertTrue(
+                    contains_banned_word(
+                        message, phrase, skip_greeting_check=True
+                    )
+                )
+
+    def test_ordinary_financial_and_employment_messages_are_not_blocked(self):
+        benign_messages = (
+            "أبحث عن وظيفة مناسبة في صنعاء",
+            "وصل راتبي الشهري اليوم",
+            "أحتاج إلى تحويل بنكي لدفع رسوم الجامعة",
+            "أستخدم بطاقة فيزا للمشتريات",
+            "أتابع أخبار العملات الرقمية لأغراض الدراسة",
+            "أعمل في توصيل الطلبات مساءً",
+        )
+        false_positives = [
+            (message, word)
+            for message in benign_messages
+            for word in BANNED_WORDS
+            if contains_banned_word(message, word, skip_greeting_check=True)
+        ]
+        self.assertFalse(false_positives, repr(false_positives[:20]))
+
 class LegacyFallbackMatcherTests(unittest.TestCase):
     """Exercise the actual legacy matcher body without importing the bot."""
 
@@ -458,6 +495,39 @@ class LegacyFallbackMatcherTests(unittest.TestCase):
             ),
         )
 
+
+    def test_fallback_keeps_specific_financial_and_job_scam_detection(self):
+        suspicious_cases = (
+            ("ربح المال", "أرسل لك طريقة ربح المال بسرعة"),
+            ("عمل حر براتب", "لدينا عمل حر براتب يومي مضمون"),
+            ("مساعدة مالية", "احصل على مساعدة مالية فورية"),
+            ("تحديث الضمان", "سجل الآن لتحديث الضمان"),
+            ("صرف معونة", "رابط صرف معونة عاجلة"),
+            ("اعفاء قروض", "قدم طلب اعفاء قروض الآن"),
+            ("فحص فيزا", "خدمة فحص فيزا للحسابات"),
+            ("رصيد_باي_بال", "احصل على رصيد_باي_بال مجاني"),
+        )
+        for phrase, message in suspicious_cases:
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, BANNED_WORDS)
+                self.assertTrue(self.legacy_contains(message, phrase))
+
+    def test_fallback_does_not_block_ordinary_financial_and_job_messages(self):
+        benign_messages = (
+            "أبحث عن وظيفة مناسبة في صنعاء",
+            "وصل راتبي الشهري اليوم",
+            "أحتاج إلى تحويل بنكي لدفع رسوم الجامعة",
+            "أستخدم بطاقة فيزا للمشتريات",
+            "أتابع أخبار العملات الرقمية لأغراض الدراسة",
+            "أعمل في توصيل الطلبات مساءً",
+        )
+        false_positives = [
+            (message, word)
+            for message in benign_messages
+            for word in BANNED_WORDS
+            if self.legacy_contains(message, word)
+        ]
+        self.assertFalse(false_positives, repr(false_positives[:20]))
 
 if __name__ == "__main__":
     unittest.main()
