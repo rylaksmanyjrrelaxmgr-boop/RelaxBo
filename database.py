@@ -6329,19 +6329,28 @@ class Database(
 
     async def _migrate_penalty_defaults(self) -> None:
         """Apply the one-time legacy penalty defaults using the DB adapter."""
-        async with self.transaction() as conn:
-            if USE_MYSQL:
-                key_col, value_col = "`key`", "`value`"
-            else:
-                key_col, value_col = "key", "value"
+        if USE_MYSQL:
+            key_col, value_col = "`key`", "`value`"
+            # MySQL DDL implicitly commits an open transaction. Create the
+            # marker table on a standalone connection before starting the
+            # data migration transaction below.
+            async with self.connection() as conn:
+                await self._execute_with_conn(
+                    conn,
+                    "CREATE TABLE IF NOT EXISTS bootstrap_meta "
+                    f"({key_col} VARCHAR(255) PRIMARY KEY, {value_col} TEXT)",
+                )
+        else:
+            key_col, value_col = "key", "value"
 
-            # This marker table is not part of the legacy schema on all
-            # installations; create it before reading the one-time flag.
-            await self._execute_with_conn(
-                conn,
-                "CREATE TABLE IF NOT EXISTS bootstrap_meta "
-                f"({key_col} VARCHAR(255) PRIMARY KEY, {value_col} TEXT)",
-            )
+        async with self.transaction() as conn:
+            if not USE_MYSQL:
+                # This marker table is absent from some legacy schemas.
+                await self._execute_with_conn(
+                    conn,
+                    "CREATE TABLE IF NOT EXISTS bootstrap_meta "
+                    f"({key_col} VARCHAR(255) PRIMARY KEY, {value_col} TEXT)",
+                )
 
             already = await self._fetchval_with_conn(
                 conn,
