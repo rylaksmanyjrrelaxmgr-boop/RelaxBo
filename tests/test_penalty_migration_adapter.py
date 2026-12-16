@@ -11,6 +11,10 @@ class _MigrationDB:
         self.calls = []
 
     @asynccontextmanager
+    async def connection(self):
+        yield object()
+
+    @asynccontextmanager
     async def transaction(self):
         yield object()
 
