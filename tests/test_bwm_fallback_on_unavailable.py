@@ -3,6 +3,7 @@
 import ast
 import asyncio
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 from typing import List, Optional
 
@@ -27,16 +28,22 @@ class _Logger:
         pass
 
 
-def _load_checker(banned_words):
+def _load_checker(banned_words, *, wait_for=None, executor=None):
+    asyncio_api = SimpleNamespace(
+        wait_for=wait_for or asyncio.wait_for,
+        TimeoutError=asyncio.TimeoutError,
+        CancelledError=asyncio.CancelledError,
+        get_running_loop=asyncio.get_running_loop,
+    )
     namespace = {
-        "asyncio": asyncio,
+        "asyncio": asyncio_api,
         "Optional": Optional,
         "List": List,
         "logger": _Logger(),
         "_HAS_BWM": True,
         "_bwm_contains": object(),
         "get_banned_words_cached": banned_words,
-        "_get_bwm_executor": lambda: None,
+        "_get_bwm_executor": lambda: executor,
         "_normalize_text": lambda value: value,
         "_BWM_TATWEEL": chr(0x0640),
         "_BWM_UNIFY_TABLE": str.maketrans({}),
@@ -82,6 +89,33 @@ class BannedWordFallbackOnUnavailableTests(unittest.IsolatedAsyncioTestCase):
 
         checker = _load_checker(get_words)
         self.assertEqual(await checker("this is blocked", 123), "blocked")
+
+
+    async def test_executor_timeout_is_reported_as_unavailable(self):
+        async def get_words(_chat_id):
+            return ["blocked"]
+
+        async def timeout_executor_wait(awaitable, timeout):
+            if timeout == 2.0:
+                awaitable.cancel()
+                raise asyncio.TimeoutError()
+            return await asyncio.wait_for(awaitable, timeout)
+
+        checker = _load_checker(
+            get_words, wait_for=timeout_executor_wait
+        )
+        self.assertIsNone(await checker("ordinary message", 123))
+
+    async def test_executor_error_is_reported_as_unavailable(self):
+        async def get_words(_chat_id):
+            return ["blocked"]
+
+        class BrokenExecutor:
+            def submit(self, *args, **kwargs):
+                raise RuntimeError("executor unavailable")
+
+        checker = _load_checker(get_words, executor=BrokenExecutor())
+        self.assertIsNone(await checker("ordinary message", 123))
 
     def test_caller_only_marks_non_none_results_as_handled(self):
         tree = ast.parse(_SOURCE)
