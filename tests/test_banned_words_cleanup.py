@@ -3,6 +3,7 @@
 These tests deliberately exercise both the data shipped to every group and
 the matcher used by the message handler. They do not touch a live database.
 """
+import importlib
 import sys
 import types
 import unittest
@@ -10,18 +11,32 @@ from pathlib import Path
 
 from banned_words import BANNED_WORDS
 
-# Import the focused manager module without executing handlers/__init__.py,
-# which imports the Telegram application and requires python-telegram-bot.
+# Load only the focused manager, without running handlers/__init__.py (which
+# initializes the Telegram application). Restore sys.modules immediately so
+# this test cannot leak fake package objects into other tests in the same run.
 _REPO_ROOT = Path(__file__).resolve().parents[1]
-_handlers_package = types.ModuleType("handlers")
-_handlers_package.__path__ = [str(_REPO_ROOT / "handlers")]
-sys.modules.setdefault("handlers", _handlers_package)
+_saved_handlers_modules = {
+    name: module for name, module in sys.modules.items()
+    if name == "handlers" or name.startswith("handlers.")
+}
+try:
+    _handlers_package = types.ModuleType("handlers")
+    _handlers_package.__path__ = [str(_REPO_ROOT / "handlers")]
+    sys.modules["handlers"] = _handlers_package
 
-_messages_package = types.ModuleType("handlers.messages")
-_messages_package.__path__ = [str(_REPO_ROOT / "handlers" / "messages")]
-sys.modules.setdefault("handlers.messages", _messages_package)
+    _messages_package = types.ModuleType("handlers.messages")
+    _messages_package.__path__ = [str(_REPO_ROOT / "handlers" / "messages")]
+    sys.modules["handlers.messages"] = _messages_package
 
-from handlers.messages.banned_words_manager import contains_banned_word
+    _manager_module = importlib.import_module(
+        "handlers.messages.banned_words_manager"
+    )
+    contains_banned_word = _manager_module.contains_banned_word
+finally:
+    for _name in tuple(sys.modules):
+        if _name == "handlers" or _name.startswith("handlers."):
+            sys.modules.pop(_name, None)
+    sys.modules.update(_saved_handlers_modules)
 
 
 class BannedWordsCleanupTests(unittest.TestCase):
