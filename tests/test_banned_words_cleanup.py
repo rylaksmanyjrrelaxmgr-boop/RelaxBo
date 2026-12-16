@@ -91,6 +91,41 @@ class BannedWordsCleanupTests(unittest.TestCase):
             + ", ".join(sorted(missing)),
         )
 
+    def test_primary_compact_matching_rejects_phrases_inside_larger_tokens(self):
+        # Long compact phrases must still respect token boundaries. Without
+        # this regression, the >=6-character shortcut accepts these suffixes.
+        cases = (
+            ("مقاطع اطفال", "مقاطعاطفاليات"),
+            ("ورعان", "ورعاني"),
+            ("بنت صغيرة", "بنتصغيرةالمدرسة"),
+            ("فتاة صغيرة", "فتاةصغيرةالمدرسة"),
+            ("ورع", "ورعاني"),
+        )
+        for banned_phrase, larger_token in cases:
+            with self.subTest(banned_phrase=banned_phrase):
+                self.assertFalse(
+                    contains_banned_word(
+                        larger_token, banned_phrase, skip_greeting_check=True
+                    ),
+                    f"Matched a phrase inside a larger token: {larger_token!r}",
+                )
+
+    def test_primary_compact_matching_keeps_separator_evasion_detection(self):
+        self.assertTrue(
+            contains_banned_word(
+                "بلاغ: مقاطع-اطفال هنا",
+                "مقاطع اطفال",
+                skip_greeting_check=True,
+            )
+        )
+        self.assertTrue(
+            contains_banned_word(
+                "بلاغ: بنت_صغيرة هنا",
+                "بنت صغيرة",
+                skip_greeting_check=True,
+            )
+        )
+
     def test_retained_child_safety_phrases_match_real_messages(self):
         # Cover distinct retained protections: explicit exploitation, sexual
         # content involving minors, grooming-style solicitation, and child
