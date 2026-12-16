@@ -3,7 +3,7 @@ services:
     name: relaxbo-rsns
     env: python
     plan: starter
-    buildCommand: apt-get update -qq && apt-get install -y -qq tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng tesseract-ocr-fas tesseract-ocr-rus libzbar0 ffmpeg && pip install --upgrade pip && pip install -r requirements.txt
+    buildCommand: apt-get update -qq && apt-get install -y -qq tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng tesseract-ocr-fas tesseract-ocr-rus libzbar0 ffmpeg && pip install --upgrade pip && pip install -r requirements.txt && python3 fix_pool_headroom_v9738.py && python3 fix_trial_20days_v9740.py
     startCommand: python bot.py
     healthCheckPath: /health
     autoDeploy: true
