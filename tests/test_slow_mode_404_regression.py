@@ -79,6 +79,7 @@ class SlowMode404RegressionTests(unittest.IsolatedAsyncioTestCase):
             "os": os,
             "re": re,
             "logger": Mock(),
+            "_as_bool": lambda value, default=False: (bool(value) if value is not None else default),
             "_SLOW_MODE_AUTO": True,
             "_SLOW_MODE_UNSUPPORTED": False,
             "_SLOW_MODE_LAST_WARN_TS": 0.0,
