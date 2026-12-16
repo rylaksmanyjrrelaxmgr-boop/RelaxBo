@@ -27,7 +27,7 @@ class RestoreStateGuardTests(unittest.TestCase):
         restore = source[start:end]
         transaction_start = restore.index("async with conn.transaction():")
         verification = restore.index("verify = {}")
-        transaction_end = restore.index("\n        #", verification)
+        transaction_end = restore.index("\n        parts = []", verification)
         self.assertLess(transaction_start, verification)
         self.assertLess(verification, transaction_end)
         self.assertNotIn("RESTART IDENTITY CASCADE", restore)
