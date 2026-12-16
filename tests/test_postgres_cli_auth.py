@@ -55,6 +55,11 @@ class PostgreSQLCliAuthTests(unittest.TestCase):
             prepare_pg_cli_auth(
                 "postgresql://bot:bad%0Ainjected@db.example:5432/relax")
 
+    def test_sslpassword_uri_parameter_is_rejected(self):
+        with self.assertRaises(ValueError):
+            prepare_pg_cli_auth(
+                "postgresql://bot@db.example/relax?sslpassword=private-key-secret")
+
     def test_conflicting_uri_password_sources_are_rejected(self):
         with self.assertRaises(ValueError):
             prepare_pg_cli_auth(
