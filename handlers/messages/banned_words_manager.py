@@ -483,10 +483,9 @@ def _boundary_ok_at(
     """
     if compact_word == compact_text:
         return True
-    # الكلمات الطويلة (≥6) مقبولة بلا فحص حدود
-    if len(compact_word) >= 6:
-        return True
-
+    # لا تتجاوز فحص الحدود للكلمات الطويلة؛ فقد تظهر العبارة
+    # داخل كلمة عربية/لاتينية أطول بعد إزالة الفواصل.
+    
     end_idx = idx + len(compact_word)
     before = compact_text[idx - 1] if idx > 0 else ''
     after = compact_text[end_idx] if end_idx < len(compact_text) else ''
