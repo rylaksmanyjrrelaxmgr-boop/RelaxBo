@@ -8,7 +8,7 @@ import sys
 import time
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 class _FakeResponse:
@@ -78,7 +78,7 @@ class SlowMode404RegressionTests(unittest.IsolatedAsyncioTestCase):
             "time": time,
             "os": os,
             "re": re,
-            "logger": logging.getLogger("slow_mode_404_test"),
+            "logger": Mock(),
             "_SLOW_MODE_AUTO": True,
             "_SLOW_MODE_UNSUPPORTED": False,
             "_SLOW_MODE_LAST_WARN_TS": 0.0,
@@ -102,7 +102,11 @@ class SlowMode404RegressionTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(sys.modules, {"aiohttp": fake_aiohttp}):
             await handlers._apply_slow_mode(context, -100123, settings)
 
-        self.assertTrue(self.namespace["_SLOW_MODE_UNSUPPORTED"])
+        self.assertTrue(
+            self.namespace["_SLOW_MODE_UNSUPPORTED"],
+            f"slow mode failed before 404 handling: "
+            f"{self.namespace['logger'].debug.call_args_list!r}",
+        )
         self.assertEqual(len(_FakeSession.instances), 1)
         self.assertEqual(len(_FakeSession.instances[0].post_calls), 1)
 
