@@ -64,6 +64,17 @@ from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
+
+def _restrict_backup_permissions(path: Path) -> None:
+    """Limit database backup files to the owning OS user (POSIX mode 0600)."""
+    try:
+        os.chmod(path, 0o600)
+    except OSError as exc:
+        logger.warning(
+            "تعذر تقييد صلاحيات ملف النسخة الاحتياطية: %s",
+            type(exc).__name__)
+
+
 # 🆕 v7.4.8 FIX-B5: حد أقصى لحجم الملف المضغوط قبل decompress.
 # السبب: منع OOM عند محاولة استعادة ملف ضخم (نظرياً GZIP يمكن
 # أن ينتج ملفاً أكبر بكثير من المضغوط).
@@ -127,6 +138,7 @@ class BackupMixin:
                 if (not compressed_path.exists()
                         or compressed_path.stat().st_size == 0):
                     return False
+                _restrict_backup_permissions(compressed_path)
                 try:
                     with gzip.open(compressed_path, "rb") as f:
                         f.read(1)
@@ -254,6 +266,7 @@ class BackupMixin:
                         except OSError:
                             pass
                         return False
+                    _restrict_backup_permissions(backup_file)
 
                     if compress:
                         compressed = await self._compress_backup(backup_file)
@@ -338,6 +351,14 @@ class BackupMixin:
                         except OSError:
                             pass
                         return False
+                    if not backup_file.is_file() or backup_file.stat().st_size <= 0:
+                        logger.error("❌ mysqldump returned success but produced no usable file")
+                        try:
+                            backup_file.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        return False
+                    _restrict_backup_permissions(backup_file)
 
                     if compress:
                         compressed = await self._compress_backup(backup_file)
@@ -384,6 +405,11 @@ class BackupMixin:
                         str(self.PATHS.DB),
                         str(backup_file),
                     )
+
+                if not backup_file.is_file() or backup_file.stat().st_size <= 0:
+                    logger.error("❌ SQLite backup output is missing or empty")
+                    return False
+                _restrict_backup_permissions(backup_file)
 
                 if compress:
                     compressed = await self._compress_backup(backup_file)
