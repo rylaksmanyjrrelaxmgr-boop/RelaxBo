@@ -3989,7 +3989,7 @@ class CallbackHandlers:
                 try:
                     _seen_backups = set()
                     _items = []
-                    for _pat in ("backup_*.db", "backup_*.dump",
+                    for _pat in ("backup_*.db", "backup_*.db.gz", "backup_*.dump",
                                  "backup_*.dump.gz", "backup_*.sql",
                                  "backup_*.sql.gz"):
                         for _b in PATHS.BACKUPS.glob(_pat):
@@ -4933,7 +4933,7 @@ class CallbackHandlers:
                 # data below its 64-byte limit.
                 if (not fname or len(fname) > 40 or
                         not re.fullmatch(
-                            r"backup_[A-Za-z0-9_.-]+\.(?:db|dump|dump\.gz|sql|sql\.gz)",
+                            r"backup_[A-Za-z0-9_.-]+\.(?:db|db\.gz|dump|dump\.gz|sql|sql\.gz)",
                             fname)):
                     await safe_edit(query, "❌ اسم النسخة غير صالح.",
                                     bot=context.bot); return
