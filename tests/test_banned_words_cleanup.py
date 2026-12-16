@@ -254,6 +254,11 @@ class LegacyFallbackMatcherTests(unittest.TestCase):
             "_HAS_BWM": False,
             "_bwm_contains": None,
             "_normalize_text": _actual_normalize_text,
+            "_BWM_TATWEEL": chr(0x0640),
+            "_BWM_UNIFY_TABLE": str.maketrans({
+                "أ": "ا", "إ": "ا", "آ": "ا",
+                "ى": "ي", "ة": "ه", "ؤ": "و", "ئ": "ي",
+            }),
             "ANTIEVASION_COMPACT_WORDS": True,
         }
         module = ast.Module(body=nodes, type_ignores=[])
