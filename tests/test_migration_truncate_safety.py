@@ -15,7 +15,8 @@ def _load_sql_builder():
         node for node in tree.body
         if isinstance(node, ast.FunctionDef) and node.name in wanted
     ]
-    namespace = {}
+    import re
+    namespace = {"re": re}
     exec(compile(ast.Module(body=nodes, type_ignores=[]),
                  str(SOURCE), "exec"), namespace)
     return namespace["build_truncate_sql"]
