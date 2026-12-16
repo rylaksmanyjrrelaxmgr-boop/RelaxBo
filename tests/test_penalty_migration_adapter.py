@@ -45,6 +45,23 @@ class PenaltyMigrationAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("ON CONFLICT (key)", upsert_sql)
         self.assertEqual(db.calls[-2][2], ("penalty_migrated_v5776", "1"))
 
+    async def test_migration_uses_sqlite_upsert_syntax(self):
+        db = _MigrationDB()
+        with patch.object(database, "USE_MYSQL", False), patch.object(
+            database, "USE_POSTGRES", False
+        ):
+            await database.Database._migrate_penalty_defaults(db)
+
+        select_sql = db.calls[0][1]
+        upsert_sql = db.calls[-1][1]
+        self.assertIn("SELECT value", select_sql)
+        self.assertIn("WHERE key = ?", select_sql)
+        self.assertIn("ON CONFLICT (key)", upsert_sql)
+        self.assertIn("SET value = excluded.value", upsert_sql)
+        self.assertEqual(
+            db.calls[-1][2], ("penalty_migrated_v5776", "1")
+        )
+
     async def test_migration_uses_mysql_upsert_syntax(self):
         db = _MigrationDB()
         with patch.object(database, "USE_MYSQL", True):
