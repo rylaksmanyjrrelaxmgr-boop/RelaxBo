@@ -6323,34 +6323,66 @@ class Database(
                     f"❌ فشل التهيئة: {e}", exc_info=True)
                 return False
 
+    async def _migrate_penalty_defaults(self) -> None:
+        """Apply the one-time legacy penalty defaults using the DB adapter."""
+        async with self.transaction() as conn:
+            if USE_MYSQL:
+                key_col, value_col = "`key`", "`value`"
+            else:
+                key_col, value_col = "key", "value"
+
+            already = await self._fetchval_with_conn(
+                conn,
+                f"SELECT {value_col} FROM bootstrap_meta WHERE {key_col} = ?",
+                "penalty_migrated_v5776",
+                default=None,
+            )
+            if already:
+                logger.debug("v5.7.76 penalty migration: already done")
+                return
+
+            r1 = await self._execute_with_conn(
+                conn,
+                "UPDATE group_security SET auto_penalty = 'mute' "
+                "WHERE auto_penalty = 'none' OR auto_penalty IS NULL",
+            )
+            r2 = await self._execute_with_conn(
+                conn,
+                "UPDATE group_security SET warn_penalty = 'mute' "
+                "WHERE warn_penalty = 'ban'",
+            )
+            r3 = await self._execute_with_conn(
+                conn,
+                "UPDATE group_security SET delete_penalty = 'mute' "
+                "WHERE delete_penalty = 'none' OR delete_penalty IS NULL",
+            )
+
+            if USE_MYSQL:
+                upsert = (
+                    "INSERT INTO bootstrap_meta "
+                    f"({key_col}, {value_col}) VALUES (?, ?) "
+                    f"ON DUPLICATE KEY UPDATE {value_col} = VALUES({value_col})"
+                )
+            else:
+                upsert = (
+                    "INSERT INTO bootstrap_meta "
+                    f"({key_col}, {value_col}) VALUES (?, ?) "
+                    f"ON CONFLICT ({key_col}) DO UPDATE "
+                    f"SET {value_col} = excluded.{value_col}"
+                )
+            await self._execute_with_conn(
+                conn, upsert, "penalty_migrated_v5776", "1"
+            )
+            logger.info(
+                "🆕 v5.7.76 penalty migration: auto=%s warn=%s delete=%s",
+                r1, r2, r3,
+            )
+
     async def initialize_db(self) -> bool:
         result = await self._bootstrap(with_background=True)
         if result:
-            # 🆕 v5.7.76 FIX-PENALTY-MIGRATE: update existing chats
             try:
-                async with self.acquire() as conn:
-                    already = await conn.fetchval(
-                        "SELECT value FROM bootstrap_meta WHERE key = $1",
-                        'penalty_migrated_v5776')
-                    if not already:
-                        r1 = await conn.execute(
-                            "UPDATE group_security SET auto_penalty = 'mute' "
-                            "WHERE auto_penalty = 'none' OR auto_penalty IS NULL")
-                        r2 = await conn.execute(
-                            "UPDATE group_security SET warn_penalty = 'mute' "
-                            "WHERE warn_penalty = 'ban'")
-                        r3 = await conn.execute(
-                            "UPDATE group_security SET delete_penalty = 'mute' "
-                            "WHERE delete_penalty = 'none' OR delete_penalty IS NULL")
-                        await conn.execute(
-                            "INSERT INTO bootstrap_meta (key, value) "
-                            "VALUES ('penalty_migrated_v5776', '1') "
-                            "ON CONFLICT (key) DO UPDATE SET value = '1'")
-                        logger.info(
-                            "🆕 v5.7.76 penalty migration: "
-                            "auto=%s warn=%s delete=%s", r1, r2, r3)
-                    else:
-                        logger.debug("v5.7.76 penalty migration: already done")
+                await self._migrate_penalty_defaults()
             except Exception as _pm_e:
                 logger.warning("v5.7.76 penalty migration: %s", _pm_e)
             logger.info("✅ تم تهيئة DB")
