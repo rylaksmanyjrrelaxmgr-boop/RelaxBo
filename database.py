@@ -4870,6 +4870,13 @@ class Database(
                     tables_processed += 1
                 except Exception as e:
                     logger.warning(f"⚠️ {table}: {e}")
+            # The payment path requires this column. Verify it explicitly:
+            # the batch migration helper logs some DDL errors instead of raising.
+            if not await self._column_exists(conn, "gift_codes", "invoice_number"):
+                raise RuntimeError(
+                    "Required migration missing: gift_codes.invoice_number"
+                )
+
             # One gift code per paid invoice. The column is added by
             # _MIGRATIONS_TYPES; this index is portable and idempotent.
             try:
@@ -4899,6 +4906,7 @@ class Database(
                 logger.warning(
                     "⚠️ gift_codes invoice index migration: %s", index_e
                 )
+                raise
             if total_added > 0:
                 logger.info(
                     f"⚡ الترحيل: +{total_added} عمود "
@@ -6215,7 +6223,7 @@ class Database(
         else:
             t_mig = time.monotonic()
 
-            await self._run_with_savepoint(
+            migration_ok, migration_error = await self._run_with_savepoint(
                 conn, "sp_migrate_schema",
                 self._migrate_schema, conn,
                 on_fail="log",
@@ -6229,10 +6237,17 @@ class Database(
 
             elapsed = time.monotonic() - t_mig
 
-            ok = await self._upsert_setting(
-                conn, "bootstrap_hash", current_hash)
-            if not ok:
-                logger.error("❌ فشل حفظ bootstrap_hash")
+            if migration_ok:
+                ok = await self._upsert_setting(
+                    conn, "bootstrap_hash", current_hash)
+                if not ok:
+                    logger.error("❌ فشل حفظ bootstrap_hash")
+            else:
+                logger.error(
+                    "❌ schema migration failed; bootstrap_hash was not updated "
+                    "so the migration will be retried on next startup: %s",
+                    migration_error,
+                )
             logger.info(f"✅ ترحيل في {elapsed:.2f}s")
 
         try:
