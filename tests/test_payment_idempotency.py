@@ -38,6 +38,14 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         self.assertIn("CREATE UNIQUE INDEX IF NOT EXISTS", DATABASE)
         self.assertIn("idx_gift_codes_invoice_number", DATABASE)
 
+    def test_invoice_validator_binds_payload_plan_to_invoice_and_record(self):
+        start = BOT.index("async def _validate_invoice_for_payment")
+        end = BOT.index("async def pre_checkout", start)
+        method = BOT[start:end]
+        self.assertIn("invoice_plan_id != payload_plan_id", method)
+        self.assertIn("resolved_plan_id != payload_plan_id", method)
+        self.assertIn('"plan_mismatch"', method)
+
     def test_final_payment_handler_checks_currency_and_amount(self):
         start = BOT.index("async def successful_payment")
         end = BOT.index("async def keep_alive", start)
