@@ -17,8 +17,9 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         method = SUBSCRIPTIONS[start:end]
         self.assertIn("AND status = 'pending'", method)
         self.assertIn("AND provider_payment_id IS NULL", method)
+        self.assertIn("AND plan_id = {}", method)
         self.assertIn("if changed != 1:", method)
-        self.assertIn("invoice_number, user_id", method)
+        self.assertIn("invoice_number, user_id, plan_id", method)
 
     def test_gift_claim_and_insert_share_one_transaction(self):
         start = SUBSCRIPTIONS.index(
@@ -37,6 +38,26 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         self.assertIn('("invoice_number", "VARCHAR(128)")', MIGRATIONS)
         self.assertIn("CREATE UNIQUE INDEX IF NOT EXISTS", DATABASE)
         self.assertIn("idx_gift_codes_invoice_number", DATABASE)
+
+    def test_required_gift_schema_failure_is_retried_on_next_boot(self):
+        migration = DATABASE[
+            DATABASE.index("async def _migrate_schema"):
+            DATABASE.index("def _get_secondary_indexes", DATABASE.index("async def _migrate_schema"))
+        ]
+        self.assertIn(
+            'if not await self._column_exists(conn, "gift_codes", "invoice_number"):',
+            migration,
+        )
+        self.assertIn("raise RuntimeError(", migration)
+        self.assertIn("raise\n            if total_added > 0:", migration)
+
+        bootstrap = DATABASE[
+            DATABASE.index("async def _do_bootstrap_inner"):
+            DATABASE.index("async def _bootstrap", DATABASE.index("async def _do_bootstrap_inner"))
+        ]
+        self.assertIn("migration_ok, migration_error =", bootstrap)
+        self.assertIn("if migration_ok:", bootstrap)
+        self.assertIn("bootstrap_hash was not updated", bootstrap)
 
     def test_invoice_validator_binds_payload_plan_to_invoice_and_record(self):
         start = BOT.index("async def _validate_invoice_for_payment")
