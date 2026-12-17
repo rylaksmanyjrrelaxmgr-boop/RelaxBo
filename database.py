@@ -4872,7 +4872,13 @@ class Database(
                     logger.warning(f"⚠️ {table}: {e}")
             # The payment path requires this column. Verify it explicitly:
             # the batch migration helper logs some DDL errors instead of raising.
-            if not await self._column_exists(conn, "gift_codes", "invoice_number"):
+            # Re-read exact column names after the batch migration. Avoid
+            # SHOW COLUMNS ... LIKE on MySQL here because underscores in a
+            # LIKE pattern are wildcards and could produce a false positive.
+            gift_columns = await self._fetch_all_columns_map(
+                conn, ["gift_codes"]
+            )
+            if "invoice_number" not in gift_columns.get("gift_codes", set()):
                 raise RuntimeError(
                     "Required migration missing: gift_codes.invoice_number"
                 )
