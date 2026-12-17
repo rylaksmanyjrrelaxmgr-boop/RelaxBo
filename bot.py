@@ -1756,6 +1756,21 @@ async def _validate_invoice_for_payment(user_id: int, payload: str):
         return None, None, None, "db_error"
     if not plan:
         return None, None, None, "plan_missing"
+    try:
+        invoice_plan_id = int(invoice.get('plan_id'))
+        payload_plan_id = int(plan_id)
+        resolved_plan_id = int(plan.get('id'))
+    except (TypeError, ValueError):
+        return None, None, None, "plan_mismatch"
+    if (invoice_plan_id != payload_plan_id
+            or resolved_plan_id != payload_plan_id):
+        logger.warning(
+            "Payment plan mismatch user=%s invoice=%s "
+            "invoice_plan=%s payload_plan=%s resolved_plan=%s",
+            user_id, invoice_number, invoice_plan_id,
+            payload_plan_id, resolved_plan_id,
+        )
+        return None, None, None, "plan_mismatch"
     return invoice, plan, data, None
 
 async def pre_checkout(update, context):
