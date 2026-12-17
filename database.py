@@ -752,6 +752,81 @@ class _FactoryFailed(Exception):
         self.pool = pool
 
 
+class _MySQLCommandResult:
+    """Small result for MySQL statements that do not return rows."""
+
+    def __init__(self, rowcount: int, lastrowid: Any):
+        self.rowcount = rowcount
+        self.lastrowid = lastrowid
+
+    async def close(self):
+        return None
+
+    async def fetchone(self):
+        return None
+
+    async def fetchall(self):
+        return []
+
+
+class _MySQLConnectionAdapter:
+    """Provide the execute() convenience used by the database mixins.
+
+    asyncmy exposes SQL execution through cursors, unlike asyncpg and
+    aiosqlite. Keep cursor() and connection lifecycle methods delegated to the
+    original connection, while adapting execute()/executemany().
+    """
+
+    def __init__(self, connection):
+        self._connection = connection
+
+    def __getattr__(self, name):
+        return getattr(self._connection, name)
+
+    @staticmethod
+    def _normalize_execute_params(params, extra):
+        if extra:
+            return ((params,) + extra) if params is not None else extra
+        if params is None:
+            return ()
+        return params
+
+    async def execute(self, query, params=None, *extra):
+        args = self._normalize_execute_params(params, extra)
+        cursor = await self._connection.cursor()
+        try:
+            await cursor.execute(query, args)
+            if cursor.description is None:
+                result = _MySQLCommandResult(
+                    cursor.rowcount, cursor.lastrowid
+                )
+                await cursor.close()
+                return result
+            return cursor
+        except BaseException:
+            try:
+                await cursor.close()
+            except Exception:
+                pass
+            raise
+
+    async def executemany(self, query, params_list):
+        cursor = await self._connection.cursor()
+        try:
+            await cursor.executemany(query, params_list)
+            result = _MySQLCommandResult(
+                cursor.rowcount, cursor.lastrowid
+            )
+            await cursor.close()
+            return result
+        except BaseException:
+            try:
+                await cursor.close()
+            except Exception:
+                pass
+            raise
+
+
 async def _create_pool_with_retry(
     pool_factory: Callable[[], Awaitable[Any]],
     name: str,
@@ -4825,21 +4900,24 @@ class Database(
             raise RuntimeError("❌ database_tables.py غير متاح")
 
         async def _do_all(c):
+            target_conn = (
+                _MySQLConnectionAdapter(c) if USE_MYSQL else c
+            )
             if USE_POSTGRES:
-                await create_tables_postgres(c, logger, TimeUtils)
+                await create_tables_postgres(target_conn, logger, TimeUtils)
                 logger.info("✅ جداول PG")
             elif USE_MYSQL:
-                await create_tables_mysql(c, logger, TimeUtils)
+                await create_tables_mysql(target_conn, logger, TimeUtils)
                 logger.info("✅ جداول MySQL")
             else:
-                await create_tables_sqlite(c, logger, TimeUtils)
+                await create_tables_sqlite(target_conn, logger, TimeUtils)
                 logger.info("✅ جداول SQLite")
             if hasattr(self, "ensure_settings_unique_constraint"):
                 try:
                     fn = self.ensure_settings_unique_constraint
                     sig = inspect.signature(fn)
                     if "conn" in sig.parameters:
-                        await fn(conn=c)
+                        await fn(conn=target_conn)
                     else:
                         await fn()
                     logger.info("✅ UNIQUE settings.key")
