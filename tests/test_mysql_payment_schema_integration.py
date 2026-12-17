@@ -65,8 +65,10 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.db._ensure_bigint_ids = skip_bigint_ids
         self.db._migrate_delete_penalty_type = skip_delete_penalty_type
 
+        await self._execute("DROP TRIGGER IF EXISTS reject_gift_insert")
         await self._execute("DROP TABLE IF EXISTS migration_probe")
         await self._execute("DROP TABLE IF EXISTS gift_codes")
+        await self._execute("DROP TABLE IF EXISTS invoices")
         await self._execute(
             """
             CREATE TABLE gift_codes (
@@ -88,6 +90,22 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         )
         await self._execute(
             """
+            CREATE TABLE invoices (
+                number VARCHAR(128) PRIMARY KEY,
+                user_id BIGINT NOT NULL,
+                plan_id BIGINT NOT NULL,
+                amount INT NOT NULL DEFAULT 0,
+                currency VARCHAR(10) NOT NULL DEFAULT 'XTR',
+                status VARCHAR(20) NOT NULL DEFAULT 'pending',
+                provider VARCHAR(30) DEFAULT 'xtr',
+                provider_payment_id VARCHAR(128) NULL,
+                paid_at DATETIME NULL,
+                created_at DATETIME NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """
+        )
+        await self._execute(
+            """
             INSERT INTO gift_codes(code, invoiceXnumber, invoice_number_extra)
             VALUES ('existing-code', 'legacy-ref', 'near-match')
             """
@@ -96,8 +114,10 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         if getattr(self, "conn", None) is not None:
             try:
+                await self._execute("DROP TRIGGER IF EXISTS reject_gift_insert")
                 await self._execute("DROP TABLE IF EXISTS migration_probe")
                 await self._execute("DROP TABLE IF EXISTS gift_codes")
+                await self._execute("DROP TABLE IF EXISTS invoices")
             finally:
                 await self.conn.ensure_closed()
         if getattr(self, "database_module", None) is not None:
@@ -118,6 +138,80 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
             return await cursor.fetchone()
         finally:
             await cursor.close()
+
+    async def test_mysql_gift_payment_is_atomic_and_idempotent(self):
+        await self.db._migrate_schema(self.conn)
+        self.db._pool = _SingleConnectionPool(self.conn)
+        self.db._initialized = True
+        try:
+            await self._execute(
+                "INSERT INTO invoices "
+                "(number, user_id, plan_id, amount, currency, status) "
+                "VALUES (%s, %s, %s, %s, %s, 'pending')",
+                ("INV-MYSQL-OK", 7001, 12, 100, "XTR"),
+            )
+            code = await self.db.mark_gift_invoice_paid_and_create_code(
+                "INV-MYSQL-OK", 7001, "PAY-MYSQL-OK", 12
+            )
+            self.assertTrue(code)
+
+            paid = await self._fetchone(
+                "SELECT status, provider_payment_id FROM invoices "
+                "WHERE number = %s",
+                ("INV-MYSQL-OK",),
+            )
+            self.assertEqual(paid, ("paid", "PAY-MYSQL-OK"))
+            gift = await self._fetchone(
+                "SELECT code, invoice_number FROM gift_codes "
+                "WHERE invoice_number = %s",
+                ("INV-MYSQL-OK",),
+            )
+            self.assertEqual(gift, (code, "INV-MYSQL-OK"))
+
+            duplicate = await self.db.mark_gift_invoice_paid_and_create_code(
+                "INV-MYSQL-OK", 7001, "PAY-MYSQL-DUP", 12
+            )
+            self.assertIsNone(duplicate)
+            count = await self._fetchone(
+                "SELECT COUNT(*) FROM gift_codes WHERE invoice_number = %s",
+                ("INV-MYSQL-OK",),
+            )
+            self.assertEqual(count[0], 1)
+
+            await self._execute(
+                "INSERT INTO invoices "
+                "(number, user_id, plan_id, amount, currency, status) "
+                "VALUES (%s, %s, %s, %s, %s, 'pending')",
+                ("INV-MYSQL-ROLLBACK", 7002, 12, 100, "XTR"),
+            )
+            await self._execute(
+                """
+                CREATE TRIGGER reject_gift_insert
+                BEFORE INSERT ON gift_codes
+                FOR EACH ROW
+                SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT = 'simulated gift insert failure'
+                """
+            )
+            failed = await self.db.mark_gift_invoice_paid_and_create_code(
+                "INV-MYSQL-ROLLBACK", 7002, "PAY-MYSQL-ROLLBACK", 12
+            )
+            self.assertIsNone(failed)
+
+            rolled_back = await self._fetchone(
+                "SELECT status, provider_payment_id FROM invoices "
+                "WHERE number = %s",
+                ("INV-MYSQL-ROLLBACK",),
+            )
+            self.assertEqual(rolled_back, ("pending", None))
+            gift_count = await self._fetchone(
+                "SELECT COUNT(*) FROM gift_codes WHERE invoice_number = %s",
+                ("INV-MYSQL-ROLLBACK",),
+            )
+            self.assertEqual(gift_count[0], 0)
+        finally:
+            self.db._initialized = False
+            self.db._pool = None
 
     async def test_mysql_transaction_commits_and_rolls_back(self):
         # Ensure the payment column exists before testing transaction control.
