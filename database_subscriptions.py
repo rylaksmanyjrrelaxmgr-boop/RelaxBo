@@ -834,7 +834,7 @@ class SubscriptionMixin:
     async def get_plan_by_name(self, name: str) -> Optional[Dict]:
         sql = (
             "SELECT * FROM plans WHERE name = {} "
-            "AND is_active = 1 LIMIT 1".format(_ph(1))
+            "AND is_active = 1 AND is_gift = 0 LIMIT 1".format(_ph(1))
         )
         return await self.fetchone(sql, (name,))
 
