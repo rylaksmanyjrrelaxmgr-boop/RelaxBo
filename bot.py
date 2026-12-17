@@ -1833,7 +1833,27 @@ async def successful_payment(update, context):
                 _existing = await DB.get_invoice(_pd['invoice'])
                 if (_existing and _existing.get('user_id') == user_id
                         and _existing.get('status') == 'paid'):
-                    await safe_send(context.bot, user_id, "✅ الفاتورة معالجة مسبقاً.")
+                    if _pd.get('type') == 'gift':
+                        _gift_code = await DB.get_gift_code_for_invoice(
+                            _pd['invoice']
+                        )
+                        if _gift_code:
+                            await safe_send(
+                                context.bot, user_id,
+                                "🎉 كود الهدية: "
+                                f"<code>{_html_escape(str(_gift_code))}</code>",
+                                parse_mode='HTML',
+                            )
+                        else:
+                            await safe_send(
+                                context.bot, user_id,
+                                "⚠️ الفاتورة مدفوعة لكن لم يُعثر على كود الهدية. "
+                                "تواصل مع الدعم مع رقم الفاتورة: "
+                                f"<code>{_html_escape(str(_pd['invoice']))}</code>",
+                                parse_mode='HTML',
+                            )
+                    else:
+                        await safe_send(context.bot, user_id, "✅ الفاتورة معالجة مسبقاً.")
                     return
         except Exception:
             pass
