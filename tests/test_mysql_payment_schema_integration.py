@@ -65,7 +65,6 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.db._ensure_bigint_ids = skip_bigint_ids
         self.db._migrate_delete_penalty_type = skip_delete_penalty_type
 
-        await self._execute("DROP TRIGGER IF EXISTS reject_gift_insert")
         await self._execute("DROP TABLE IF EXISTS migration_probe")
         await self._execute("DROP TABLE IF EXISTS gift_codes")
         await self._execute("DROP TABLE IF EXISTS invoices")
@@ -78,7 +77,8 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 creator_id BIGINT,
                 created_at DATETIME,
                 invoiceXnumber VARCHAR(128),
-                invoice_number_extra VARCHAR(128)
+                invoice_number_extra VARCHAR(128),
+                CONSTRAINT chk_test_reject_plan CHECK (plan_id <> 999)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
             """
         )
@@ -117,7 +117,6 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         if getattr(self, "conn", None) is not None:
             try:
-                await self._execute("DROP TRIGGER IF EXISTS reject_gift_insert")
                 await self._execute("DROP TABLE IF EXISTS migration_probe")
                 await self._execute("DROP TABLE IF EXISTS gift_codes")
                 await self._execute("DROP TABLE IF EXISTS invoices")
@@ -187,17 +186,14 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 "VALUES (%s, %s, %s, %s, %s, 'pending')",
                 ("INV-MYSQL-ROLLBACK", 7002, 12, 100, "XTR"),
             )
+            # The CHECK constraint rejects plan 999 without requiring
+            # elevated MySQL privileges to create a trigger.
             await self._execute(
-                """
-                CREATE TRIGGER reject_gift_insert
-                BEFORE INSERT ON gift_codes
-                FOR EACH ROW
-                SIGNAL SQLSTATE '45000'
-                SET MESSAGE_TEXT = 'simulated gift insert failure'
-                """
+                "UPDATE invoices SET plan_id = %s WHERE number = %s",
+                (999, "INV-MYSQL-ROLLBACK"),
             )
             failed = await self.db.mark_gift_invoice_paid_and_create_code(
-                "INV-MYSQL-ROLLBACK", 7002, "PAY-MYSQL-ROLLBACK", 12
+                "INV-MYSQL-ROLLBACK", 7002, "PAY-MYSQL-ROLLBACK", 999
             )
             self.assertIsNone(failed)
 
