@@ -1238,15 +1238,62 @@ class SubscriptionMixin:
     async def mark_invoice_paid(
         self, invoice_number: str, payment_id: str
     ) -> bool:
+        """Atomically claim a pending invoice; duplicate payment updates return False."""
         sql = (
             "UPDATE invoices SET status = 'paid', "
             f"       provider_payment_id = {_ph(1)}, paid_at = {_ph(2)} "
-            "WHERE number = {}".format(_ph(3))
+            "WHERE number = {} AND status = 'pending' "
+            "AND provider_payment_id IS NULL".format(_ph(3))
         )
         paid_at = TimeUtils.utc_now() if USE_POSTGRES else TimeUtils.sql_iso()
         return await self.execute(
             sql, (payment_id, paid_at, invoice_number)
-        ) > 0
+        ) == 1
+
+    async def mark_gift_invoice_paid_and_create_code(
+        self, invoice_number: str, user_id: int,
+        payment_id: str, plan_id: int,
+    ) -> Optional[str]:
+        """Claim the invoice and create its gift code in one DB transaction."""
+        try:
+            async with self.transaction() as conn:
+                sql_paid = (
+                    "UPDATE invoices SET status = 'paid', "
+                    f"provider_payment_id = {_ph(1)}, paid_at = {_ph(2)} "
+                    "WHERE number = {} AND user_id = {} "
+                    "AND status = 'pending' AND provider_payment_id IS NULL"
+                    .format(_ph(3), _ph(4))
+                )
+                paid_at = (
+                    TimeUtils.utc_now() if USE_POSTGRES
+                    else TimeUtils.sql_iso()
+                )
+                changed = await self._execute_with_conn(
+                    conn, sql_paid, payment_id, paid_at,
+                    invoice_number, user_id,
+                )
+                if changed != 1:
+                    return None
+
+                created = (
+                    TimeUtils.utc_now() if USE_POSTGRES
+                    else TimeUtils.sql_iso()
+                )
+                code = secrets.token_urlsafe(12)
+                sql_gift = (
+                    "INSERT INTO gift_codes "
+                    f"(code, plan_id, creator_id, created_at) VALUES ({_phs(4)})"
+                )
+                await self._execute_with_conn(
+                    conn, sql_gift, code, plan_id, user_id, created
+                )
+                return code
+        except Exception as e:
+            logger.error(
+                "❌ mark_gift_invoice_paid_and_create_code "
+                "invoice=%s: %s", invoice_number, e, exc_info=True,
+            )
+            return None
 
     async def get_invoice(self, number: str) -> Optional[Dict]:
         sql = "SELECT * FROM invoices WHERE number = {}".format(_ph(1))
@@ -1320,15 +1367,24 @@ class SubscriptionMixin:
                         "UPDATE invoices SET status = 'paid', "
                         f"       provider_payment_id = {_ph(1)}, "
                         f"       paid_at = {_ph(2)} "
-                        "WHERE number = {}".format(_ph(3))
+                        "WHERE number = {} AND user_id = {} "
+                        "AND status = 'pending' AND provider_payment_id IS NULL"
+                        .format(_ph(3), _ph(4))
                     )
                     paid_at = (
                         TimeUtils.utc_now() if USE_POSTGRES
                         else TimeUtils.sql_iso()
                     )
-                    await self._execute_with_conn(
-                        conn, sql_paid, payment_id, paid_at, invoice_number
+                    changed = await self._execute_with_conn(
+                        conn, sql_paid, payment_id, paid_at,
+                        invoice_number, user_id,
                     )
+                    if changed != 1:
+                        logger.info(
+                            "ℹ️ Payment already claimed or invoice changed: %s",
+                            invoice_number,
+                        )
+                        return False
 
                     current_end = await self._get_current_end(conn, user_id)
                     now = TimeUtils.utc_now()
