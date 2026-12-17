@@ -307,6 +307,10 @@ _MIGRATIONS_TYPES: Dict[str, List[Tuple[str, str]]] = {
     "users": [
         ("active_channel", "INTEGER DEFAULT NULL")
     ],
+    "gift_codes": [
+        # Unique invoice reference allows safe recovery after a lost reply.
+        ("invoice_number", "VARCHAR(128)"),
+    ],
     "bot_groups": [
         ("log_channel_id", "BIGINT DEFAULT NULL"),
     ],
