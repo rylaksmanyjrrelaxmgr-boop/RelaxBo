@@ -120,6 +120,9 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
             await cursor.close()
 
     async def test_mysql_transaction_commits_and_rolls_back(self):
+        # Ensure the payment column exists before testing transaction control.
+        await self.db._migrate_schema(self.conn)
+
         # Exercise Database.transaction() with the actual asyncmy connection,
         # not a fake connection API. asyncmy exposes SQL execution via cursors.
         self.db._pool = _SingleConnectionPool(self.conn)
