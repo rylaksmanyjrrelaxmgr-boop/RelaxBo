@@ -74,6 +74,9 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
             CREATE TABLE gift_codes (
                 id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
                 code VARCHAR(64) NOT NULL UNIQUE,
+                plan_id INT,
+                creator_id BIGINT,
+                created_at DATETIME,
                 invoiceXnumber VARCHAR(128),
                 invoice_number_extra VARCHAR(128)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
