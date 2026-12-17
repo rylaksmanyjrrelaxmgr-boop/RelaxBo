@@ -4844,7 +4844,9 @@ class Database(
     async def _migrate_schema(self, conn):
         if USE_MYSQL:
             try:
-                await conn.execute("SET SESSION FOREIGN_KEY_CHECKS=0")
+                await self._execute_with_conn(
+                    conn, "SET SESSION FOREIGN_KEY_CHECKS=0"
+                )
             except Exception:
                 pass
         try:
@@ -4926,8 +4928,9 @@ class Database(
         finally:
             if USE_MYSQL:
                 try:
-                    await conn.execute(
-                        "SET SESSION FOREIGN_KEY_CHECKS=1")
+                    await self._execute_with_conn(
+                        conn, "SET SESSION FOREIGN_KEY_CHECKS=1"
+                    )
                 except Exception:
                     pass
 
