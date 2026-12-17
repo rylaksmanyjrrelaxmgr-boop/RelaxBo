@@ -4881,17 +4881,9 @@ class Database(
             # _MIGRATIONS_TYPES; this index is portable and idempotent.
             try:
                 if USE_MYSQL:
-                    cursor = await conn.cursor()
-                    try:
-                        await cursor.execute(
-                            "SHOW INDEX FROM gift_codes "
-                            "WHERE Key_name = %s",
-                            ("idx_gift_codes_invoice_number",),
-                        )
-                        gift_invoice_index = await cursor.fetchone()
-                    finally:
-                        await cursor.close()
-                    if not gift_invoice_index:
+                    if not await self._index_exists(
+                        conn, "gift_codes", "idx_gift_codes_invoice_number"
+                    ):
                         await conn.execute(
                             "CREATE UNIQUE INDEX idx_gift_codes_invoice_number "
                             "ON gift_codes(invoice_number)"
