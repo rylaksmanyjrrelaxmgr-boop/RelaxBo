@@ -478,7 +478,8 @@ class MigrationsMixin:
                 finally:
                     await cursor.close()
                 if not exists:
-                    await conn.execute(
+                    await self._execute_with_conn(
+                        conn,
                         f"ALTER TABLE `{table}` "
                         f"ADD COLUMN `{col_name}` {col_def}"
                     )
@@ -551,8 +552,8 @@ class MigrationsMixin:
                 alters = ", ".join([
                     f"ADD COLUMN `{c}` {t}" for c, t in safe_cols
                 ])
-                await conn.execute(
-                    f"ALTER TABLE `{table}` {alters}"
+                await self._execute_with_conn(
+                    conn, f"ALTER TABLE `{table}` {alters}"
                 )
                 return len(safe_cols)
             else:
@@ -590,7 +591,8 @@ class MigrationsMixin:
                                 "VARCHAR(255) DEFAULT",
                                 safe_def, flags=re.IGNORECASE,
                             )
-                        await conn.execute(
+                        await self._execute_with_conn(
+                            conn,
                             f"ALTER TABLE `{table}` "
                             f"ADD COLUMN `{col_name}` {safe_def}"
                         )
@@ -823,7 +825,8 @@ class MigrationsMixin:
                             "text_hash TEXT DEFAULT ''"
                         )
                     elif USE_MYSQL:
-                        await conn.execute(
+                        await self._execute_with_conn(
+                            conn,
                             "ALTER TABLE posts ADD COLUMN "
                             "text_hash CHAR(64) DEFAULT ''"
                         )
