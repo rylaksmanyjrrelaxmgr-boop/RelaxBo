@@ -1282,10 +1282,12 @@ class SubscriptionMixin:
                 code = secrets.token_urlsafe(12)
                 sql_gift = (
                     "INSERT INTO gift_codes "
-                    f"(code, plan_id, creator_id, created_at) VALUES ({_phs(4)})"
+                    f"(code, plan_id, creator_id, created_at, invoice_number) "
+                    f"VALUES ({_phs(5)})"
                 )
                 await self._execute_with_conn(
-                    conn, sql_gift, code, plan_id, user_id, created
+                    conn, sql_gift, code, plan_id, user_id,
+                    created, invoice_number,
                 )
                 return code
         except Exception as e:
@@ -1444,6 +1446,17 @@ class SubscriptionMixin:
         except Exception as e:
             logger.error(f"❌ create_gift_code: {e}", exc_info=True)
             return None
+
+    async def get_gift_code_for_invoice(
+        self, invoice_number: str
+    ) -> Optional[str]:
+        """Return the already-issued code so duplicate updates can recover it."""
+        sql = (
+            "SELECT code FROM gift_codes WHERE invoice_number = {} "
+            "ORDER BY id DESC LIMIT 1".format(_ph(1))
+        )
+        row = await self.fetchone(sql, (invoice_number,))
+        return row.get("code") if row else None
 
     # =================================================================
     # الإحالات
