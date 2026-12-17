@@ -1369,9 +1369,9 @@ class SubscriptionMixin:
                         "UPDATE invoices SET status = 'paid', "
                         f"       provider_payment_id = {_ph(1)}, "
                         f"       paid_at = {_ph(2)} "
-                        "WHERE number = {} AND user_id = {} "
+                        "WHERE number = {} AND user_id = {} AND plan_id = {} "
                         "AND status = 'pending' AND provider_payment_id IS NULL"
-                        .format(_ph(3), _ph(4))
+                        .format(_ph(3), _ph(4), _ph(5))
                     )
                     paid_at = (
                         TimeUtils.utc_now() if USE_POSTGRES
@@ -1379,7 +1379,7 @@ class SubscriptionMixin:
                     )
                     changed = await self._execute_with_conn(
                         conn, sql_paid, payment_id, paid_at,
-                        invoice_number, user_id,
+                        invoice_number, user_id, plan_id,
                     )
                     if changed != 1:
                         logger.info(
