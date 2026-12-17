@@ -1933,7 +1933,28 @@ async def successful_payment(update, context):
             except Exception:
                 pass
             if current and current.get('status') == 'paid':
-                await safe_send(context.bot, user_id, "✅ الفاتورة معالجة مسبقاً.")
+                recovered_code = None
+                try:
+                    recovered_code = await DB.get_gift_code_for_invoice(
+                        invoice['number']
+                    )
+                except Exception:
+                    pass
+                if recovered_code:
+                    await safe_send(
+                        context.bot, user_id,
+                        "🎉 كود الهدية: "
+                        f"<code>{_html_escape(str(recovered_code))}</code>",
+                        parse_mode='HTML',
+                    )
+                else:
+                    await safe_send(
+                        context.bot, user_id,
+                        "⚠️ الفاتورة مدفوعة لكن لم يُعثر على كود الهدية. "
+                        "تواصل مع الدعم مع رقم الفاتورة: "
+                        f"<code>{_html_escape(str(invoice['number']))}</code>",
+                        parse_mode='HTML',
+                    )
             else:
                 try:
                     await _notify_dev_log(
