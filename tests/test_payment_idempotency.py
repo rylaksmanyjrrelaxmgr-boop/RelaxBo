@@ -39,6 +39,18 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         self.assertIn("CREATE UNIQUE INDEX IF NOT EXISTS", DATABASE)
         self.assertIn("idx_gift_codes_invoice_number", DATABASE)
 
+    def test_mysql_gift_index_uses_shared_index_inspector(self):
+        migration = DATABASE[
+            DATABASE.index("async def _migrate_schema"):
+            DATABASE.index("async def _index_exists", DATABASE.index("async def _migrate_schema"))
+        ]
+        self.assertIn(
+            'self._index_exists(\n                        conn, "gift_codes", "idx_gift_codes_invoice_number"',
+            migration,
+        )
+        self.assertIn("CREATE UNIQUE INDEX idx_gift_codes_invoice_number", migration)
+        self.assertNotIn("SHOW INDEX FROM gift_codes", migration)
+
     def test_required_gift_schema_failure_is_retried_on_next_boot(self):
         migration = DATABASE[
             DATABASE.index("async def _migrate_schema"):
