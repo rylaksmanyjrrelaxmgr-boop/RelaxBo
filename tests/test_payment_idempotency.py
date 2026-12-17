@@ -71,6 +71,12 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         self.assertIn("information_schema.columns", MIGRATIONS)
         self.assertIn("AND table_name = %s AND column_name = %s", MIGRATIONS)
         self.assertNotIn("SHOW COLUMNS FROM `{table}` LIKE %s", MIGRATIONS)
+        add_column_safe = MIGRATIONS[
+            MIGRATIONS.index("async def _add_column_safe"):
+            MIGRATIONS.index("async def _execute_batch_migrations")
+        ]
+        self.assertIn("FROM information_schema.columns", add_column_safe)
+        self.assertIn("AND table_name = %s AND column_name = %s", add_column_safe)
         self.assertIn("raise RuntimeError(", migration)
         self.assertIn("raise\n            if total_added > 0:", migration)
 
