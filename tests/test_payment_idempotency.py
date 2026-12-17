@@ -94,7 +94,17 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         method = BOT[start:end]
         self.assertIn("invoice_plan_id != payload_plan_id", method)
         self.assertIn("resolved_plan_id != payload_plan_id", method)
+        self.assertIn("int(plan.get('is_gift') or 0) != 0", method)
         self.assertIn('"plan_mismatch"', method)
+
+    def test_pre_checkout_uses_invoice_snapshot_not_current_plan_price(self):
+        start = BOT.index("async def pre_checkout")
+        end = BOT.index("async def successful_payment", start)
+        method = BOT[start:end]
+        self.assertIn("invoice.get('amount')", method)
+        self.assertIn("invoice.get('currency')", method)
+        self.assertNotIn("plan.get('price')", method)
+        self.assertIn("q_currency != invoice_currency", method)
 
     def test_final_payment_handler_checks_currency_and_amount(self):
         start = BOT.index("async def successful_payment")
