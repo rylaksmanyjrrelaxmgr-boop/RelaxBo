@@ -1756,6 +1756,14 @@ async def _validate_invoice_for_payment(user_id: int, payload: str):
         return None, None, None, "db_error"
     if not plan:
         return None, None, None, "plan_missing"
+    # A normal subscription payload must never resolve to a gift-only plan.
+    # get_gift_plan() already enforces is_gift=1 for gift purchases.
+    if payment_type == 'subscription':
+        try:
+            if int(plan.get('is_gift') or 0) != 0:
+                return None, None, None, "plan_mismatch"
+        except (TypeError, ValueError):
+            return None, None, None, "plan_mismatch"
     try:
         invoice_plan_id = int(invoice.get('plan_id'))
         payload_plan_id = int(plan_id)
@@ -1791,32 +1799,36 @@ async def pre_checkout(update, context):
         return
     try:
         q_currency = getattr(query, 'currency', None)
-        if q_currency and q_currency != "XTR":
-            await query.answer(ok=False, error_message="العملة غير مدعومة.")
+        invoice_currency = str(invoice.get('currency') or 'XTR')
+        if invoice_currency != "XTR" or q_currency != invoice_currency:
+            await query.answer(ok=False, error_message="العملة غير مدعومة أو لا تطابق الفاتورة.")
             return
     except Exception:
-        pass
+        await query.answer(ok=False, error_message="تعذر التحقق من عملة الفاتورة.")
+        return
     if hasattr(query, 'total_amount'):
         try:
-            _price_raw = plan.get('price')
-            expected_f = float(_price_raw) if _price_raw is not None else 0.0
+            # The invoice stores the price agreed when it was created.
+            # Do not compare against the plan's current price: it may have
+            # changed while this already-issued invoice was still pending.
+            expected_f = int(invoice.get('amount'))
         except (TypeError, ValueError):
             logger.error(
-                "pre_checkout: plan %s price غير صالح (%r) — رفض",
-                plan.get('id'), plan.get('price'),
+                "pre_checkout: invoice %s amount غير صالح (%r) — رفض",
+                invoice.get('number'), invoice.get('amount'),
             )
             try:
-                await query.answer(ok=False, error_message="خطأ في بيانات الخطة. تواصل مع الدعم.")
+                await query.answer(ok=False, error_message="خطأ في مبلغ الفاتورة. تواصل مع الدعم.")
             except Exception:
                 pass
             return
         if expected_f <= 0:
             logger.error(
-                "pre_checkout: plan %s price غير موجب (%r) — رفض",
-                plan.get('id'), plan.get('price'),
+                "pre_checkout: invoice %s amount غير موجب (%r) — رفض",
+                invoice.get('number'), invoice.get('amount'),
             )
             try:
-                await query.answer(ok=False, error_message="الخطة غير متاحة للدفع حالياً.")
+                await query.answer(ok=False, error_message="الفاتورة غير صالحة للدفع حالياً.")
             except Exception:
                 pass
             return
