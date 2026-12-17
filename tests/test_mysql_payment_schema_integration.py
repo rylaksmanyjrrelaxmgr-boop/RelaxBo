@@ -224,6 +224,7 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self._execute("DROP TABLE IF EXISTS invoices")
 
         await self.db._create_tables(self.conn)
+        await self.db._migrate_schema(self.conn)
 
         for table in ("users", "plans", "subscriptions", "invoices", "gift_codes"):
             row = await self._fetchone(
