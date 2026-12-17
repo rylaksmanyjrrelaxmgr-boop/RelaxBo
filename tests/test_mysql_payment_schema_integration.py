@@ -3,6 +3,17 @@ import unittest
 from urllib.parse import unquote, urlparse
 
 
+class _SingleConnectionPool:
+    def __init__(self, connection):
+        self.connection = connection
+
+    async def acquire(self):
+        return self.connection
+
+    async def release(self, connection):
+        return None
+
+
 class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         dsn = os.getenv("RELAXBO_TEST_MYSQL_URL")
@@ -107,6 +118,47 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
             return await cursor.fetchone()
         finally:
             await cursor.close()
+
+    async def test_mysql_transaction_commits_and_rolls_back(self):
+        # Exercise Database.transaction() with the actual asyncmy connection,
+        # not a fake connection API. asyncmy exposes SQL execution via cursors.
+        self.db._pool = _SingleConnectionPool(self.conn)
+        self.db._initialized = True
+        try:
+            async with self.db.transaction() as conn:
+                await self.db._execute_with_conn(
+                    conn,
+                    "INSERT INTO gift_codes(code, invoice_number) "
+                    "VALUES (%s, %s)",
+                    "transaction-commit-code",
+                    "INV-TX-COMMIT",
+                )
+
+            committed = await self._fetchone(
+                "SELECT code FROM gift_codes WHERE invoice_number = %s",
+                ("INV-TX-COMMIT",),
+            )
+            self.assertEqual(committed[0], "transaction-commit-code")
+
+            with self.assertRaisesRegex(RuntimeError, "force rollback"):
+                async with self.db.transaction() as conn:
+                    await self.db._execute_with_conn(
+                        conn,
+                        "INSERT INTO gift_codes(code, invoice_number) "
+                        "VALUES (%s, %s)",
+                        "transaction-rollback-code",
+                        "INV-TX-ROLLBACK",
+                    )
+                    raise RuntimeError("force rollback")
+
+            rolled_back = await self._fetchone(
+                "SELECT COUNT(*) FROM gift_codes WHERE invoice_number = %s",
+                ("INV-TX-ROLLBACK",),
+            )
+            self.assertEqual(rolled_back[0], 0)
+        finally:
+            self.db._initialized = False
+            self.db._pool = None
 
     async def test_exact_column_lookup_and_idempotent_gift_migration(self):
         # The underscore in invoice_number is a LIKE wildcard. These similar
