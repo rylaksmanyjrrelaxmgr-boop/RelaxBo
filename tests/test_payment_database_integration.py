@@ -186,6 +186,34 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
             0,
         )
 
+    async def test_real_gift_method_rejects_plan_mismatch(self):
+        self.db.conn.execute(
+            """
+            INSERT INTO invoices(number, user_id, plan_id, status)
+            VALUES ('GIFT-PLAN-MISMATCH', 15, 4, 'pending')
+            """
+        )
+        self.db.conn.commit()
+
+        result = await self.db.mark_gift_invoice_paid_and_create_code(
+            invoice_number="GIFT-PLAN-MISMATCH",
+            user_id=15,
+            payment_id="charge-gift-mismatch",
+            plan_id=3,
+        )
+
+        self.assertIsNone(result)
+        self.assertEqual(
+            self.db.conn.execute(
+                "SELECT status FROM invoices WHERE number='GIFT-PLAN-MISMATCH'"
+            ).fetchone()[0],
+            "pending",
+        )
+        self.assertEqual(
+            self.db.conn.execute("SELECT COUNT(*) FROM gift_codes").fetchone()[0],
+            0,
+        )
+
     async def test_real_subscription_method_activates_only_once(self):
         self.db.conn.executescript(
             """
