@@ -1,0 +1,134 @@
+import sqlite3
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SUBSCRIPTIONS = (ROOT / "database_subscriptions.py").read_text(encoding="utf-8")
+MIGRATIONS = (ROOT / "database_migrations.py").read_text(encoding="utf-8")
+DATABASE = (ROOT / "database.py").read_text(encoding="utf-8")
+BOT = (ROOT / "bot.py").read_text(encoding="utf-8")
+
+
+class PaymentIdempotencySourceTests(unittest.TestCase):
+    def test_subscription_claim_is_conditional_and_checks_rowcount(self):
+        start = SUBSCRIPTIONS.index("async def activate_subscription_with_payment")
+        end = SUBSCRIPTIONS.index("# إنشاء كود هدية", start)
+        method = SUBSCRIPTIONS[start:end]
+        self.assertIn("AND status = 'pending'", method)
+        self.assertIn("AND provider_payment_id IS NULL", method)
+        self.assertIn("if changed != 1:", method)
+        self.assertIn("invoice_number, user_id", method)
+
+    def test_gift_claim_and_insert_share_one_transaction(self):
+        start = SUBSCRIPTIONS.index(
+            "async def mark_gift_invoice_paid_and_create_code"
+        )
+        end = SUBSCRIPTIONS.index("async def get_gift_code_for_invoice", start)
+        method = SUBSCRIPTIONS[start:end]
+        self.assertIn("async with self.transaction() as conn:", method)
+        self.assertIn("AND status = 'pending'", method)
+        self.assertIn("if changed != 1:", method)
+        self.assertIn("invoice_number,", method)
+        self.assertIn("created, invoice_number,", method)
+
+    def test_gift_invoice_reference_has_unique_migration_index(self):
+        self.assertIn('"gift_codes": [', MIGRATIONS)
+        self.assertIn('("invoice_number", "VARCHAR(128)")', MIGRATIONS)
+        self.assertIn("CREATE UNIQUE INDEX IF NOT EXISTS", DATABASE)
+        self.assertIn("idx_gift_codes_invoice_number", DATABASE)
+
+    def test_final_payment_handler_checks_currency_and_amount(self):
+        start = BOT.index("async def successful_payment")
+        end = BOT.index("async def keep_alive", start)
+        method = BOT[start:end]
+        self.assertIn("paid_currency != invoice_currency", method)
+        self.assertIn("paid_amount != invoice_amount", method)
+        self.assertIn("mark_gift_invoice_paid_and_create_code", method)
+
+    def test_sqlite_duplicate_payment_can_claim_invoice_only_once(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE invoices (
+                number TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                provider_payment_id TEXT,
+                paid_at TEXT
+            );
+            CREATE TABLE gift_codes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                code TEXT UNIQUE NOT NULL,
+                invoice_number TEXT UNIQUE
+            );
+            INSERT INTO invoices(number, user_id, status)
+            VALUES ('INV-1', 7, 'pending');
+        """)
+        sql = (
+            "UPDATE invoices SET status='paid', provider_payment_id=?, "
+            "paid_at=? WHERE number=? AND user_id=? "
+            "AND status='pending' AND provider_payment_id IS NULL"
+        )
+        first = db.execute(sql, ("charge-1", "now", "INV-1", 7)).rowcount
+        if first == 1:
+            db.execute(
+                "INSERT INTO gift_codes(code, invoice_number) VALUES (?, ?)",
+                ("gift-1", "INV-1"),
+            )
+        db.commit()
+
+        second = db.execute(sql, ("charge-1", "later", "INV-1", 7)).rowcount
+        self.assertEqual(first, 1)
+        self.assertEqual(second, 0)
+        self.assertEqual(
+            db.execute(
+                "SELECT COUNT(*) FROM gift_codes WHERE invoice_number='INV-1'"
+            ).fetchone()[0],
+            1,
+        )
+
+    def test_gift_insert_failure_rolls_back_invoice_payment(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE invoices (
+                number TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                provider_payment_id TEXT,
+                paid_at TEXT
+            );
+            CREATE TABLE gift_codes (
+                code TEXT UNIQUE NOT NULL,
+                invoice_number TEXT UNIQUE
+            );
+            INSERT INTO invoices(number, user_id, status)
+            VALUES ('INV-2', 8, 'pending');
+            INSERT INTO gift_codes(code, invoice_number)
+            VALUES ('already-used', 'OLD-INVOICE');
+        """)
+        db.commit()
+        with self.assertRaises(sqlite3.IntegrityError):
+            with db:
+                changed = db.execute(
+                    "UPDATE invoices SET status='paid', provider_payment_id=?, "
+                    "paid_at=? WHERE number=? AND user_id=? "
+                    "AND status='pending' AND provider_payment_id IS NULL",
+                    ("charge-2", "now", "INV-2", 8),
+                ).rowcount
+                self.assertEqual(changed, 1)
+                db.execute(
+                    "INSERT INTO gift_codes(code, invoice_number) VALUES (?, ?)",
+                    ("already-used", "INV-2"),
+                )
+        self.assertEqual(
+            db.execute(
+                "SELECT status FROM invoices WHERE number='INV-2'"
+            ).fetchone()[0],
+            "pending",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
