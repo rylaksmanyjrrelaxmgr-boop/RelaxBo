@@ -1,3 +1,4 @@
+import asyncio
 import os
 import unittest
 from urllib.parse import unquote, urlparse
@@ -12,6 +13,20 @@ class _SingleConnectionPool:
 
     async def release(self, connection):
         return None
+
+
+class _ConnectionFactoryPool:
+    """Give each transaction an independent MySQL connection."""
+
+    def __init__(self, connect_kwargs):
+        self.connect_kwargs = connect_kwargs
+
+    async def acquire(self):
+        import asyncmy
+        return await asyncmy.connect(**self.connect_kwargs)
+
+    async def release(self, connection):
+        await connection.ensure_closed()
 
 
 class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
@@ -208,6 +223,53 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 ("INV-MYSQL-ROLLBACK",),
             )
             self.assertEqual(gift_count[0], 0)
+        finally:
+            self.db._initialized = False
+            self.db._pool = None
+
+    async def test_mysql_concurrent_gift_claim_creates_exactly_one_code(self):
+        await self.db._migrate_schema(self.conn)
+        parsed = urlparse(os.getenv("RELAXBO_TEST_MYSQL_URL"))
+        connect_kwargs = {
+            "host": parsed.hostname,
+            "port": parsed.port or 3306,
+            "user": unquote(parsed.username or ""),
+            "password": unquote(parsed.password or ""),
+            "db": parsed.path.lstrip("/"),
+            "charset": "utf8mb4",
+            "autocommit": True,
+        }
+        # Separate connections are essential: a single shared connection
+        # cannot reproduce two webhook workers racing for the same invoice.
+        self.db._pool = _ConnectionFactoryPool(connect_kwargs)
+        self.db._initialized = True
+        try:
+            await self._execute(
+                "INSERT INTO invoices "
+                "(number, user_id, plan_id, amount, currency, status) "
+                "VALUES (%s, %s, %s, %s, %s, 'pending')",
+                ("INV-MYSQL-RACE", 7010, 12, 100, "XTR"),
+            )
+            results = await asyncio.gather(*[
+                self.db.mark_gift_invoice_paid_and_create_code(
+                    "INV-MYSQL-RACE", 7010, f"PAY-RACE-{index}", 12
+                )
+                for index in range(12)
+            ])
+
+            issued_codes = [code for code in results if code]
+            self.assertEqual(len(issued_codes), 1)
+
+            paid = await self._fetchone(
+                "SELECT status FROM invoices WHERE number = %s",
+                ("INV-MYSQL-RACE",),
+            )
+            self.assertEqual(paid, ("paid",))
+            count = await self._fetchone(
+                "SELECT COUNT(*) FROM gift_codes WHERE invoice_number = %s",
+                ("INV-MYSQL-RACE",),
+            )
+            self.assertEqual(count[0], 1)
         finally:
             self.db._initialized = False
             self.db._pool = None
