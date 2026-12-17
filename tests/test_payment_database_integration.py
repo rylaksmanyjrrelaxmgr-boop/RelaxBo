@@ -250,6 +250,42 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
         ).fetchone()
         self.assertEqual(tuple(row), ("paid", "charge-sub-1"))
 
+    async def test_real_subscription_claim_rejects_plan_changed_after_read(self):
+        self.db.conn.executescript(
+            """
+            INSERT INTO plans(id, is_active, duration_days) VALUES (3, 1, 30);
+            INSERT INTO invoices(number, user_id, plan_id, status)
+            VALUES ('SUB-PLAN-RACE', 16, 3, 'pending');
+            """
+        )
+        original_fetch = self.db._fetchone_with_conn
+
+        async def change_invoice_plan_after_read(conn, query, *params):
+            row = await original_fetch(conn, query, *params)
+            if "FROM invoices" in query:
+                conn.execute(
+                    "UPDATE invoices SET plan_id=4 WHERE number='SUB-PLAN-RACE'"
+                )
+            return row
+
+        self.db._fetchone_with_conn = change_invoice_plan_after_read
+        result = await self.db.activate_subscription_with_payment(
+            user_id=16,
+            invoice_number="SUB-PLAN-RACE",
+            payment_id="charge-sub-race",
+            plan_id=3,
+        )
+
+        self.assertFalse(result)
+        row = self.db.conn.execute(
+            "SELECT status, plan_id FROM invoices WHERE number='SUB-PLAN-RACE'"
+        ).fetchone()
+        self.assertEqual(tuple(row), ("pending", 4))
+        self.assertEqual(
+            self.db.conn.execute("SELECT COUNT(*) FROM subscriptions").fetchone()[0],
+            0,
+        )
+
     async def test_real_subscription_method_rejects_plan_mismatch(self):
         self.db.conn.executescript(
             """
