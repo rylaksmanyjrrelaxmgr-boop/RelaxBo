@@ -1842,9 +1842,31 @@ async def successful_payment(update, context):
     if not isinstance(data, dict):
         await safe_send(context.bot, user_id, "❌ بيانات الدفع غير صالحة.")
         return
-    payment_id = payment.telegram_payment_charge_id or payment.provider_payment_charge_id
+    payment_id = (
+        getattr(payment, 'telegram_payment_charge_id', None)
+        or getattr(payment, 'provider_payment_charge_id', None)
+    )
     if not payment_id:
         await safe_send(context.bot, user_id, "❌ بيانات الدفع غير صالحة.")
+        return
+    # Revalidate the final successful-payment payload; pre_checkout alone is
+    # not sufficient because the final update is the entitlement boundary.
+    try:
+        paid_currency = getattr(payment, 'currency', None)
+        paid_amount = int(getattr(payment, 'total_amount', -1))
+        invoice_currency = str(invoice.get('currency') or 'XTR')
+        invoice_amount = int(invoice.get('amount'))
+    except (TypeError, ValueError):
+        paid_currency, paid_amount = None, -1
+        invoice_currency, invoice_amount = "XTR", -2
+    if paid_currency != invoice_currency or paid_amount != invoice_amount:
+        logger.error(
+            "successful_payment mismatch user=%s invoice=%s "
+            "currency=%r/%r amount=%r/%r",
+            user_id, invoice.get('number'), paid_currency,
+            invoice_currency, paid_amount, invoice_amount,
+        )
+        await safe_send(context.bot, user_id, "❌ بيانات الدفع لا تطابق الفاتورة.")
         return
     plan_name = plan.get('name', 'الخطة')
     if data.get('type') == 'subscription':
@@ -1865,53 +1887,46 @@ async def successful_payment(update, context):
             await safe_send(context.bot, user_id, "⚠️ الدفع مستلم لكن التفعيل فشل.")
     elif data.get('type') == 'gift':
         try:
-            paid = await DB.mark_invoice_paid(invoice['number'], payment_id)
-        except Exception:
-            paid = False
-        if paid:
+            code = await DB.mark_gift_invoice_paid_and_create_code(
+                invoice_number=invoice['number'],
+                user_id=user_id,
+                payment_id=payment_id,
+                plan_id=plan['id'],
+            )
+        except Exception as _e:
+            logger.error(
+                "mark_gift_invoice_paid_and_create_code invoice=%s: %s",
+                invoice['number'], _e, exc_info=True,
+            )
+            code = None
+        if code:
+            await safe_send(
+                context.bot, user_id,
+                f"🎉 كود الهدية: <code>{_html_escape(str(code))}</code>",
+                parse_mode='HTML',
+            )
+        else:
+            # A duplicate update is expected to lose the pending->paid claim.
+            current = None
             try:
-                code = await DB.create_gift_code(plan_id=plan['id'], creator_id=user_id)
-            except Exception as _e:
-                logger.error("create_gift_code(%s) exception: %s", plan['id'], _e)
-                try:
-                    await _notify_dev_log(
-                        context,
-                        f"⚠️ gift_code exception — invoice={invoice['number']} "
-                        f"plan={plan['id']} err={str(_e)[:120]}",
-                    )
-                except Exception:
-                    pass
-                await safe_send(
-                    context.bot, user_id,
-                    "⚠️ تم استلام دفعك لكن إنشاء كود الهدية فشل. "
-                    "تواصل مع الدعم مع رقم الفاتورة: "
-                    f"<code>{_html_escape(str(invoice['number']))}</code>",
-                    parse_mode='HTML',
-                )
-                return
-            if code:
-                await safe_send(
-                    context.bot, user_id,
-                    f"🎉 كود الهدية: <code>{_html_escape(str(code))}</code>",
-                    parse_mode='HTML',
-                )
+                current = await DB.get_invoice(invoice['number'])
+            except Exception:
+                pass
+            if current and current.get('status') == 'paid':
+                await safe_send(context.bot, user_id, "✅ الفاتورة معالجة مسبقاً.")
             else:
-                logger.error(
-                    "create_gift_code(%s) returned None — invoice=%s",
-                    plan['id'], invoice['number'],
-                )
                 try:
                     await _notify_dev_log(
                         context,
-                        f"⚠️ gift_code None — invoice={invoice['number']} "
-                        f"plan={plan['id']} user={user_id}",
+                        f"⚠️ gift invoice processing failed — "
+                        f"invoice={invoice['number']} plan={plan['id']} user={user_id}",
                     )
                 except Exception:
                     pass
                 await safe_send(
                     context.bot, user_id,
-                    "⚠️ تم استلام دفعك لكن كود الهدية لم يُنشأ. "
-                    f"تواصل مع الدعم مع رقم الفاتورة: "
+                    "⚠️ تعذر إكمال إنشاء كود الهدية. "
+                    "تواصل مع الدعم مع رقم الفاتورة: "
                     f"<code>{_html_escape(str(invoice['number']))}</code>",
                     parse_mode='HTML',
                 )
