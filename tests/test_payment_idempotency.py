@@ -68,6 +68,9 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
             'self._column_exists(conn, "gift_codes", "invoice_number")',
             migration,
         )
+        self.assertIn("information_schema.columns", MIGRATIONS)
+        self.assertIn("AND table_name = %s AND column_name = %s", MIGRATIONS)
+        self.assertNotIn("SHOW COLUMNS FROM `{table}` LIKE %s", MIGRATIONS)
         self.assertIn("raise RuntimeError(", migration)
         self.assertIn("raise\n            if total_added > 0:", migration)
 
