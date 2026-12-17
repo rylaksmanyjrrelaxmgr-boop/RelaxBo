@@ -73,6 +73,10 @@ class SQLiteSubscriptionHarness(SubscriptionMixin):
         self.conn.commit()
         return cursor.rowcount
 
+    async def fetchone(self, query, params=()):
+        row = self.conn.execute(query, params).fetchone()
+        return dict(row) if row else None
+
     async def _get_user_lock(self, user_id):
         return self._locks.setdefault(user_id, __import__("asyncio").Lock())
 
