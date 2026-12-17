@@ -57,7 +57,15 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
             DATABASE.index("def _get_secondary_indexes", DATABASE.index("async def _migrate_schema"))
         ]
         self.assertIn(
-            'if not await self._column_exists(conn, "gift_codes", "invoice_number"):',
+            'gift_columns = await self._fetch_all_columns_map(',
+            migration,
+        )
+        self.assertIn(
+            '"invoice_number" not in gift_columns.get("gift_codes", set())',
+            migration,
+        )
+        self.assertNotIn(
+            'self._column_exists(conn, "gift_codes", "invoice_number")',
             migration,
         )
         self.assertIn("raise RuntimeError(", migration)
