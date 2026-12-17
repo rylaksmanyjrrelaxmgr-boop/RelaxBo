@@ -88,6 +88,12 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         self.assertIn("if migration_ok:", bootstrap)
         self.assertIn("bootstrap_hash was not updated", bootstrap)
 
+    def test_subscription_plan_name_fallback_excludes_gift_plans(self):
+        start = SUBSCRIPTIONS.index("async def get_plan_by_name")
+        end = SUBSCRIPTIONS.index("async def get_all_plans", start)
+        method = SUBSCRIPTIONS[start:end]
+        self.assertIn("AND is_active = 1 AND is_gift = 0", method)
+
     def test_invoice_validator_binds_payload_plan_to_invoice_and_record(self):
         start = BOT.index("async def _validate_invoice_for_payment")
         end = BOT.index("async def pre_checkout", start)
