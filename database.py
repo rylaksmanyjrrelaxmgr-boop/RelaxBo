@@ -4870,6 +4870,35 @@ class Database(
                     tables_processed += 1
                 except Exception as e:
                     logger.warning(f"⚠️ {table}: {e}")
+            # One gift code per paid invoice. The column is added by
+            # _MIGRATIONS_TYPES; this index is portable and idempotent.
+            try:
+                if USE_MYSQL:
+                    cursor = await conn.cursor()
+                    try:
+                        await cursor.execute(
+                            "SHOW INDEX FROM gift_codes "
+                            "WHERE Key_name = %s",
+                            ("idx_gift_codes_invoice_number",),
+                        )
+                        gift_invoice_index = await cursor.fetchone()
+                    finally:
+                        await cursor.close()
+                    if not gift_invoice_index:
+                        await conn.execute(
+                            "CREATE UNIQUE INDEX idx_gift_codes_invoice_number "
+                            "ON gift_codes(invoice_number)"
+                        )
+                else:
+                    await conn.execute(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS "
+                        "idx_gift_codes_invoice_number "
+                        "ON gift_codes(invoice_number)"
+                    )
+            except Exception as index_e:
+                logger.warning(
+                    "⚠️ gift_codes invoice index migration: %s", index_e
+                )
             if total_added > 0:
                 logger.info(
                     f"⚡ الترحيل: +{total_added} عمود "
