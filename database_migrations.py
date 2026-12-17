@@ -624,8 +624,10 @@ class MigrationsMixin:
                 cursor = await conn.cursor()
                 try:
                     await cursor.execute(
-                        f"SHOW COLUMNS FROM `{table}` LIKE %s",
-                        (column,),
+                        "SELECT 1 FROM information_schema.columns "
+                        "WHERE table_schema = DATABASE() "
+                        "AND table_name = %s AND column_name = %s",
+                        (table, column),
                     )
                     row = await cursor.fetchone()
                     return row is not None
