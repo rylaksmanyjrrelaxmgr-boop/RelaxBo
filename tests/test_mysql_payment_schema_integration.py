@@ -216,6 +216,29 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.db._initialized = False
             self.db._pool = None
 
+    async def test_mysql_table_bootstrap_uses_asyncmy_cursor_adapter(self):
+        # Exercise the real MySQL table factory, which historically called
+        # conn.execute() even though asyncmy exposes execution through cursors.
+        await self._execute("DROP TABLE IF EXISTS migration_probe")
+        await self._execute("DROP TABLE IF EXISTS gift_codes")
+        await self._execute("DROP TABLE IF EXISTS invoices")
+
+        await self.db._create_tables(self.conn)
+
+        for table in ("users", "plans", "subscriptions", "invoices", "gift_codes"):
+            row = await self._fetchone(
+                "SELECT COUNT(*) FROM information_schema.tables "
+                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s",
+                (table,),
+            )
+            self.assertEqual(row[0], 1, f"MySQL bootstrap did not create {table}")
+
+        columns = await self.db._fetch_all_columns_map(
+            self.conn, ["gift_codes", "invoices"]
+        )
+        self.assertIn("invoice_number", columns.get("gift_codes", set()))
+        self.assertIn("provider_payment_id", columns.get("invoices", set()))
+
     async def test_mysql_transaction_commits_and_rolls_back(self):
         # Ensure the payment column exists before testing transaction control.
         await self.db._migrate_schema(self.conn)
