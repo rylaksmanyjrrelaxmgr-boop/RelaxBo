@@ -3677,8 +3677,9 @@ class Database(
                     timeout=self._connection_timeout)
                 if USE_MYSQL:
                     try:
-                        await conn.execute(
-                            "SET SESSION FOREIGN_KEY_CHECKS=1")
+                        await self._execute_with_conn(
+                            conn, "SET SESSION FOREIGN_KEY_CHECKS=1"
+                        )
                     except Exception:
                         pass
                 elif USE_POSTGRES:
@@ -4016,7 +4017,9 @@ class Database(
                 tx = conn.transaction()
                 await tx.start()
             elif USE_MYSQL:
-                await conn.execute("START TRANSACTION")
+                await self._execute_with_conn(
+                    conn, "START TRANSACTION"
+                )
             else:
                 await conn.execute("BEGIN TRANSACTION")
             yield conn
@@ -4037,6 +4040,10 @@ class Database(
                             f"❌ rollback tx داخلية فشل: "
                             f"{inner_tx_e} — destroy")
                         destroy = True
+                elif USE_MYSQL:
+                    await asyncio.wait_for(
+                        self._execute_with_conn(conn, "COMMIT"),
+                        timeout=self._commit_timeout)
                 else:
                     await asyncio.wait_for(
                         conn.execute("COMMIT"),
@@ -4049,6 +4056,10 @@ class Database(
                 if USE_POSTGRES and tx is not None:
                     await asyncio.wait_for(
                         tx.rollback(), timeout=self._commit_timeout)
+                elif USE_MYSQL:
+                    await asyncio.wait_for(
+                        self._execute_with_conn(conn, "ROLLBACK"),
+                        timeout=self._commit_timeout)
                 else:
                     await asyncio.wait_for(
                         conn.execute("ROLLBACK"),
@@ -4892,7 +4903,8 @@ class Database(
                     if not await self._index_exists(
                         conn, "gift_codes", "idx_gift_codes_invoice_number"
                     ):
-                        await conn.execute(
+                        await self._execute_with_conn(
+                            conn,
                             "CREATE UNIQUE INDEX idx_gift_codes_invoice_number "
                             "ON gift_codes(invoice_number)"
                         )
