@@ -80,6 +80,7 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.db._ensure_bigint_ids = skip_bigint_ids
         self.db._migrate_delete_penalty_type = skip_delete_penalty_type
 
+        await self._execute("DROP TABLE IF EXISTS payment_notification_outbox")
         await self._execute("DROP TABLE IF EXISTS migration_probe")
         await self._execute("DROP TABLE IF EXISTS gift_codes")
         await self._execute("DROP TABLE IF EXISTS invoices")
@@ -132,6 +133,7 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         if getattr(self, "conn", None) is not None:
             try:
+                await self._execute("DROP TABLE IF EXISTS payment_notification_outbox")
                 await self._execute("DROP TABLE IF EXISTS migration_probe")
                 await self._execute("DROP TABLE IF EXISTS gift_codes")
                 await self._execute("DROP TABLE IF EXISTS invoices")
