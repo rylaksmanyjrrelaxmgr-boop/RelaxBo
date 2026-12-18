@@ -41,7 +41,7 @@ class PaymentNotificationOutboxTests(unittest.TestCase):
         self.assertIn("claim_token", SUBSCRIPTIONS)
         self.assertIn("locked_until", SUBSCRIPTIONS)
         self.assertIn("status = 'processing'", SUBSCRIPTIONS)
-        self.assertIn("status = 'dead'", SUBSCRIPTIONS)
+        self.assertIn('status = "dead"', SUBSCRIPTIONS)
         self.assertIn("safe_send(", WORKER)
         self.assertIn("if sent is None:", WORKER)
         self.assertIn("retry_payment_notification(", WORKER)
