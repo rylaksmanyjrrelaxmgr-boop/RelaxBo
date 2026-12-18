@@ -904,9 +904,8 @@ class SubscriptionMixin:
 
                     sql_plan = (
                         "SELECT id, name, description, price, "
-                        f"       duration_days AS days "
-                        "FROM plans WHERE id = {} AND is_gift = 1 "
-                        .format(_ph(1))
+                        "       duration_days AS days "
+                        "FROM plans WHERE id = {} AND is_gift = 1".format(_ph(1))
                     )
                     plan = await self._fetchone_with_conn(
                         conn, sql_plan, gift_code['plan_id']
