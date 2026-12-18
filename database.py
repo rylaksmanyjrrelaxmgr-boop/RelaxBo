@@ -4966,12 +4966,23 @@ class Database(
             # Re-read exact column names after the batch migration. Avoid
             # SHOW COLUMNS ... LIKE on MySQL here because underscores in a
             # LIKE pattern are wildcards and could produce a false positive.
-            gift_columns = await self._fetch_all_columns_map(
-                conn, ["gift_codes"]
+            payment_columns = await self._fetch_all_columns_map(
+                conn, ["invoices", "gift_codes"]
             )
-            if "invoice_number" not in gift_columns.get("gift_codes", set()):
+            required_payment_columns = {
+                "invoices": {"duration_days"},
+                "gift_codes": {"invoice_number", "duration_days"},
+            }
+            missing_payment_columns = [
+                f"{table}.{column}"
+                for table, columns in required_payment_columns.items()
+                for column in columns
+                if column not in payment_columns.get(table, set())
+            ]
+            if missing_payment_columns:
                 raise RuntimeError(
-                    "Required migration missing: gift_codes.invoice_number"
+                    "Required payment migration missing: "
+                    + ", ".join(sorted(missing_payment_columns))
                 )
 
             # One gift code per paid invoice. The column is added by

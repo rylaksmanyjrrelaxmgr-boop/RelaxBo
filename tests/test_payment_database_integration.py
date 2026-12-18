@@ -18,9 +18,14 @@ class SQLiteSubscriptionHarness(SubscriptionMixin):
                 number TEXT PRIMARY KEY,
                 user_id INTEGER NOT NULL,
                 plan_id INTEGER NOT NULL,
+                amount INTEGER NOT NULL DEFAULT 0,
+                currency TEXT DEFAULT 'XTR',
                 status TEXT NOT NULL,
+                provider TEXT DEFAULT 'xtr',
+                created_at TEXT,
                 provider_payment_id TEXT,
-                paid_at TEXT
+                paid_at TEXT,
+                duration_days INTEGER
             );
             CREATE TABLE gift_codes (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -28,12 +33,19 @@ class SQLiteSubscriptionHarness(SubscriptionMixin):
                 plan_id INTEGER NOT NULL,
                 creator_id INTEGER NOT NULL,
                 created_at TEXT NOT NULL,
-                invoice_number TEXT UNIQUE
+                invoice_number TEXT UNIQUE,
+                duration_days INTEGER,
+                used_by INTEGER,
+                used_at TEXT
             );
             CREATE TABLE plans (
                 id INTEGER PRIMARY KEY,
                 is_active INTEGER NOT NULL,
-                duration_days INTEGER NOT NULL
+                duration_days INTEGER NOT NULL,
+                name TEXT DEFAULT 'Gift plan',
+                description TEXT DEFAULT '',
+                price INTEGER DEFAULT 0,
+                is_gift INTEGER DEFAULT 1
             );
             CREATE TABLE subscriptions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -95,6 +107,16 @@ class SQLiteSubscriptionHarness(SubscriptionMixin):
             (user_id, plan_id, expires_at.isoformat(), provider, payment_id),
         )
 
+    async def _insert_subscription_simple(
+        self, conn, user_id, plan_id, expires_at, provider
+    ):
+        conn.execute(
+            "INSERT INTO subscriptions "
+            "(user_id, plan_id, expires_at, provider, payment_id) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (user_id, plan_id, expires_at.isoformat(), provider, ""),
+        )
+
     async def _refresh_user_subscription_end(self, conn, user_id):
         return None
 
@@ -113,8 +135,8 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_real_gift_method_claims_invoice_once_and_recovers_code(self):
         self.db.conn.execute(
             """
-            INSERT INTO invoices(number, user_id, plan_id, status)
-            VALUES ('GIFT-1', 10, 3, 'pending')
+            INSERT INTO invoices(number, user_id, plan_id, status, duration_days)
+            VALUES ('GIFT-1', 10, 3, 'pending', 17)
             """
         )
         self.db.conn.commit()
@@ -149,12 +171,19 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
             ).fetchone()[0],
             1,
         )
+        self.assertEqual(
+            self.db.conn.execute(
+                "SELECT duration_days FROM gift_codes WHERE invoice_number=?",
+                ("GIFT-1",),
+            ).fetchone()[0],
+            17,
+        )
 
     async def test_real_gift_method_rolls_back_payment_when_code_insert_fails(self):
         self.db.conn.execute(
             """
-            INSERT INTO invoices(number, user_id, plan_id, status)
-            VALUES ('GIFT-2', 11, 3, 'pending')
+            INSERT INTO invoices(number, user_id, plan_id, status, duration_days)
+            VALUES ('GIFT-2', 11, 3, 'pending', 17)
             """
         )
         self.db.conn.execute(
@@ -313,6 +342,101 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.db.conn.execute("SELECT COUNT(*) FROM subscriptions").fetchone()[0],
             0,
         )
+
+    async def test_invoice_creation_preserves_duration_after_plan_edit(self):
+        self.db.conn.execute(
+            "INSERT INTO plans(id, is_active, duration_days) VALUES (30, 1, 30)"
+        )
+        self.db.conn.commit()
+        invoice_number = await self.db.create_invoice(30, 30, 500)
+        self.assertTrue(invoice_number)
+        self.db.conn.execute("UPDATE plans SET duration_days=90 WHERE id=30")
+        snapshot = self.db.conn.execute(
+            "SELECT duration_days FROM invoices WHERE number=?",
+            (invoice_number,),
+        ).fetchone()[0]
+        self.assertEqual(snapshot, 30)
+
+    async def test_subscription_payment_uses_invoice_snapshot_after_plan_edit(self):
+        self.db.conn.executescript(
+            """
+            INSERT INTO plans(id, is_active, duration_days) VALUES (31, 1, 30);
+            INSERT INTO invoices(number, user_id, plan_id, status, duration_days)
+            VALUES ('SUB-SNAPSHOT', 31, 31, 'pending', 30);
+            UPDATE plans SET duration_days=90 WHERE id=31;
+            """
+        )
+        result = await self.db.activate_subscription_with_payment(
+            user_id=31, invoice_number="SUB-SNAPSHOT",
+            payment_id="charge-snapshot", plan_id=31,
+        )
+        self.assertTrue(result)
+        expires_at = self.db.conn.execute(
+            "SELECT expires_at FROM subscriptions WHERE user_id=31"
+        ).fetchone()[0]
+        from datetime import datetime
+        remaining = datetime.fromisoformat(expires_at) - datetime.utcnow()
+        self.assertGreater(remaining.total_seconds(), 29 * 86400)
+        self.assertLess(remaining.total_seconds(), 31 * 86400)
+
+    async def test_gift_redemption_uses_code_snapshot_after_plan_edit(self):
+        self.db.conn.executescript(
+            """
+            INSERT INTO plans(id, is_active, duration_days, name, is_gift)
+            VALUES (32, 1, 90, 'Gift', 1);
+            INSERT INTO gift_codes(code, plan_id, creator_id, created_at, duration_days)
+            VALUES ('GIFT-SNAPSHOT', 32, 999, '2026-12-18', 17);
+            """
+        )
+        self.db.conn.commit()
+        result = await self.db.redeem_gift_code(33, "GIFT-SNAPSHOT")
+        self.assertEqual(result, (True, 17))
+
+    async def test_manual_gift_code_snapshots_plan_duration(self):
+        self.db.conn.execute(
+            "INSERT INTO plans(id, is_active, duration_days) VALUES (34, 1, 25)"
+        )
+        self.db.conn.commit()
+        code = await self.db.create_gift_code(34, 900)
+        self.assertTrue(code)
+        self.db.conn.execute("UPDATE plans SET duration_days=80 WHERE id=34")
+        snapshot = self.db.conn.execute(
+            "SELECT duration_days FROM gift_codes WHERE code=?", (code,)
+        ).fetchone()[0]
+        self.assertEqual(snapshot, 25)
+
+    async def test_legacy_gift_invoice_falls_back_to_plan_duration(self):
+        self.db.conn.executescript(
+            """
+            INSERT INTO plans(id, is_active, duration_days) VALUES (35, 1, 40);
+            INSERT INTO invoices(number, user_id, plan_id, status, duration_days)
+            VALUES ('GIFT-LEGACY-INVOICE', 35, 35, 'pending', NULL);
+            """
+        )
+        self.db.conn.commit()
+        code = await self.db.mark_gift_invoice_paid_and_create_code(
+            "GIFT-LEGACY-INVOICE", 35, "legacy-charge", 35,
+        )
+        self.assertTrue(code)
+        duration = self.db.conn.execute(
+            "SELECT duration_days FROM gift_codes WHERE invoice_number=?",
+            ("GIFT-LEGACY-INVOICE",),
+        ).fetchone()[0]
+        self.assertEqual(duration, 40)
+
+    async def test_legacy_gift_code_redemption_falls_back_to_plan_duration(self):
+        self.db.conn.executescript(
+            """
+            INSERT INTO plans(id, is_active, duration_days, name, is_gift)
+            VALUES (36, 1, 55, 'Legacy gift', 1);
+            INSERT INTO gift_codes(
+                code, plan_id, creator_id, created_at, duration_days
+            ) VALUES ('GIFT-LEGACY-CODE', 36, 999, '2026-12-18', NULL);
+            """
+        )
+        self.db.conn.commit()
+        result = await self.db.redeem_gift_code(37, "GIFT-LEGACY-CODE")
+        self.assertEqual(result, (True, 55))
 
     async def test_real_mark_invoice_paid_is_idempotent(self):
         self.db.conn.execute(
