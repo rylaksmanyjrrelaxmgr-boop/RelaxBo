@@ -868,7 +868,7 @@ async def _initialize_with_retry(
                 attempt, max_attempts, str(_e)[:120], delay,
             )
             try:
-                await app.bot.delete_webhook(drop_pending_updates=True)
+                await app.bot.delete_webhook(drop_pending_updates=False)
             except Exception:
                 pass
         except _NetworkError as _e:
@@ -3760,7 +3760,7 @@ async def main():
                     raise RuntimeError("app.running=False")
                 _polling_state["running"] = True
                 await app.updater.start_polling(
-                    drop_pending_updates=True,
+                    drop_pending_updates=False,
                     allowed_updates=ALLOWED_UPDATES,
                 )
                 logger.warning("⚠️ POLLING STARTED")
