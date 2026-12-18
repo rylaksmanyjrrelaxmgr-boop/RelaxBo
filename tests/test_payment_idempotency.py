@@ -8,6 +8,7 @@ SUBSCRIPTIONS = (ROOT / "database_subscriptions.py").read_text(encoding="utf-8")
 MIGRATIONS = (ROOT / "database_migrations.py").read_text(encoding="utf-8")
 DATABASE = (ROOT / "database.py").read_text(encoding="utf-8")
 BOT = (ROOT / "bot.py").read_text(encoding="utf-8")
+UTILS = (ROOT / "utils.py").read_text(encoding="utf-8")
 
 
 class PaymentIdempotencySourceTests(unittest.TestCase):
@@ -137,6 +138,43 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         self.assertIn("current_invoice.get('provider_payment_id') == payment_id", handler)
         self.assertIn("subscription payment needs manual recovery", handler)
         self.assertIn("لا تعاود الدفع", handler)
+
+    def test_successful_payment_webhook_waits_and_returns_retryable_status(self):
+        start = UTILS.index("async def webhook_handler")
+        end = UTILS.index("async def _health_handler", start)
+        handler = UTILS[start:end]
+        self.assertIn("is_successful_payment", handler)
+        self.assertIn("await _telegram_app.process_update(update_obj)", handler)
+        self.assertIn("_WEBHOOK_RETRYABLE_FAILURES", handler)
+        self.assertIn("status=500", handler)
+        self.assertIn("status=503", handler)
+        self.assertLess(
+            handler.index("await _telegram_app.process_update(update_obj)"),
+            handler.index("_WEBHOOK_PROCESSED[update_id] = time.monotonic()"),
+        )
+
+    def test_error_handler_marks_retryable_payment_updates(self):
+        start = UTILS.index("class ErrorHandler:")
+        end = UTILS.index("SECURITY_TOGGLE_MAP:", start)
+        handler = UTILS[start:end]
+        self.assertIn("isinstance(context.error, WebhookRetryableError)", handler)
+        self.assertIn("_WEBHOOK_RETRYABLE_FAILURES.add(update.update_id)", handler)
+
+    def test_successful_payment_database_failure_raises_retryable_error(self):
+        start = BOT.index("async def successful_payment")
+        end = BOT.index("async def keep_alive", start)
+        handler = BOT[start:end]
+        self.assertIn(
+            "WebhookRetryableError(\n            \"Temporary database failure while validating successful payment\"",
+            handler,
+        )
+        self.assertIn("Subscription payment was not committed", handler)
+        self.assertIn("Gift invoice remains pending after successful payment", handler)
+
+    def test_webhook_startup_preserves_pending_telegram_updates(self):
+        self.assertIn("delete_webhook(drop_pending_updates=False)", BOT)
+        self.assertIn("drop_pending_updates=False,", BOT)
+        self.assertNotIn("drop_pending_updates=True", BOT)
 
     def test_sqlite_duplicate_payment_can_claim_invoice_only_once(self):
         db = sqlite3.connect(":memory:")
