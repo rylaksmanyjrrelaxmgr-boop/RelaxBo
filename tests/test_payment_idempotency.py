@@ -232,6 +232,7 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
             "_WEBHOOK_PROCESSED": processed,
             "_WEBHOOK_INFLIGHT": inflight,
             "_WEBHOOK_RETRYABLE_FAILURES": retry_ids,
+            "asyncio": asyncio,
             "_WEBHOOK_PROCESSED_MAX": 2000,
             "_WEBHOOK_PROCESSED_TTL": 180.0,
             "_webhook_lock": asyncio.Lock(),
