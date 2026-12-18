@@ -4717,6 +4717,7 @@ class ErrorHandler:
                 isinstance(context.error, WebhookRetryableError)
                 and update is not None
                 and getattr(update, "update_id", None) is not None
+                and update.update_id in _WEBHOOK_INFLIGHT
             ):
                 _WEBHOOK_RETRYABLE_FAILURES.add(update.update_id)
             try:
