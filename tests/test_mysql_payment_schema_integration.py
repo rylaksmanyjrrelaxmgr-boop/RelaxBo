@@ -242,7 +242,18 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "INSERT INTO plans(id, duration_days, is_active) "
             "VALUES (1, 30, 1), (2, 14, 0), (3, NULL, 1), (4, 0, 1)"
         )
+        await self._execute(
+            "INSERT INTO invoices "
+            "(number, user_id, plan_id, amount, currency, status) "
+            "VALUES ('INV-LEGACY-SNAPSHOT', 7101, 1, 500, 'XTR', 'pending')"
+        )
         await self.db._migrate_schema(self.conn)
+        legacy_snapshot = await self._fetchone(
+            "SELECT duration_days_snapshot FROM invoices "
+            "WHERE number = %s",
+            ("INV-LEGACY-SNAPSHOT",),
+        )
+        self.assertEqual(legacy_snapshot, (30,))
         self.db._pool = _SingleConnectionPool(self.conn)
         self.db._initialized = True
         try:
