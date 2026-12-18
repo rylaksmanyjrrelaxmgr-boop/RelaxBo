@@ -49,11 +49,7 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.database_module = database_module
         self.original_migrations = database_module._MIGRATIONS_TYPES
         database_module._MIGRATIONS_TYPES = {
-            "invoices": [("duration_days", "INTEGER")],
-            "gift_codes": [
-                ("invoice_number", "VARCHAR(128)"),
-                ("duration_days", "INTEGER"),
-            ],
+            "gift_codes": [("invoice_number", "VARCHAR(128)")],
         }
 
         self.conn = await asyncmy.connect(
@@ -167,9 +163,9 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         try:
             await self._execute(
                 "INSERT INTO invoices "
-                "(number, user_id, plan_id, amount, currency, status, duration_days) "
-                "VALUES (%s, %s, %s, %s, %s, 'pending', %s)",
-                ("INV-MYSQL-OK", 7001, 12, 100, "XTR", 17),
+                "(number, user_id, plan_id, amount, currency, status) "
+                "VALUES (%s, %s, %s, %s, %s, 'pending')",
+                ("INV-MYSQL-OK", 7001, 12, 100, "XTR"),
             )
             code = await self.db.mark_gift_invoice_paid_and_create_code(
                 "INV-MYSQL-OK", 7001, "PAY-MYSQL-OK", 12
@@ -183,11 +179,11 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(paid, ("paid", "PAY-MYSQL-OK"))
             gift = await self._fetchone(
-                "SELECT code, invoice_number, duration_days FROM gift_codes "
+                "SELECT code, invoice_number FROM gift_codes "
                 "WHERE invoice_number = %s",
                 ("INV-MYSQL-OK",),
             )
-            self.assertEqual(gift, (code, "INV-MYSQL-OK", 17))
+            self.assertEqual(gift, (code, "INV-MYSQL-OK"))
 
             duplicate = await self.db.mark_gift_invoice_paid_and_create_code(
                 "INV-MYSQL-OK", 7001, "PAY-MYSQL-DUP", 12
@@ -201,9 +197,9 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
             await self._execute(
                 "INSERT INTO invoices "
-                "(number, user_id, plan_id, amount, currency, status, duration_days) "
-                "VALUES (%s, %s, %s, %s, %s, 'pending', %s)",
-                ("INV-MYSQL-ROLLBACK", 7002, 12, 100, "XTR", 17),
+                "(number, user_id, plan_id, amount, currency, status) "
+                "VALUES (%s, %s, %s, %s, %s, 'pending')",
+                ("INV-MYSQL-ROLLBACK", 7002, 12, 100, "XTR"),
             )
             # The CHECK constraint rejects plan 999 without requiring
             # elevated MySQL privileges to create a trigger.
@@ -250,9 +246,9 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         try:
             await self._execute(
                 "INSERT INTO invoices "
-                "(number, user_id, plan_id, amount, currency, status, duration_days) "
-                "VALUES (%s, %s, %s, %s, %s, 'pending', %s)",
-                ("INV-MYSQL-RACE", 7010, 12, 100, "XTR", 17),
+                "(number, user_id, plan_id, amount, currency, status) "
+                "VALUES (%s, %s, %s, %s, %s, 'pending')",
+                ("INV-MYSQL-RACE", 7010, 12, 100, "XTR"),
             )
             results = await asyncio.gather(*[
                 self.db.mark_gift_invoice_paid_and_create_code(
@@ -300,8 +296,6 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.conn, ["gift_codes", "invoices"]
         )
         self.assertIn("invoice_number", columns.get("gift_codes", set()))
-        self.assertIn("duration_days", columns.get("gift_codes", set()))
-        self.assertIn("duration_days", columns.get("invoices", set()))
         self.assertIn("provider_payment_id", columns.get("invoices", set()))
 
     async def test_mysql_transaction_commits_and_rolls_back(self):
@@ -375,16 +369,6 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(
             await self.db._column_exists(
                 self.conn, "gift_codes", "invoice_number"
-            )
-        )
-        self.assertTrue(
-            await self.db._column_exists(
-                self.conn, "gift_codes", "duration_days"
-            )
-        )
-        self.assertTrue(
-            await self.db._column_exists(
-                self.conn, "invoices", "duration_days"
             )
         )
         self.assertTrue(
