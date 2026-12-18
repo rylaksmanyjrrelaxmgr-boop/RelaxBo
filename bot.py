@@ -500,6 +500,7 @@ from utils import (
     ErrorHandler, setup_webhook, safe_send,
     warmup_all, get_min_publish_interval,
 )
+from payment_notification_outbox import payment_notification_outbox_loop
 
 import utils as _utils_module
 
@@ -3635,6 +3636,7 @@ async def main():
 
     tasks: List[asyncio.Task] = []
     _bg_task_specs: List[Tuple[str, Any, tuple]] = [
+        ("payment_notification_outbox", payment_notification_outbox_loop, (app.bot,)),
         ("keep_alive", keep_alive, ()),
         ("weekly_perf_report", _weekly_perf_report, (app.bot,)),
         ("auto_publish", BackgroundTasks.auto_publish, (app.bot,)),
