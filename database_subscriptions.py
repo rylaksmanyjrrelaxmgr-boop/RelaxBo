@@ -961,6 +961,16 @@ class SubscriptionMixin:
 
                     await self._refresh_user_subscription_end(conn, user_id)
                     await user_cache.invalidate(user_id)
+                    # Persist the success notification in the same transaction
+                    # as invoice settlement and subscription activation.
+                    plan_name = str(plan.get("name") or "الخطة")
+                    await self._enqueue_payment_notification_with_conn(
+                        conn,
+                        f"subscription:{invoice_number}",
+                        user_id,
+                        f"✅ تم تفعيل اشتراك {plan_name}!",
+                        None,
+                    )
                     return True, duration_days
         except Exception as e:
             logger.error(f"❌ redeem_gift_code: {e}", exc_info=True)
@@ -1453,6 +1463,14 @@ class SubscriptionMixin:
                 await self._execute_with_conn(
                     conn, sql_gift, code, plan_id, user_id,
                     created, invoice_number,
+                )
+                # The gift code and its delivery intent commit atomically.
+                await self._enqueue_payment_notification_with_conn(
+                    conn,
+                    f"gift:{invoice_number}",
+                    user_id,
+                    f"🎉 كود الهدية: <code>{code}</code>",
+                    "HTML",
                 )
                 return code
         except Exception as e:
