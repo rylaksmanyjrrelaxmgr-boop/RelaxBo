@@ -18,7 +18,11 @@ class SQLiteSubscriptionHarness(SubscriptionMixin):
                 number TEXT PRIMARY KEY,
                 user_id INTEGER NOT NULL,
                 plan_id INTEGER NOT NULL,
+                amount INTEGER NOT NULL DEFAULT 0,
+                currency TEXT DEFAULT 'XTR',
                 status TEXT NOT NULL,
+                provider TEXT DEFAULT 'xtr',
+                created_at TEXT,
                 provider_payment_id TEXT,
                 paid_at TEXT,
                 duration_days INTEGER
