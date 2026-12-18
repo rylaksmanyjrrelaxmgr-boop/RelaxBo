@@ -138,9 +138,36 @@ class PostgreSQLPaymentNotificationOutboxTests(unittest.TestCase):
                     },
                 )
 
-                # Exercise the production lease claim and retry methods.
-                claimed = await db.claim_payment_notification()
-                self.assertIsNotNone(claimed)
+                # Race two independent PostgreSQL connections for one row.
+                # Exactly one worker must obtain the lease.
+                conn2 = await asyncpg.connect(_DSN)
+                try:
+                    await conn2.execute(f'SET search_path TO "{_SCHEMA}"')
+                    db2 = database_module.Database()
+                    db2._initialized = True
+
+                    async def get_connection_2():
+                        return conn2
+
+                    async def return_connection_2(_conn):
+                        return None
+
+                    async def destroy_connection_2(_conn):
+                        return None
+
+                    db2._get_connection = get_connection_2
+                    db2._return_connection = return_connection_2
+                    db2._destroy_connection = destroy_connection_2
+                    claims = await asyncio.gather(
+                        db.claim_payment_notification(),
+                        db2.claim_payment_notification(),
+                    )
+                finally:
+                    await conn2.close()
+
+                successful_claims = [claim for claim in claims if claim]
+                self.assertEqual(len(successful_claims), 1)
+                claimed = successful_claims[0]
                 self.assertEqual(claimed["event_key"], "subscription:paid-1")
                 self.assertTrue(claimed["claim_token"])
                 self.assertFalse(
