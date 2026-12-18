@@ -174,6 +174,35 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         self.assertIn("Temporary database failure while recovering paid invoice", handler)
         self.assertIn("Temporary database failure while recovering already-issued gift", handler)
 
+    def test_payment_retry_survives_user_notification_failure(self):
+        start = BOT.index("async def successful_payment")
+        end = BOT.index("async def keep_alive", start)
+        handler = BOT[start:end]
+        validation = handler[
+            handler.index('if err == "db_error":'):
+            handler.index("if invoice is None or plan is None:")
+        ]
+        self.assertIn(
+            "Could not notify user about temporary payment verification failure",
+            validation,
+        )
+        self.assertIn(
+            "raise _utils_module.WebhookRetryableError(",
+            validation,
+        )
+        subscription = handler[
+            handler.index("if data.get('type') == 'subscription':"):
+            handler.index("elif data.get('type') == 'gift':")
+        ]
+        self.assertIn(
+            "Could not notify user about failed subscription activation",
+            subscription,
+        )
+        self.assertIn(
+            "raise _utils_module.WebhookRetryableError(",
+            subscription,
+        )
+
     def test_webhook_startup_preserves_pending_telegram_updates(self):
         self.assertIn("delete_webhook(drop_pending_updates=False)", BOT)
         self.assertIn("drop_pending_updates=False,", BOT)
