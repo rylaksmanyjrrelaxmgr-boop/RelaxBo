@@ -64,7 +64,7 @@ def _compile_actual_caller_branch(namespace):
 
 class BannedWordCallerFallbackFlowTests(unittest.IsolatedAsyncioTestCase):
     def _namespace(self, primary_result, words, *, wait_for=None):
-        calls = {"fetch_words": 0}
+        calls = {"fetch_words": 0, "strict_flags": []}
         asyncio_api = SimpleNamespace(
             wait_for=wait_for or asyncio.wait_for,
             TimeoutError=asyncio.TimeoutError,
@@ -75,6 +75,7 @@ class BannedWordCallerFallbackFlowTests(unittest.IsolatedAsyncioTestCase):
 
         async def fetch_words(chat_id, *, raise_on_error=False):
             calls["fetch_words"] += 1
+            calls["strict_flags"].append(raise_on_error)
             return words
 
         def legacy_match(text, word):
@@ -109,6 +110,7 @@ class BannedWordCallerFallbackFlowTests(unittest.IsolatedAsyncioTestCase):
         await run_branch()
 
         self.assertEqual(calls["fetch_words"], 1)
+        self.assertEqual(calls["strict_flags"], [False])
         self.assertTrue(_MessageHandlers.deleted)
 
     async def test_completed_primary_no_match_does_not_run_fallback(self):
