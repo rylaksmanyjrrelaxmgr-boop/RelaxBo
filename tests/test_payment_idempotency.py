@@ -174,6 +174,80 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         self.assertIn("Temporary database failure while recovering paid invoice", handler)
         self.assertIn("Temporary database failure while recovering already-issued gift", handler)
 
+    def test_webhook_handler_returns_500_when_payment_processing_marks_retry(self):
+        import ast
+        import asyncio
+        import time
+        from collections import OrderedDict
+        from types import SimpleNamespace
+
+        module = ast.parse(UTILS)
+        node = next(
+            item for item in module.body
+            if isinstance(item, ast.AsyncFunctionDef)
+            and item.name == "webhook_handler"
+        )
+        namespace = {}
+        exec(
+            compile(ast.Module(body=[node], type_ignores=[]), "<webhook_handler>", "exec"),
+            namespace,
+        )
+        retry_ids = set()
+        processed = OrderedDict()
+        inflight = {}
+        calls = []
+
+        class FakeLogger:
+            def error(self, *args, **kwargs):
+                pass
+            def warning(self, *args, **kwargs):
+                pass
+            def exception(self, *args, **kwargs):
+                pass
+
+        class FakeRequest:
+            headers = {}
+            content_type = "application/json"
+            remote = "127.0.0.1"
+            async def json(self):
+                return {
+                    "update_id": 701,
+                    "message": {"successful_payment": {"currency": "XTR"}},
+                }
+
+        async def process_update(update):
+            calls.append(update.update_id)
+            retry_ids.add(update.update_id)
+
+        app = SimpleNamespace(
+            bot=object(),
+            process_update=process_update,
+        )
+        namespace.update({
+            "CONFIG": SimpleNamespace(WEBHOOK_SECRET=None),
+            "_telegram_app": app,
+            "Update": SimpleNamespace(
+                de_json=lambda data, bot: SimpleNamespace(update_id=data["update_id"])
+            ),
+            "_WEBHOOK_PROCESSED": processed,
+            "_WEBHOOK_INFLIGHT": inflight,
+            "_WEBHOOK_RETRYABLE_FAILURES": retry_ids,
+            "_WEBHOOK_PROCESSED_MAX": 2000,
+            "_WEBHOOK_PROCESSED_TTL": 180.0,
+            "_webhook_lock": asyncio.Lock(),
+            "time": time,
+            "logger": FakeLogger(),
+            "web": SimpleNamespace(
+                Response=lambda status, text: SimpleNamespace(status=status, text=text)
+            ),
+            "_NON_RETRYABLE_WEBHOOK_ERRORS": set(),
+        })
+        response = asyncio.run(namespace["webhook_handler"](FakeRequest()))
+        self.assertEqual(response.status, 500)
+        self.assertNotIn(701, processed)
+        self.assertEqual(calls, [701])
+        self.assertNotIn(701, inflight)
+
     def test_payment_retry_survives_user_notification_failure(self):
         start = BOT.index("async def successful_payment")
         end = BOT.index("async def keep_alive", start)
