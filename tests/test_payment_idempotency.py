@@ -181,6 +181,7 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
             DATABASE.index("def _get_secondary_indexes", DATABASE.index("async def _migrate_schema"))
         ]
         self.assertIn("Required migration missing: invoices.duration_days_snapshot", migration)
+        self.assertIn("UPDATE invoices SET duration_days_snapshot", migration)
         self.assertIn(
             "duration_days_snapshot INTEGER",
             (ROOT / "database_tables.py").read_text(encoding="utf-8"),
