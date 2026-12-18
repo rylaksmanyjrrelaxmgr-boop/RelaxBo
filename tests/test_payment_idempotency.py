@@ -88,6 +88,48 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         self.assertIn("if migration_ok:", bootstrap)
         self.assertIn("bootstrap_hash was not updated", bootstrap)
 
+    def test_invoice_and_gift_duration_snapshots_are_migrated(self):
+        self.assertIn('"invoices": [', MIGRATIONS)
+        self.assertIn('("duration_days", "INTEGER")', MIGRATIONS)
+        self.assertIn('"gift_codes": [', MIGRATIONS)
+        self.assertIn('"invoices": {"duration_days"}', DATABASE)
+        self.assertIn('"gift_codes": {"invoice_number", "duration_days"}', DATABASE)
+
+    def test_invoice_creation_snapshots_plan_duration(self):
+        start = SUBSCRIPTIONS.index("async def create_invoice")
+        end = SUBSCRIPTIONS.index("async def mark_invoice_paid", start)
+        method = SUBSCRIPTIONS[start:end]
+        self.assertIn("SELECT duration_days FROM plans", method)
+        self.assertIn("FOR UPDATE", method)
+        self.assertIn("created_at, duration_days", method)
+
+    def test_subscription_activation_prefers_invoice_duration_snapshot(self):
+        start = SUBSCRIPTIONS.index("async def activate_subscription_with_payment")
+        end = SUBSCRIPTIONS.index("# إنشاء كود هدية", start)
+        method = SUBSCRIPTIONS[start:end]
+        self.assertIn('duration_days = invoice.get("duration_days")', method)
+        self.assertIn('duration_days = plan["duration_days"]', method)
+
+    def test_paid_gift_copies_invoice_duration_snapshot(self):
+        start = SUBSCRIPTIONS.index("async def mark_gift_invoice_paid_and_create_code")
+        end = SUBSCRIPTIONS.index("async def add_payment_log", start)
+        method = SUBSCRIPTIONS[start:end]
+        self.assertIn('duration_days = invoice.get("duration_days")', method)
+        self.assertIn("created, invoice_number, duration_days", method)
+
+    def test_manual_gift_code_snapshots_plan_duration(self):
+        start = SUBSCRIPTIONS.index("async def create_gift_code")
+        end = SUBSCRIPTIONS.index("async def get_gift_code_for_invoice", start)
+        method = SUBSCRIPTIONS[start:end]
+        self.assertIn("SELECT duration_days FROM plans", method)
+        self.assertIn("created_at, duration_days", method)
+
+    def test_gift_redemption_prefers_code_duration_snapshot(self):
+        start = SUBSCRIPTIONS.index("async def redeem_gift_code")
+        method = SUBSCRIPTIONS[start:]
+        self.assertIn('duration_days = gift_code.get("duration_days")', method)
+        self.assertIn('duration_days = plan["days"]', method)
+
     def test_subscription_plan_name_fallback_excludes_gift_plans(self):
         start = SUBSCRIPTIONS.index("async def get_plan_by_name")
         end = SUBSCRIPTIONS.index("async def get_all_plans", start)

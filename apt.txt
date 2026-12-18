@@ -1,5 +1,0 @@
-ffmpeg
-libzbar0
-tesseract-ocr
-tesseract-ocr-ara
-tesseract-ocr-eng
