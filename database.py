@@ -4966,6 +4966,14 @@ class Database(
             # Re-read exact column names after the batch migration. Avoid
             # SHOW COLUMNS ... LIKE on MySQL here because underscores in a
             # LIKE pattern are wildcards and could produce a false positive.
+            invoice_columns = await self._fetch_all_columns_map(
+                conn, ["invoices"]
+            )
+            if "duration_days_snapshot" not in invoice_columns.get("invoices", set()):
+                raise RuntimeError(
+                    "Required migration missing: invoices.duration_days_snapshot"
+                )
+
             gift_columns = await self._fetch_all_columns_map(
                 conn, ["gift_codes"]
             )
