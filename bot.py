@@ -1889,34 +1889,52 @@ async def successful_payment(update, context):
     if invoice is None or plan is None:
         try:
             _pd = json.loads(payment.invoice_payload)
-            if _pd.get('invoice'):
+        except (TypeError, ValueError):
+            _pd = {}
+        if isinstance(_pd, dict) and _pd.get('invoice'):
+            try:
                 _existing = await DB.get_invoice(_pd['invoice'])
-                if (_existing and _existing.get('user_id') == user_id
-                        and _existing.get('status') == 'paid'):
-                    if _pd.get('type') == 'gift':
+            except Exception as _invoice_recovery_error:
+                logger.exception(
+                    "Could not recover previously paid invoice=%s",
+                    _pd['invoice'],
+                )
+                raise _utils_module.WebhookRetryableError(
+                    "Temporary database failure while recovering paid invoice"
+                ) from _invoice_recovery_error
+            if (_existing and _existing.get('user_id') == user_id
+                    and _existing.get('status') == 'paid'):
+                if _pd.get('type') == 'gift':
+                    try:
                         _gift_code = await DB.get_gift_code_for_invoice(
                             _pd['invoice']
                         )
-                        if _gift_code:
-                            await safe_send(
-                                context.bot, user_id,
-                                "🎉 كود الهدية: "
-                                f"<code>{_html_escape(str(_gift_code))}</code>",
-                                parse_mode='HTML',
-                            )
-                        else:
-                            await safe_send(
-                                context.bot, user_id,
-                                "⚠️ الفاتورة مدفوعة لكن لم يُعثر على كود الهدية. "
-                                "تواصل مع الدعم مع رقم الفاتورة: "
-                                f"<code>{_html_escape(str(_pd['invoice']))}</code>",
-                                parse_mode='HTML',
-                            )
+                    except Exception as _gift_recovery_error:
+                        logger.exception(
+                            "Could not recover already-issued gift code invoice=%s",
+                            _pd['invoice'],
+                        )
+                        raise _utils_module.WebhookRetryableError(
+                            "Temporary database failure while recovering already-issued gift"
+                        ) from _gift_recovery_error
+                    if _gift_code:
+                        await safe_send(
+                            context.bot, user_id,
+                            "🎉 كود الهدية: "
+                            f"<code>{_html_escape(str(_gift_code))}</code>",
+                            parse_mode='HTML',
+                        )
                     else:
-                        await safe_send(context.bot, user_id, "✅ الفاتورة معالجة مسبقاً.")
-                    return
-        except Exception:
-            pass
+                        await safe_send(
+                            context.bot, user_id,
+                            "⚠️ الفاتورة مدفوعة لكن لم يُعثر على كود الهدية. "
+                            "تواصل مع الدعم مع رقم الفاتورة: "
+                            f"<code>{_html_escape(str(_pd['invoice']))}</code>",
+                            parse_mode='HTML',
+                        )
+                else:
+                    await safe_send(context.bot, user_id, "✅ الفاتورة معالجة مسبقاً.")
+                return
         await safe_send(context.bot, user_id, "❌ خطأ في معالجة الدفع.")
         return
     if not isinstance(data, dict):
