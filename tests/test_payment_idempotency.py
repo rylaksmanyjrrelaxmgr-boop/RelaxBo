@@ -120,6 +120,24 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         self.assertIn("paid_amount != invoice_amount", method)
         self.assertIn("mark_gift_invoice_paid_and_create_code", method)
 
+    def test_successful_payment_db_error_does_not_promise_automatic_retry(self):
+        start = BOT.index("async def successful_payment")
+        end = BOT.index("async def keep_alive", start)
+        handler = BOT[start:end]
+        self.assertNotIn("سيتم التحقق من الدفع تلقائياً لاحقاً", handler)
+        self.assertIn("successful_payment DB verification failed", handler)
+        self.assertIn("لا تعاود الدفع", handler)
+        self.assertIn("_notify_dev_log", handler)
+
+    def test_subscription_failure_confirms_commit_and_escalates_for_recovery(self):
+        start = BOT.index("async def successful_payment")
+        end = BOT.index("elif data.get('type') == 'gift'", start)
+        handler = BOT[start:end]
+        self.assertIn("current_invoice = await DB.get_invoice(invoice['number'])", handler)
+        self.assertIn("current_invoice.get('provider_payment_id') == payment_id", handler)
+        self.assertIn("subscription payment needs manual recovery", handler)
+        self.assertIn("لا تعاود الدفع", handler)
+
     def test_sqlite_duplicate_payment_can_claim_invoice_only_once(self):
         db = sqlite3.connect(":memory:")
         self.addCleanup(db.close)
