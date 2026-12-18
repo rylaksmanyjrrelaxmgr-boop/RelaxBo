@@ -133,10 +133,10 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
             SUBSCRIPTIONS.index("async def redeem_gift_code"):
             SUBSCRIPTIONS.index("# منح اشتراك يدوي")
         ]
-        self.assertIn("p.is_active = 1 OR EXISTS", method)
-        self.assertIn("i.number = {}", method)
+        self.assertIn("LEFT JOIN invoices i", method)
         self.assertIn("i.plan_id = p.id", method)
         self.assertIn("i.status = 'paid'", method)
+        self.assertIn("p.is_active = 1 OR i.number IS NOT NULL", method)
         self.assertIn("gift_code.get('invoice_number')", method)
 
         db = sqlite3.connect(":memory:")
@@ -162,6 +162,120 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         self.assertIsNone(db.execute(sql, (4, "PENDING-4")).fetchone())
         self.assertIsNone(db.execute(sql, (4, None)).fetchone())
         self.assertEqual(db.execute(sql, (5, None)).fetchone(), (5,))
+
+    def test_invoice_duration_snapshot_is_created_atomically_from_active_plan(self):
+        create = SUBSCRIPTIONS[
+            SUBSCRIPTIONS.index("async def create_invoice"):
+            SUBSCRIPTIONS.index("async def mark_invoice_paid")
+        ]
+        self.assertIn("INSERT INTO invoices", create)
+        self.assertIn("SELECT {}, {}, p.id", create)
+        self.assertIn("p.duration_days", create)
+        self.assertIn("AND p.is_active = 1", create)
+        self.assertIn("duration_days_snapshot", create)
+        self.assertIn('("duration_days_snapshot", "INTEGER")', MIGRATIONS)
+        self.assertIn('"invoices": [', MIGRATIONS)
+        self.assertIn(
+            "duration_days_snapshot INTEGER",
+            (ROOT / "database_tables.py").read_text(encoding="utf-8"),
+        )
+
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE plans (
+                id INTEGER PRIMARY KEY, duration_days INTEGER, is_active INTEGER
+            );
+            CREATE TABLE invoices (
+                number TEXT, user_id INTEGER, plan_id INTEGER, amount INTEGER,
+                currency TEXT, status TEXT, provider TEXT, created_at TEXT,
+                duration_days_snapshot INTEGER
+            );
+            INSERT INTO plans VALUES (1, 30, 1), (2, 14, 0);
+        """)
+        sql = (
+            "INSERT INTO invoices "
+            "(number, user_id, plan_id, amount, currency, status, provider, "
+            "created_at, duration_days_snapshot) "
+            "SELECT ?, ?, p.id, ?, ?, 'pending', ?, ?, p.duration_days "
+            "FROM plans p WHERE p.id = ? AND p.is_active = 1"
+        )
+        inserted = db.execute(
+            sql, ("INV-SNAP", 10, 500, "XTR", "xtr", "now", 1)
+        ).rowcount
+        self.assertEqual(inserted, 1)
+        db.execute("UPDATE plans SET duration_days=7 WHERE id=1")
+        self.assertEqual(
+            db.execute(
+                "SELECT duration_days_snapshot FROM invoices WHERE number=?",
+                ("INV-SNAP",),
+            ).fetchone(),
+            (30,),
+        )
+        self.assertEqual(
+            db.execute(
+                sql, ("INV-OFF", 10, 100, "XTR", "xtr", "now", 2)
+            ).rowcount,
+            0,
+        )
+
+    def test_subscription_activation_uses_invoice_duration_snapshot(self):
+        method = SUBSCRIPTIONS[
+            SUBSCRIPTIONS.index("async def activate_subscription_with_payment"):
+            SUBSCRIPTIONS.index("# إنشاء كود هدية")
+        ]
+        self.assertIn("invoice.get('duration_days_snapshot')", method)
+        self.assertIn("if duration_days is None:", method)
+        self.assertIn("duration_days = plan['duration_days']", method)
+        self.assertIn("timedelta(days=duration_days)", method)
+
+    def test_gift_redemption_uses_paid_invoice_duration_snapshot(self):
+        method = SUBSCRIPTIONS[
+            SUBSCRIPTIONS.index("async def redeem_gift_code"):
+            SUBSCRIPTIONS.index("# منح اشتراك يدوي")
+        ]
+        self.assertIn("COALESCE(i.duration_days_snapshot", method)
+        self.assertIn("p.duration_days) AS days", method)
+        self.assertIn("i.status = 'paid'", method)
+        self.assertIn("p.is_active = 1 OR i.number IS NOT NULL", method)
+
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE plans (
+                id INTEGER PRIMARY KEY, name TEXT, description TEXT, price INTEGER,
+                duration_days INTEGER, is_gift INTEGER, is_active INTEGER
+            );
+            CREATE TABLE invoices (
+                number TEXT PRIMARY KEY, plan_id INTEGER, status TEXT,
+                duration_days_snapshot INTEGER
+            );
+            INSERT INTO plans VALUES
+                (4, 'gift', '', 100, 7, 1, 0),
+                (5, 'active gift', '', 100, 30, 1, 1);
+            INSERT INTO invoices VALUES
+                ('PAID-4', 4, 'paid', 30),
+                ('OLD-PAID-4', 4, 'paid', NULL),
+                ('PENDING-4', 4, 'pending', 30);
+        """)
+        sql = (
+            "SELECT p.id, COALESCE(i.duration_days_snapshot, p.duration_days) AS days "
+            "FROM plans p LEFT JOIN invoices i "
+            "ON i.number = ? AND i.plan_id = p.id AND i.status = 'paid' "
+            "WHERE p.id = ? AND p.is_gift = 1 "
+            "AND (p.is_active = 1 OR i.number IS NOT NULL)"
+        )
+        self.assertEqual(
+            db.execute(sql, ("PAID-4", 4)).fetchone(), (4, 30)
+        )
+        self.assertEqual(
+            db.execute(sql, ("OLD-PAID-4", 4)).fetchone(), (4, 7)
+        )
+        self.assertIsNone(db.execute(sql, ("PENDING-4", 4)).fetchone())
+        self.assertIsNone(db.execute(sql, (None, 4)).fetchone())
+        self.assertEqual(
+            db.execute(sql, (None, 5)).fetchone(), (5, 30)
+        )
 
     def test_subscription_plan_name_fallback_excludes_gift_plans(self):
         start = SUBSCRIPTIONS.index("async def get_plan_by_name")
