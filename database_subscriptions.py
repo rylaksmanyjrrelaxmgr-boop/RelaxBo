@@ -1241,18 +1241,25 @@ class SubscriptionMixin:
             f"INV-{TimeUtils.utc_now().strftime('%Y%m')}-"
             f"{secrets.token_urlsafe(12).upper()}"
         )
+        # Capture duration in the same INSERT statement as the invoice.
+        # This avoids a read-then-write race if an administrator edits a plan.
         sql = (
             "INSERT INTO invoices "
-            f"(number, user_id, plan_id, amount, currency, status, "
-            f" provider, created_at) "
-            "VALUES ({})".format(_phs(8))
+            "(number, user_id, plan_id, amount, currency, status, "
+            " provider, created_at, duration_days_snapshot) "
+            "SELECT {}, {}, p.id, {}, {}, 'pending', {}, {}, p.duration_days "
+            "FROM plans p WHERE p.id = {} AND p.is_active = 1"
+            .format(
+                _ph(1), _ph(2), _ph(3), _ph(4),
+                _ph(5), _ph(6), _ph(7),
+            )
         )
         created = (
             TimeUtils.utc_now() if USE_POSTGRES else TimeUtils.sql_iso()
         )
         result = await self.execute(
-            sql, (number, user_id, plan_id, amount, currency,
-                  'pending', provider, created),
+            sql, (number, user_id, amount, currency,
+                  provider, created, plan_id),
         )
         return number if result > 0 else ""
 
