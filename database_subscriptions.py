@@ -921,7 +921,11 @@ class SubscriptionMixin:
                         current_end if current_end and current_end > now
                         else now
                     )
-                    new_end = base + timedelta(days=plan['days'])
+                    duration_days = gift_code.get("duration_days")
+                    if duration_days is None:
+                        duration_days = plan["days"]
+                    duration_days = int(duration_days)
+                    new_end = base + timedelta(days=duration_days)
 
                     await self._insert_subscription_simple(
                         conn, user_id, gift_code['plan_id'],
@@ -930,7 +934,7 @@ class SubscriptionMixin:
 
                     await self._refresh_user_subscription_end(conn, user_id)
                     await user_cache.invalidate(user_id)
-                    return True, plan['days']
+                    return True, duration_days
         except Exception as e:
             logger.error(f"❌ redeem_gift_code: {e}", exc_info=True)
             return False, 0
@@ -1394,7 +1398,10 @@ class SubscriptionMixin:
                         current_end if current_end and current_end > now
                         else now
                     )
-                    new_end = base + timedelta(days=plan['duration_days'])
+                    duration_days = invoice.get("duration_days")
+                    if duration_days is None:
+                        duration_days = plan["duration_days"]
+                    new_end = base + timedelta(days=int(duration_days))
 
                     await self._insert_subscription_full(
                         conn, user_id, plan_id, new_end, 'xtr', payment_id
