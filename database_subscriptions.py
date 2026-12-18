@@ -901,18 +901,18 @@ class SubscriptionMixin:
                         return False, -1
 
                     sql_plan = (
-                        "SELECT id, name, description, price, "
-                        f"       duration_days AS days "
-                        "FROM plans p WHERE p.id = {} AND p.is_gift = 1 "
-                        "AND (p.is_active = 1 OR EXISTS ("
-                        "SELECT 1 FROM invoices i "
-                        "WHERE i.number = {} AND i.plan_id = p.id "
-                        "AND i.status = 'paid'))"
-                        .format(_ph(1), _ph(2))
+                        "SELECT p.id, p.name, p.description, p.price, "
+                        "COALESCE(i.duration_days_snapshot, "
+                        "p.duration_days) AS days "
+                        "FROM plans p LEFT JOIN invoices i "
+                        f"ON i.number = {_ph(1)} AND i.plan_id = p.id "
+                        "AND i.status = 'paid' "
+                        f"WHERE p.id = {_ph(2)} AND p.is_gift = 1 "
+                        "AND (p.is_active = 1 OR i.number IS NOT NULL)"
                     )
                     plan = await self._fetchone_with_conn(
                         conn, sql_plan,
-                        gift_code['plan_id'], gift_code.get('invoice_number'),
+                        gift_code.get('invoice_number'), gift_code['plan_id'],
                     )
                     if not plan:
                         return False, 0
@@ -1422,7 +1422,17 @@ class SubscriptionMixin:
                         current_end if current_end and current_end > now
                         else now
                     )
-                    new_end = base + timedelta(days=plan['duration_days'])
+                    # New invoices use their immutable duration snapshot.
+                    # Legacy invoices (NULL snapshot) retain the old fallback.
+                    duration_days = invoice.get('duration_days_snapshot')
+                    if duration_days is None:
+                        duration_days = plan['duration_days']
+                    duration_days = int(duration_days)
+                    if duration_days <= 0:
+                        raise ValueError(
+                            f"Invalid invoice duration snapshot: {duration_days}"
+                        )
+                    new_end = base + timedelta(days=duration_days)
 
                     await self._insert_subscription_full(
                         conn, user_id, plan_id, new_end, 'xtr', payment_id
