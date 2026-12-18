@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-utils.py - الأدوات المساعدة للبوت (v7.10.29 — WEBHOOK-DEDUP)
+utils.py - الأدوات المساعدة للبوت (v7.10.30 — PAYMENT-WEBHOOK-RETRY)
 =================================================================================
+🆕 v7.10.30 (PAYMENT-WEBHOOK-RETRY):
+    🔴 FIX-PAYMENT-WEBHOOK-RETRY:
+        تحديثات successful_payment تُعالج بشكل متزامن قبل الرد.
+        أخطاء قاعدة البيانات المؤقتة تُرجع 500 كي يعيد Telegram التسليم.
+        التحديثات العادية تبقى على مسار fire-and-forget لتجنب حجب webhook.
+
 🆕 v7.10.29 (WEBHOOK-DEDUP):
     🔴 FIX-WEBHOOK-DEDUP (CRITICAL):
         المشكلة الجذرية: `webhook_handler` كان ينفّذ:
@@ -4471,19 +4477,16 @@ _NON_RETRYABLE_WEBHOOK_ERRORS = frozenset({
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 🆕 v7.10.29 FIX-WEBHOOK-DEDUP: dedup + fire-and-forget
+# 🆕 v7.10.30 FIX-PAYMENT-WEBHOOK-RETRY: sync payment + async ordinary updates
 # ═══════════════════════════════════════════════════════════════════════════
 # المشكلة: webhook_handler كان ينفّذ process_update() بشكل متزامن (await)
 # ثم يرد 200 بعد اكتماله. مع handler ثقيل (/audit_full = 30-60s):
 #   - Telegram يرى timeout (>60s) → يُعيد إرسال نفس update_id
 #   - webhook ينفّذ مرة أخرى → حلقة مفرغة → عدة تقارير + GIL blocked
 #
-# الحل: ثلاث طبقات دفاع
-#   1) _WEBHOOK_PROCESSED: OrderedDict[update_id, ts] مع TTL=180s
-#      → نفس update_id خلال 3 دقائق = DUPLICATE → 200 فوري
-#   2) _WEBHOOK_INFLIGHT: Dict[update_id, asyncio.Task]
-#      → نفس update_id قيد التنفيذ = BUSY → 200 فوري
-#   3) fire-and-forget: spawn asyncio.Task لـ process_update، رد 200 فوراً
+# التحديثات العادية: dedup + in-flight + fire-and-forget.
+# successful_payment: معالجة متزامنة، و500 عند فشل قابل لإعادة المحاولة؛
+# لا يُسجل update_id كمكتمل إلا بعد انتهاء المعالجة دون خطأ دفع مؤقت.
 # ═══════════════════════════════════════════════════════════════════════════
 
 _WEBHOOK_PROCESSED: "OrderedDict[int, float]" = OrderedDict()
