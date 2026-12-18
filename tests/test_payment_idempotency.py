@@ -159,6 +159,7 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         handler = UTILS[start:end]
         self.assertIn("isinstance(context.error, WebhookRetryableError)", handler)
         self.assertIn("_WEBHOOK_RETRYABLE_FAILURES.add(update.update_id)", handler)
+        self.assertIn("update.update_id in _WEBHOOK_INFLIGHT", handler)
 
     def test_successful_payment_database_failure_raises_retryable_error(self):
         start = BOT.index("async def successful_payment")
