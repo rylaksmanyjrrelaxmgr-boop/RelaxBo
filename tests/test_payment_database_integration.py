@@ -408,7 +408,7 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(subscription_plan["id"], 40)
         self.assertEqual(gift_plan["id"], 41)
-        # User-facing purchase listings must still hide inactive plans.
+        # New purchase listings must still hide inactive plans after this lookup.
         self.assertIsNone(await self.db.get_gift_plan(41))
 
     async def test_manual_gift_code_snapshots_plan_duration(self):
