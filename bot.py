@@ -2060,10 +2060,7 @@ async def successful_payment(update, context):
                 invoice['number'], _e, exc_info=True,
             )
             code = None
-        if code:
-            # Gift code and notification were committed in one transaction.
-            pass
-        else:
+        if not code:
             # A duplicate update is expected to lose the pending->paid claim.
             current = None
             try:
