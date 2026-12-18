@@ -1749,10 +1749,13 @@ async def _validate_invoice_for_payment(user_id: int, payload: str):
     if not plan_id:
         return None, None, None, "plan_missing"
     try:
-        plan = (await DB.get_plan(plan_id) if payment_type == 'subscription'
-                else await DB.get_gift_plan(plan_id))
+        plan = (
+            await DB.get_plan_for_payment(plan_id)
+            if payment_type == 'subscription'
+            else await DB.get_gift_plan_for_payment(plan_id)
+        )
     except Exception as _e:
-        logger.error("DB.get_plan(%s) failed: %s", plan_id, _e)
+        logger.error("DB payment-plan lookup(%s) failed: %s", plan_id, _e)
         return None, None, None, "db_error"
     if not plan:
         return None, None, None, "plan_missing"
