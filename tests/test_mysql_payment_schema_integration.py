@@ -49,6 +49,7 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.database_module = database_module
         self.original_migrations = database_module._MIGRATIONS_TYPES
         database_module._MIGRATIONS_TYPES = {
+            "invoices": [("duration_days_snapshot", "INTEGER")],
             "gift_codes": [("invoice_number", "VARCHAR(128)")],
         }
 
@@ -369,6 +370,11 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(
             await self.db._column_exists(
                 self.conn, "gift_codes", "invoice_number"
+            )
+        )
+        self.assertTrue(
+            await self.db._column_exists(
+                self.conn, "invoices", "duration_days_snapshot"
             )
         )
         self.assertTrue(
