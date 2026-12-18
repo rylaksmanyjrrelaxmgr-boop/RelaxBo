@@ -307,6 +307,10 @@ _MIGRATIONS_TYPES: Dict[str, List[Tuple[str, str]]] = {
     "users": [
         ("active_channel", "INTEGER DEFAULT NULL")
     ],
+    "invoices": [
+        # Immutable plan duration captured when the invoice is issued.
+        ("duration_days_snapshot", "INTEGER"),
+    ],
     "gift_codes": [
         # Unique invoice reference allows safe recovery after a lost reply.
         ("invoice_number", "VARCHAR(128)"),
