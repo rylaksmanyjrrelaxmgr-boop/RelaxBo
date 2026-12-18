@@ -1973,7 +1973,7 @@ class Database(
     _DEV_PROVIDER = 'dev_bypass'
     _DEV_DURATION_DAYS = 36500
 
-    BOOTSTRAP_DATA_VERSION = 8
+    BOOTSTRAP_DATA_VERSION = 9
 
     def _is_dev_user(self, user_id: int) -> bool:
         try:
@@ -5086,6 +5086,11 @@ class Database(
                 await conn.execute(
                     "CREATE INDEX IF NOT EXISTS idx_payment_notification_outbox_due "
                     "ON payment_notification_outbox(status, next_attempt_at, locked_until)"
+                )
+
+            if not await _table_exists(conn, "payment_notification_outbox"):
+                raise RuntimeError(
+                    "Required migration missing: payment_notification_outbox"
                 )
 
             if total_added > 0:
