@@ -1349,6 +1349,19 @@ class SubscriptionMixin:
             )
             return None
 
+    async def get_invoice(self, number: str) -> Optional[Dict]:
+        sql = "SELECT * FROM invoices WHERE number = {}" .format(_ph(1))
+        return await self.fetchone(sql, (number,))
+
+    async def get_user_invoices(
+        self, user_id: int, limit: int = 20
+    ) -> List[Dict]:
+        sql = (
+            "SELECT * FROM invoices WHERE user_id = {} "
+            "ORDER BY created_at DESC LIMIT {}".format(_ph(1), _ph(2))
+        )
+        return await self.fetchall(sql, (user_id, limit))
+
     async def add_payment_log(
         self, user_id: int, provider: str,
         event_type: str, data: dict,
