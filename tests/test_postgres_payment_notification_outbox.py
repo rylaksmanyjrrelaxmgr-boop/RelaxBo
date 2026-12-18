@@ -143,7 +143,13 @@ class PostgreSQLPaymentNotificationOutboxTests(unittest.TestCase):
                 conn2 = await asyncpg.connect(_DSN)
                 try:
                     await conn2.execute(f'SET search_path TO "{_SCHEMA}"')
-                    db2 = database_module.Database()
+                    # Database is a process-wide singleton. Use a test-only
+                    # subclass with its own singleton slot so the two workers
+                    # cannot accidentally share one asyncpg connection.
+                    class _ConcurrentDatabase(database_module.Database):
+                        _instance = None
+
+                    db2 = _ConcurrentDatabase()
                     db2._initialized = True
 
                     async def get_connection_2():
