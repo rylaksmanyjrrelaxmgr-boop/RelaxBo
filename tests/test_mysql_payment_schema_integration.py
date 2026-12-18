@@ -168,7 +168,7 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
             await self._execute(
                 "INSERT INTO invoices "
                 "(number, user_id, plan_id, amount, currency, status, duration_days) "
-                "VALUES (%s, %s, %s, %s, %s, 'pending', %s)"",
+                "VALUES (%s, %s, %s, %s, %s, 'pending', %s)",
                 ("INV-MYSQL-OK", 7001, 12, 100, "XTR", 17),
             )
             code = await self.db.mark_gift_invoice_paid_and_create_code(
@@ -202,7 +202,7 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
             await self._execute(
                 "INSERT INTO invoices "
                 "(number, user_id, plan_id, amount, currency, status, duration_days) "
-                "VALUES (%s, %s, %s, %s, %s, 'pending', %s')",
+                "VALUES (%s, %s, %s, %s, %s, 'pending', %s)",
                 ("INV-MYSQL-ROLLBACK", 7002, 12, 100, "XTR", 17),
             )
             # The CHECK constraint rejects plan 999 without requiring
@@ -251,7 +251,7 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
             await self._execute(
                 "INSERT INTO invoices "
                 "(number, user_id, plan_id, amount, currency, status, duration_days) "
-                "VALUES (%s, %s, %s, %s, %s, 'pending', %s')",
+                "VALUES (%s, %s, %s, %s, %s, 'pending', %s)",
                 ("INV-MYSQL-RACE", 7010, 12, 100, "XTR", 17),
             )
             results = await asyncio.gather(*[
