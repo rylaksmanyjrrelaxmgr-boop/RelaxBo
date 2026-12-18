@@ -116,6 +116,18 @@ class BannedWordFallbackOnUnavailableTests(unittest.IsolatedAsyncioTestCase):
             await fetch_words(123, raise_on_error=True)
         self.assertEqual(await fetch_words(123), [])
 
+    async def test_non_strict_fetch_uses_stale_local_cache_when_database_is_unavailable(self):
+        class BrokenDB:
+            async def get_banned_words(self, _chat_id):
+                raise RuntimeError("database unavailable")
+
+        namespace = _load_cache_reader(BrokenDB())
+        namespace["_banned_words_cache"][123] = ["blocked"]
+        namespace["_banned_words_cache_time"][123] = 0
+        fetch_words = namespace["get_banned_words_cached"]
+
+        self.assertEqual(await fetch_words(123), ["blocked"])
+
     async def test_strict_global_cache_fetch_propagates_database_errors(self):
         class PartiallyBrokenDB:
             async def get_banned_words(self, chat_id):
@@ -196,7 +208,7 @@ class BannedWordFallbackOnUnavailableTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await checker("ordinary message", 123))
         self.assertEqual(calls, [True])
 
-    def test_primary_and_legacy_fetches_request_strict_cache_errors(self):
+    def test_primary_scan_is_strict_but_legacy_retry_can_use_stale_cache(self):
         tree = ast.parse(_SOURCE)
         calls = [
             node for node in ast.walk(tree)
@@ -213,9 +225,17 @@ class BannedWordFallbackOnUnavailableTests(unittest.IsolatedAsyncioTestCase):
                 for keyword in node.keywords
             )
         ]
+        fallback_calls = [
+            node for node in calls
+            if not any(keyword.arg == "raise_on_error" for keyword in node.keywords)
+        ]
+        self.assertEqual(
+            len(strict_calls), 1,
+            "The primary scan must distinguish DB errors from an empty list.",
+        )
         self.assertGreaterEqual(
-            len(strict_calls), 2,
-            "Both primary scan and legacy retry must distinguish DB errors from an empty list.",
+            len(fallback_calls), 1,
+            "The legacy retry must allow the cache helper to return stale rules.",
         )
 
     def test_caller_only_marks_non_none_results_as_handled(self):
