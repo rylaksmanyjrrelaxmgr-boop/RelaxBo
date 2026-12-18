@@ -9,9 +9,23 @@ MIGRATIONS = (ROOT / "database_migrations.py").read_text(encoding="utf-8")
 DATABASE = (ROOT / "database.py").read_text(encoding="utf-8")
 BOT = (ROOT / "bot.py").read_text(encoding="utf-8")
 UTILS = (ROOT / "utils.py").read_text(encoding="utf-8")
+HANDLERS = (ROOT / "handlers" / "handlers_callback.py").read_text(encoding="utf-8")
 
 
 class PaymentIdempotencySourceTests(unittest.TestCase):
+    def test_ambiguous_telegram_invoice_send_does_not_cancel_invoice(self):
+        start = HANDLERS.index("async def _handle_buy_subscription")
+        end = HANDLERS.index("async def _handle_buy_gift", start)
+        subscription = HANDLERS[start:end]
+        gift_start = end
+        gift_end = HANDLERS.index("async def _handle_group_delete", gift_start)
+        gift = HANDLERS[gift_start:gift_end]
+
+        for method in (subscription, gift):
+            self.assertIn("keeping status=pending", method)
+            self.assertNotIn("UPDATE invoices SET status='cancelled'", method)
+            self.assertIn("delivery failed/unknown", method)
+
     def test_subscription_claim_is_conditional_and_checks_rowcount(self):
         start = SUBSCRIPTIONS.index("async def activate_subscription_with_payment")
         end = SUBSCRIPTIONS.index("# إنشاء كود هدية", start)
