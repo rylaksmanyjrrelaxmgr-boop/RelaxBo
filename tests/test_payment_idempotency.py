@@ -89,6 +89,72 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         self.assertIn("if migration_ok:", bootstrap)
         self.assertIn("bootstrap_hash was not updated", bootstrap)
 
+    def test_payment_plan_lookups_keep_previously_issued_invoices_valid(self):
+        normal = SUBSCRIPTIONS[
+            SUBSCRIPTIONS.index("async def get_plan_for_payment"):
+            SUBSCRIPTIONS.index("async def get_gift_plan_for_payment")
+        ]
+        gift = SUBSCRIPTIONS[
+            SUBSCRIPTIONS.index("async def get_gift_plan_for_payment"):
+            SUBSCRIPTIONS.index("async def get_plan_by_name")
+        ]
+        self.assertIn("WHERE id = {}", normal)
+        self.assertIn("is_gift = 0", normal)
+        self.assertNotIn("is_active", normal)
+        self.assertIn("is_gift = 1", gift)
+        self.assertNotIn("is_active", gift)
+        validator = BOT[
+            BOT.index("async def _validate_invoice_for_payment"):
+            BOT.index("async def pre_checkout")
+        ]
+        self.assertIn("DB.get_plan_for_payment(plan_id)", validator)
+        self.assertIn("DB.get_gift_plan_for_payment(plan_id)", validator)
+
+    def test_paid_invoice_can_activate_subscription_after_plan_is_disabled(self):
+        method = SUBSCRIPTIONS[
+            SUBSCRIPTIONS.index("async def activate_subscription_with_payment"):
+            SUBSCRIPTIONS.index("# إنشاء كود هدية")
+        ]
+        self.assertIn("SELECT * FROM plans", method)
+        self.assertNotIn("is_active = 1", method)
+        self.assertIn("AND status = 'pending'", method)
+        self.assertIn("AND plan_id = {}", method)
+
+    def test_paid_invoice_gift_code_can_be_redeemed_after_plan_is_disabled(self):
+        method = SUBSCRIPTIONS[
+            SUBSCRIPTIONS.index("async def redeem_gift_code"):
+            SUBSCRIPTIONS.index("# منح اشتراك يدوي")
+        ]
+        self.assertIn("p.is_active = 1 OR EXISTS", method)
+        self.assertIn("i.number = {}", method)
+        self.assertIn("i.plan_id = p.id", method)
+        self.assertIn("i.status = 'paid'", method)
+        self.assertIn("gift_code.get('invoice_number')", method)
+
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE plans (
+                id INTEGER PRIMARY KEY, is_gift INTEGER, is_active INTEGER
+            );
+            CREATE TABLE invoices (
+                number TEXT PRIMARY KEY, plan_id INTEGER, status TEXT
+            );
+            INSERT INTO plans VALUES (4, 1, 0), (5, 1, 1);
+            INSERT INTO invoices VALUES ('PAID-4', 4, 'paid'),
+                                        ('PENDING-4', 4, 'pending');
+        """)
+        sql = (
+            "SELECT id FROM plans p WHERE p.id=? AND p.is_gift=1 "
+            "AND (p.is_active=1 OR EXISTS ("
+            "SELECT 1 FROM invoices i WHERE i.number=? "
+            "AND i.plan_id=p.id AND i.status='paid'))"
+        )
+        self.assertEqual(db.execute(sql, (4, "PAID-4")).fetchone(), (4,))
+        self.assertIsNone(db.execute(sql, (4, "PENDING-4")).fetchone())
+        self.assertIsNone(db.execute(sql, (4, None)).fetchone())
+        self.assertEqual(db.execute(sql, (5, None)).fetchone(), (5,))
+
     def test_subscription_plan_name_fallback_excludes_gift_plans(self):
         start = SUBSCRIPTIONS.index("async def get_plan_by_name")
         end = SUBSCRIPTIONS.index("async def get_all_plans", start)
