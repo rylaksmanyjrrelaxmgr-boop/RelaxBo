@@ -5019,6 +5019,75 @@ class Database(
                     "⚠️ gift_codes invoice index migration: %s", index_e
                 )
                 raise
+            # Durable payment notifications. Create/verify this table here
+            # because this migration runs for existing databases as well as
+            # fresh installs, including SQLite databases whose schema version
+            # may otherwise skip the heavy table-creation path.
+            if USE_POSTGRES:
+                await conn.execute("""
+                    CREATE TABLE IF NOT EXISTS payment_notification_outbox (
+                        id BIGSERIAL PRIMARY KEY,
+                        event_key TEXT NOT NULL UNIQUE,
+                        user_id BIGINT NOT NULL,
+                        message TEXT NOT NULL,
+                        parse_mode TEXT,
+                        status TEXT NOT NULL DEFAULT 'pending',
+                        attempts INTEGER NOT NULL DEFAULT 0,
+                        next_attempt_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        locked_until TIMESTAMP,
+                        claim_token VARCHAR(64),
+                        last_error TEXT,
+                        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        sent_at TIMESTAMP
+                    )
+                """)
+                await conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_payment_notification_outbox_due "
+                    "ON payment_notification_outbox(status, next_attempt_at, locked_until)"
+                )
+            elif USE_MYSQL:
+                await self._execute_with_conn(conn, """
+                    CREATE TABLE IF NOT EXISTS payment_notification_outbox (
+                        id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                        event_key VARCHAR(191) NOT NULL UNIQUE,
+                        user_id BIGINT NOT NULL,
+                        message TEXT NOT NULL,
+                        parse_mode VARCHAR(32),
+                        status VARCHAR(16) NOT NULL DEFAULT 'pending',
+                        attempts INT NOT NULL DEFAULT 0,
+                        next_attempt_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        locked_until DATETIME NULL,
+                        claim_token VARCHAR(64),
+                        last_error TEXT,
+                        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        sent_at DATETIME NULL,
+                        KEY idx_payment_notification_outbox_due
+                            (status, next_attempt_at, locked_until)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """)
+            else:
+                await conn.execute("""
+                    CREATE TABLE IF NOT EXISTS payment_notification_outbox (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        event_key TEXT NOT NULL UNIQUE,
+                        user_id INTEGER NOT NULL,
+                        message TEXT NOT NULL,
+                        parse_mode TEXT,
+                        status TEXT NOT NULL DEFAULT 'pending',
+                        attempts INTEGER NOT NULL DEFAULT 0,
+                        next_attempt_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        locked_until TEXT,
+                        claim_token TEXT,
+                        last_error TEXT,
+                        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        sent_at TEXT
+                    )
+                """)
+                await conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_payment_notification_outbox_due "
+                    "ON payment_notification_outbox(status, next_attempt_at, locked_until)"
+                )
+
             if total_added > 0:
                 logger.info(
                     f"⚡ الترحيل: +{total_added} عمود "
