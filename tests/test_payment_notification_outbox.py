@@ -46,6 +46,8 @@ class PaymentNotificationOutboxTests(unittest.TestCase):
         self.assertIn("if sent is None:", WORKER)
         self.assertIn("retry_payment_notification(", WORKER)
         self.assertIn("mark_payment_notification_sent(", WORKER)
+        self.assertIn("renew_payment_notification_lease(", SUBSCRIPTIONS)
+        self.assertIn("_send_with_lease_heartbeat(", WORKER)
 
     def test_payment_handler_no_longer_sends_success_inline(self):
         start = BOT.index("async def successful_payment")
