@@ -205,7 +205,8 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
             "(number, user_id, plan_id, amount, currency, status, provider, "
             "created_at, duration_days_snapshot) "
             "SELECT ?, ?, p.id, ?, ?, 'pending', ?, ?, p.duration_days "
-            "FROM plans p WHERE p.id = ? AND p.is_active = 1"
+            "FROM plans p WHERE p.id = ? AND p.is_active = 1 "
+            "AND p.duration_days IS NOT NULL AND p.duration_days > 0"
         )
         inserted = db.execute(
             sql, ("INV-SNAP", 10, 500, "XTR", "xtr", "now", 1)
