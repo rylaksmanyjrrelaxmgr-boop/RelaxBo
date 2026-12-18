@@ -65,6 +65,14 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
             '"invoice_number" not in gift_columns.get("gift_codes", set())',
             migration,
         )
+        self.assertIn(
+            'invoice_columns = await self._fetch_all_columns_map(',
+            migration,
+        )
+        self.assertIn(
+            '"duration_days_snapshot" not in invoice_columns.get("invoices", set())',
+            migration,
+        )
         self.assertNotIn(
             'self._column_exists(conn, "gift_codes", "invoice_number")',
             migration,
