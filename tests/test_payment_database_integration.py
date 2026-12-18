@@ -363,7 +363,7 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
             INSERT INTO plans(id, is_active, duration_days) VALUES (31, 1, 30);
             INSERT INTO invoices(number, user_id, plan_id, status, duration_days)
             VALUES ('SUB-SNAPSHOT', 31, 31, 'pending', 30);
-            UPDATE plans SET duration_days=90 WHERE id=31;
+            UPDATE plans SET duration_days=90, is_active=0 WHERE id=31;
             """
         )
         result = await self.db.activate_subscription_with_payment(
@@ -383,7 +383,7 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.db.conn.executescript(
             """
             INSERT INTO plans(id, is_active, duration_days, name, is_gift)
-            VALUES (32, 1, 90, 'Gift', 1);
+            VALUES (32, 0, 90, 'Gift', 1);
             INSERT INTO gift_codes(code, plan_id, creator_id, created_at, duration_days)
             VALUES ('GIFT-SNAPSHOT', 32, 999, '2026-12-18', 17);
             """
