@@ -392,6 +392,25 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
         result = await self.db.redeem_gift_code(33, "GIFT-SNAPSHOT")
         self.assertEqual(result, (True, 17))
 
+    async def test_invoice_plan_lookup_allows_disabled_plans_without_reopening_sales(self):
+        self.db.conn.executescript(
+            """
+            INSERT INTO plans(id, is_active, duration_days, is_gift)
+            VALUES (40, 0, 30, 0);
+            INSERT INTO plans(id, is_active, duration_days, is_gift)
+            VALUES (41, 0, 20, 1);
+            """
+        )
+        self.db.conn.commit()
+
+        subscription_plan = await self.db.get_plan_for_invoice(40)
+        gift_plan = await self.db.get_gift_plan_for_invoice(41)
+
+        self.assertEqual(subscription_plan["id"], 40)
+        self.assertEqual(gift_plan["id"], 41)
+        # User-facing purchase listings must still hide inactive plans.
+        self.assertIsNone(await self.db.get_gift_plan(41))
+
     async def test_manual_gift_code_snapshots_plan_duration(self):
         self.db.conn.execute(
             "INSERT INTO plans(id, is_active, duration_days) VALUES (34, 1, 25)"
