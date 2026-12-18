@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, fix/payment-idempotency-atomic-gifts, fix/payment-webhook-retry-without-redis]
   workflow_dispatch:
 
 permissions:
