@@ -1455,48 +1455,51 @@ class SubscriptionMixin:
     async def create_gift_code(
         self, plan_id: int, creator_id: int
     ) -> Optional[str]:
-        try:
-            async with self.transaction() as conn:
-                plan_sql = (
-                    "SELECT duration_days FROM plans WHERE id = {}"
-                    .format(_ph(1))
-                )
-                if USE_POSTGRES or USE_MYSQL:
-                    plan_sql += " FOR UPDATE"
-                plan = await self._fetchone_with_conn(conn, plan_sql, plan_id)
-                if not plan or plan.get("duration_days") is None:
-                    logger.error(
-                        "Cannot create gift code: plan duration missing "
-                        "(plan_id=%s)", plan_id,
+        # Retry unique-code collisions in separate transactions. PostgreSQL
+        # marks a transaction failed after a constraint violation.
+        for _ in range(5):
+            try:
+                async with self.transaction() as conn:
+                    plan_sql = (
+                        "SELECT duration_days FROM plans WHERE id = {}"
+                        .format(_ph(1))
                     )
-                    return None
-                duration_days = int(plan["duration_days"])
-                created = (
-                    TimeUtils.utc_now() if USE_POSTGRES
-                    else TimeUtils.sql_iso()
-                )
-                for _ in range(5):
+                    if USE_POSTGRES or USE_MYSQL:
+                        plan_sql += " FOR UPDATE"
+                    plan = await self._fetchone_with_conn(
+                        conn, plan_sql, plan_id,
+                    )
+                    if not plan or plan.get("duration_days") is None:
+                        logger.error(
+                            "Cannot create gift code: plan duration missing "
+                            "(plan_id=%s)", plan_id,
+                        )
+                        return None
+                    duration_days = int(plan["duration_days"])
+                    created = (
+                        TimeUtils.utc_now() if USE_POSTGRES
+                        else TimeUtils.sql_iso()
+                    )
                     code = secrets.token_urlsafe(12)
                     sql = (
                         "INSERT INTO gift_codes "
                         "(code, plan_id, creator_id, created_at, duration_days) "
                         f"VALUES ({_phs(5)})"
                     )
-                    try:
-                        await self._execute_with_conn(
-                            conn, sql, code, plan_id, creator_id,
-                            created, duration_days,
-                        )
-                        return code
-                    except Exception as e:
-                        msg = str(e).lower()
-                        if "unique" in msg or "duplicate" in msg:
-                            continue
-                        raise
+                    await self._execute_with_conn(
+                        conn, sql, code, plan_id, creator_id,
+                        created, duration_days,
+                    )
+                    return code
+            except Exception as e:
+                msg = str(e).lower()
+                if "unique" in msg or "duplicate" in msg:
+                    continue
+                logger.error(
+                    "❌ create_gift_code: %s", e, exc_info=True
+                )
                 return None
-        except Exception as e:
-            logger.error(f"❌ create_gift_code: {e}", exc_info=True)
-            return None
+        return None
 
     async def get_gift_code_for_invoice(
         self, invoice_number: str
