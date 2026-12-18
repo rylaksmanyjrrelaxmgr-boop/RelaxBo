@@ -43,6 +43,21 @@ class SQLiteSubscriptionHarness(SubscriptionMixin):
                 provider TEXT NOT NULL,
                 payment_id TEXT NOT NULL
             );
+            CREATE TABLE payment_notification_outbox (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_key TEXT NOT NULL UNIQUE,
+                user_id INTEGER NOT NULL,
+                message TEXT NOT NULL,
+                parse_mode TEXT,
+                status TEXT NOT NULL DEFAULT 'pending',
+                attempts INTEGER NOT NULL DEFAULT 0,
+                next_attempt_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                locked_until TEXT,
+                claim_token TEXT,
+                last_error TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                sent_at TEXT
+            );
             """
         )
         self._locks = {}
