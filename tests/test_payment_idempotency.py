@@ -172,6 +172,7 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         self.assertIn("SELECT {}, {}, p.id", create)
         self.assertIn("p.duration_days", create)
         self.assertIn("AND p.is_active = 1", create)
+        self.assertIn("p.duration_days IS NOT NULL AND p.duration_days > 0", create)
         self.assertIn("duration_days_snapshot", create)
         self.assertIn('("duration_days_snapshot", "INTEGER")', MIGRATIONS)
         self.assertIn('"invoices": [', MIGRATIONS)
@@ -196,7 +197,8 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
                 currency TEXT, status TEXT, provider TEXT, created_at TEXT,
                 duration_days_snapshot INTEGER
             );
-            INSERT INTO plans VALUES (1, 30, 1), (2, 14, 0);
+            INSERT INTO plans VALUES
+                (1, 30, 1), (2, 14, 0), (3, NULL, 1), (4, 0, 1);
         """)
         sql = (
             "INSERT INTO invoices "
@@ -217,12 +219,16 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
             ).fetchone(),
             (30,),
         )
-        self.assertEqual(
-            db.execute(
-                sql, ("INV-OFF", 10, 100, "XTR", "xtr", "now", 2)
-            ).rowcount,
-            0,
-        )
+        for invalid_plan_id in (2, 3, 4):
+            self.assertEqual(
+                db.execute(
+                    sql, (
+                        f"INV-INVALID-{invalid_plan_id}", 10, 100,
+                        "XTR", "xtr", "now", invalid_plan_id,
+                    )
+                ).rowcount,
+                0,
+            )
 
     def test_subscription_activation_uses_invoice_duration_snapshot(self):
         method = SUBSCRIPTIONS[
