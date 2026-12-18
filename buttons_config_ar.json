@@ -1,0 +1,1711 @@
+{
+  "texts": {
+    "main": "🌿 الرئيسية",
+    "back": "🔙 رجوع",
+    "cancel": "❌ إلغاء",
+    "settings": "⚙️ الإعدادات",
+    "toggle_auto": "📤 النشر التلقائي",
+    "toggle_rec": "♻️ إعادة التدوير",
+    "ch_list": "📡 قنواتي",
+    "ch_add": "➕ إضافة قناة",
+    "ch_stats": "📊 إحصائيات",
+    "ch_del": "🗑️ حذف",
+    "ch_sel": "📌 اختيار",
+    "sched_btn": "📅 الجدولة",
+    "add_group_button": "➕ أضف البوت لمجموعة",
+    "security_button": "🛡️ أمان {name}",
+    "groups": "👥 مجموعاتي",
+    "updates_channel_btn": "📢 قناة التحديثات",
+    "log_channel_btn": "📢 قناة السجل",
+    "log_channel_set": "🔗 تعيين قناة السجل",
+    "log_channel_remove": "🗑️ إزالة القناة",
+    "log_channel_current": "الحالية",
+    "log_channel_none": "❌ لا توجد قناة سجل",
+    "log_channel_help": "أضف البوت كمشرف في القناة ثم أرسل معرّفها",
+    "log_channel_saved": "✅ تم التعيين",
+    "log_channel_removed": "🗑️ تمت الإزالة",
+    "log_channel_test": "🧪 اختبار",
+    "log_channel_change": "🔄 تغيير القناة",
+    "post_add": "📥 إضافة منشورات",
+    "post_pub": "📤 نشر",
+    "post_list": "📋 منشوراتي",
+    "post_rec": "♻️ إعادة تدوير",
+    "post_del": "🗑️ حذف",
+    "post_clear": "🧹 مسح الكل",
+    "pub_all": "📤 نشر الكل",
+    "finish_posts": "✅ إنهاء",
+    "plans": "💎 الباقات",
+    "subscribe": "💎 اشتراك",
+    "gift_plans": "🎁 شراء هدية",
+    "redeem_gift": "🎟️ استخدام كود",
+    "support": "📞 الدعم",
+    "support_ticket": "📝 تذكرة",
+    "developer": "👨‍💻 المطور",
+    "help": "📚 مساعدة",
+    "language": "🌐 اللغة",
+    "trial": "🎁 تجربة",
+    "admin_panel_btn": "👑 الأدمن",
+    "admin_analytics": "📊 التحليلات المتقدمة",
+    "admin_users": "👥 المستخدمون",
+    "admin_banned": "⛔ المحظورون",
+    "admin_unban_all": "🔓 فك حظر الكل",
+    "admin_ban_user": "🚫 حظر مستخدم",
+    "admin_unban_user": "✅ فك حظر",
+    "admin_channels": "📡 القنوات",
+    "admin_banned_ch": "🚫 قنوات محظورة",
+    "admin_activate_ch": "✅ تفعيل القنوات",
+    "admin_groups": "👥 المجموعات",
+    "admin_banned_gr": "🚫 مجموعات محظورة",
+    "admin_unban_gr": "🔓 فك حظر المجموعات",
+    "admin_add_admin": "➕ إضافة مشرف",
+    "admin_rem_admin": "➖ إزالة مشرف",
+    "admin_list_admins": "👑 قائمة المشرفين",
+    "admin_ram": "🖥️ الرام",
+    "admin_stats": "📊 الإحصائيات",
+    "admin_uptime": "⏳ مدة التشغيل",
+    "admin_metrics": "📈 المقاييس",
+    "admin_backup": "💾 نسخ احتياطي",
+    "admin_restore": "🔄 استعادة",
+    "admin_restore_sel": "📂 اختيار نسخة",
+    "admin_show_backups": "📂 النسخ",
+    "admin_upload_backup": "📤 رفع نسخة",
+    "admin_disable_force": "🔓 تعطيل الإجباري",
+    "admin_send_update": "📢 إرسال تحديث",
+    "admin_set_update_ch": "📢 تعيين قناة",
+    "admin_show_update": "👀 عرض القناة",
+    "admin_update_ch_btn": "📢 إدارة قناة التحديثات",
+    "admin_change_update_ch": "🔄 تغيير القناة",
+    "admin_remove_update_ch": "🗑️ حذف القناة",
+    "admin_force_sub": "🔒 اشتراك إجباري",
+    "admin_set_force": "🔒 تعيين إجباري",
+    "admin_broadcast": "📨 بث جماعي",
+    "admin_tickets": "🎫 التذاكر",
+    "admin_del_tickets": "🗑️ حذف التذاكر",
+    "admin_log_ch": "📋 قناة السجلات",
+    "admin_set_log_ch": "📋 تعيين قناة",
+    "admin_replies": "💬 الردود",
+    "admin_add_reply": "➕ إضافة رد",
+    "admin_list_replies": "📋 الردود",
+    "admin_del_reply": "🗑️ حذف رد",
+    "admin_banned_words": "🚫 كلمات محظورة",
+    "admin_add_banned": "➕ إضافة كلمة",
+    "admin_list_banned": "📋 الكلمات",
+    "admin_rem_banned": "🗑️ حذف كلمة",
+    "admin_create_contest": "🏆 إنشاء مسابقة",
+    "admin_declare_winner": "🏆 الفائز",
+    "admin_declare_winner_sel": "🏆 اختيار المسابقة",
+    "admin_del_contest": "🗑️ حذف مسابقة",
+    "admin_export_replies": "📤 تصدير الردود",
+    "admin_import_replies": "📥 استيراد الردود",
+    "admin_import_github": "🐙 من GitHub",
+    "admin_refresh_cache": "🔄 تحديث الكاش",
+    "admin_invoices": "🧾 الفواتير",
+    "admin_payment_logs": "📊 سجلات الدفع",
+    "admin_grant_free": "🎁 منح مجاني",
+    "mb_panel": "🎛️ مدير البوتات",
+    "admin_metrics_live": "📊 Live Metrics",
+    "admin_metrics_reset": "♻️ إعادة تعيين",
+    "analytics_title": "📊 <b>التحليلات المتقدمة</b>",
+    "analytics_hint": "اختر التقرير الذي تريد عرضه:",
+    "growth_30d_btn": "📈 نمو المستخدمين",
+    "top_channels_btn": "🏆 أفضل 10 قنوات",
+    "publish_stats_btn": "📊 متوسط النشر",
+    "channels_rate_btn": "🎯 نسبة النجاح",
+    "subscriptions_btn": "💎 معدل الاشتراكات",
+    "pool_live_btn": "🚀 Pool مباشر",
+    "slow_queries_btn": "🐌 استعلامات بطيئة",
+    "export_excel_btn": "📤 تصدير Excel",
+    "full_health_btn": "🏥 التشخيص الشامل",
+    "latency_btn": "🔬 اختبار الكمون",
+    "refresh_btn": "🔄 تحديث",
+    "unknown_report": "⚠️ غير معروف",
+    "no_data_enough": "📭 بيانات غير كافية",
+    "no_data_short": "📭 لا توجد بيانات",
+    "no_channels_data": "📭 لا توجد قنوات",
+    "no_slow_queries": "📭 لا توجد استعلامات بطيئة (ممتاز!)",
+    "export_starting": "⏳ جارٍ إنشاء الملف...",
+    "export_success": "✅ تم إرسال التقرير",
+    "export_no_openpyxl": "❌ مكتبة openpyxl غير مثبتة\n<code>pip install openpyxl</code>",
+    "export_failed": "❌ فشل التصدير: {error}",
+    "report_caption": "📊 <b>تقرير التحليلات الشامل</b>",
+    "growth_title": "📈 <b>نمو المستخدمين — 30 يوم</b>",
+    "growth_total": "👥 <b>الإجمالي:</b> {total}",
+    "growth_avg": "📊 <b>المتوسط اليومي:</b> {avg}",
+    "growth_days_count": "📅 <b>عدد الأيام:</b> {count}",
+    "growth_last_10_days": "<b>آخر 10 أيام:</b>",
+    "top_channels_title": "🏆 <b>أفضل 10 قنوات</b>",
+    "publish_stats_title": "📊 <b>متوسط النشر + النجاح</b>",
+    "publish_stats_channels": "📡 <b>القنوات النشطة:</b> {count}",
+    "publish_stats_total": "📝 <b>إجمالي المنشورات:</b> {count}",
+    "publish_stats_published": "✅ <b>المنشورة:</b> {count}",
+    "publish_stats_failed": "❌ <b>الفاشلة:</b> {count}",
+    "publish_stats_pending": "⏳ <b>بالانتظار:</b> {count}",
+    "publish_stats_avg_posts": "<b>متوسط المنشورات/قناة:</b> {value}",
+    "publish_stats_avg_published": "<b>متوسط المنشور/قناة:</b> {value}",
+    "publish_stats_success_rate": "<b>نسبة النجاح:</b> {rate}% ({pub}/{att})",
+    "publish_stats_completion_rate": "<b>نسبة الإنجاز:</b> {rate}% ({pub}/{total})",
+    "channels_rate_title": "🎯 <b>نسبة نجاح القنوات</b>",
+    "channels_rate_success_definition": "🎯 <b>نجاح</b> = published / (published + failed)",
+    "channels_rate_completion_definition": "📈 <b>إنجاز</b> = published / total",
+    "channels_rate_less_success_hint": "💡 <i>الأقل نجاحاً أولاً — لتصحيح المشاكل</i>",
+    "subscriptions_title": "💎 <b>معدل الاشتراكات — آخر 6 أشهر</b>",
+    "subscriptions_total": "📊 <b>الإجمالي:</b> {count}",
+    "subscriptions_avg": "📈 <b>المتوسط الشهري:</b> {value}",
+    "pool_title": "🚀 <b>Pool مباشر</b>",
+    "pool_unavailable": "⚠️ غير متاح ({type})",
+    "pool_alert_critical": "🔴 <b>تحذير: Pool مشبع!</b>",
+    "pool_alert_warning": "🟡 <b>Pool تحت الضغط</b>",
+    "pool_alert_ok": "🟢 <b>Pool سليم</b>",
+    "pool_type_label": "📊 <b>النوع:</b> {type}",
+    "pool_max_label": "🔝 <b>الحد الأقصى:</b> {value}",
+    "pool_current_label": "📦 <b>الإجمالي:</b> {value}",
+    "pool_idle_label": "💤 <b>خامل:</b> {value}",
+    "pool_in_use_label": "⚡ <b>مستخدم:</b> {value}",
+    "slow_queries_title": "🐌 <b>أبطأ الاستعلامات (20)</b>",
+    "slow_queries_source": "📍 <b>المصدر:</b>",
+    "slow_queries_function": "🔧 <b>الدالة:</b>",
+    "contest_winners": "🏆 الفائزون",
+    "contests": "🏆 المسابقات",
+    "contest_join": "✍️ المشاركة",
+    "reminder": "⏰ التذكيرات",
+    "rem_sub": "🔔 الاشتراك",
+    "rem_daily": "📊 يومي",
+    "rem_weekly": "📈 أسبوعي",
+    "rem_days": "📅 الأيام",
+    "rem_lang": "🌐 اللغة",
+    "translation": "🌐 الترجمة",
+    "trans_off": "❌ إيقاف الترجمة",
+    "trans_set": "✅ تعيين",
+    "referral": "🔗 الإحالات",
+    "ref_claim": "🎁 صرف المكافأة",
+    "ref_list": "📋 المُحالين",
+    "invoices": "🧾 فواتيري",
+    "buy_sub_1": "🗓️ يوم",
+    "buy_sub_7": "🗓️ أسبوع",
+    "buy_sub_30": "🗓️ شهر",
+    "buy_sub_90": "🗓️ 3 أشهر",
+    "buy_sub_365": "🗓️ سنة",
+    "auto_reply": "📝 ردود تلقائية",
+    "auto_reply_add": "➕ إضافة",
+    "auto_reply_del": "🗑️ حذف",
+    "auto_reply_list": "📋 القائمة",
+    "auto_reply_stats": "📊 إحصائيات",
+    "auto_reply_toggle": "🔄 تشغيل/إيقاف",
+    "auto_reply_admins": "👤 للمشرفين",
+    "auto_reply_reset": "🗑️ حذف الكل",
+    "auto_reply_menu": "📝 الردود",
+    "penalty": "⚖️ العقوبات",
+    "pen_ban": "🚫 حظر",
+    "pen_mute": "🔇 كتم",
+    "pen_kick": "👢 طرد",
+    "pen_warn": "⚠️ تحذير",
+    "ban_add": "➕ إضافة كلمة",
+    "ban_list": "📋 القائمة",
+    "ban_rem": "🗑️ حذف كلمة",
+    "act_ban": "🚫 حظر",
+    "act_mute": "🔇 كتم",
+    "act_warn": "⚠️ تحذير",
+    "act_kick": "👢 طرد",
+    "act_restrict": "🔒 تقييد",
+    "act_unban": "🔓 فك حظر",
+    "act_pin": "📌 تثبيت",
+    "act_log": "📜 السجل",
+    "panel_lock": "🔒 قفل",
+    "panel_unlock": "🔓 فتح",
+    "panel_close": "❌ إغلاق",
+    "sec_links": "🔗 روابط",
+    "sec_mentions": "👤 منشن",
+    "sec_slow": "🐌 بطيء",
+    "sec_slow_mode_seconds": "⏱️ ثواني البطيء",
+    "sec_flood": "🌊 فيضان",
+    "sec_video": "🎬 فيديو",
+    "sec_audio": "🎤 صوت",
+    "sec_anim": "🎞️ متحرك",
+    "sec_service": "🗑️ خدمة",
+    "sec_doc": "📄 ملف",
+    "sec_sticker": "🖼️ ملصق",
+    "sec_forward": "📨 معاد",
+    "sec_poll": "📊 تصويت",
+    "sec_game": "🎮 لعبة",
+    "sec_voice": "🎤 صوتي",
+    "sec_videonote": "🎥 فيديو نوت",
+    "sec_at_channel": "📢 منشن قناة",
+    "sec_tg_scheme": "🔗 روابط tg://",
+    "sec_button_links": "🔘 أزرار بروابط",
+    "sec_emails": "📧 البريد الإلكتروني",
+    "sec_protected_any": "🛡️ محمي متعدد",
+    "sec_postbot": "🤖 نمط PostBot",
+    "sec_banned_words": "🚫 كلمات محظورة",
+    "sec_toggle_banned_words": "✅ تفعيل / ❌ تعطيل",
+    "sec_welcome": "🎯 ترحيب",
+    "sec_welcome_text": "📝 نص ترحيب",
+    "sec_goodbye": "👋 وداع",
+    "sec_goodbye_text": "📝 نص وداع",
+    "sec_night": "🌙 ليلي",
+    "sec_approve_join": "✅ موافقة",
+    "sec_reject_join": "❌ رفض",
+    "sec_nsfw": "🔞 NSFW",
+    "sec_maxlen": "📏 الحد الأقصى",
+    "sec_warn": "⚠️ تحذيرات",
+    "sec_warn_count": "🔢 عدد التحذيرات",
+    "sec_warn_penalty": "⚖️ عقوبة التحذير",
+    "sec_warn_penalty_duration": "⏱️ مدة العقوبة",
+    "sec_penalty": "⚖️ العقوبات",
+    "sec_del_pen": "⚖️ عقوبة الحذف",
+    "sec_adv_act": "🛠️ إجراءات",
+    "sec_act_log": "📜 السجل",
+    "sec_auto_reply_menu": "📝 الردود",
+    "sec_antiflood_settings": "🌊 الفيضان",
+    "sec_night_settings": "🌙 الوضع الليلي",
+    "sec_penalty_durations": "⏳ مدد العقوبات",
+    "sec_violation_settings": "⚖️ المخالفات",
+    "sec_violation_penalties": "🚨 عقوبات المخالفات",
+    "sec_activate_all": "✅ تفعيل الكل",
+    "sec_deactivate_all": "❌ تعطيل الكل",
+    "sec_enable_all": "✅ تفعيل الكل",
+    "sec_disable_all": "❌ تعطيل الكل",
+    "sec_close": "❌ إغلاق",
+    "sec_set_antiflood_messages": "🔢 عدد الرسائل",
+    "sec_set_antiflood_seconds": "⏱️ الثواني",
+    "sec_set_night_start": "🌙 وقت البدء",
+    "sec_set_night_end": "🌙 وقت النهاية",
+    "sec_set_violation_strikes": "📊 عدد المخالفات",
+    "sec_set_violation_duration": "⏱️ مدة العقوبة",
+    "sec_antiflood_duration": "⏱️ مدة الفيضان",
+    "sec_night_duration": "⏱️ مدة الليلي",
+    "sec_set_antiflood_penalty": "🚫 عقوبة الفيضان",
+    "sec_set_night_action": "🌙 إجراء الليلي",
+    "sec_penalty_none": "🚫 بدون",
+    "sec_penalty_ban": "🚫 حظر",
+    "sec_penalty_mute": "🔇 كتم",
+    "sec_penalty_kick": "👢 طرد",
+    "sec_penalty_restrict": "🔒 تقييد",
+    "status_only": "📊 الحالة",
+    "sched_min": "⏱️ دقائق",
+    "sched_hour": "🕐 ساعات",
+    "sched_day": "📅 أيام",
+    "sched_time": "🕒 وقت",
+    "security_title": "🔐 <b>الأمان</b>",
+    "security_delete_section": "🗑️ <b>الحذف التلقائي</b>",
+    "security_advanced_section": "⚙️ <b>الأمان المتقدم</b>",
+    "security_welcome_section": "👋 <b>الترحيب</b>",
+    "security_warnings_section": "⚠️ <b>التحذيرات</b>",
+    "security_durations_section": "⏱️ <b>مدد العقوبات</b>",
+    "security_stats_section": "📊 <b>الإحصائيات</b>",
+    "security_deleted_today_section": "📸 <b>حذف اليوم</b>",
+    "security_enabled_footer": "🟢 مفعّل",
+    "security_disabled_footer": "🔴 معطّل",
+    "security_enabled_short": "مفعل",
+    "security_limit_short": "حد",
+    "security_duration_short": "مدة",
+    "sec_links_icon": "🔗",
+    "sec_links_short": "روابط",
+    "sec_mentions_icon": "👤",
+    "sec_mentions_short": "منشن",
+    "sec_video_icon": "🎬",
+    "sec_video_short": "فيديو",
+    "sec_audio_icon": "🎤",
+    "sec_audio_short": "صوت",
+    "sec_sticker_icon": "🖼️",
+    "sec_sticker_short": "ملصق",
+    "sec_doc_icon": "📄",
+    "sec_doc_short": "ملف",
+    "sec_anim_icon": "🎞️",
+    "sec_anim_short": "متحرك",
+    "sec_forward_icon": "📨",
+    "sec_forward_short": "معاد",
+    "sec_poll_icon": "📊",
+    "sec_poll_short": "تصويت",
+    "sec_service_icon": "🗑️",
+    "sec_service_short": "خدمة",
+    "sec_flood_icon": "🌊",
+    "sec_flood_short": "فيضان",
+    "sec_night_icon": "🌙",
+    "sec_night_short": "ليلي",
+    "sec_maxlen_icon": "📏",
+    "sec_maxlen_short": "طول",
+    "sec_nsfw_icon": "🔞",
+    "sec_welcome_icon": "🎯",
+    "sec_welcome_short": "ترحيب",
+    "sec_goodbye_icon": "👋",
+    "sec_goodbye_short": "وداع",
+    "sec_approve_icon": "✅",
+    "sec_approve_short": "موافق",
+    "sec_reject_icon": "❌",
+    "sec_reject_short": "رفض",
+    "sec_warn_icon": "⚠️",
+    "sec_warn_short": "تحذير",
+    "sec_at_channel_icon": "📢",
+    "sec_at_channel_short": "قناة",
+    "sec_tg_scheme_icon": "🔗",
+    "sec_tg_scheme_short": "tg://",
+    "sec_email_icon": "📧",
+    "sec_email_short": "بريد",
+    "sec_button_link_icon": "🔘",
+    "sec_button_link_short": "أزرار",
+    "sec_protected_any_icon": "🛡️",
+    "sec_protected_any_short": "محمي",
+    "sec_postbot_icon": "🤖",
+    "sec_postbot_short": "PostBot",
+    "security_penalties_icon": "🚫",
+    "security_penalties_short": "عقوبات",
+    "security_warns_icon": "⚠️",
+    "security_warns_short": "تحذيرات",
+    "security_violations_icon": "🚨",
+    "security_violations_short": "مخالفات",
+    "security_words_icon": "🔒",
+    "security_words_short": "كلمات",
+    "security_replies_icon": "💬",
+    "security_replies_short": "ردود",
+    "security_photos_icon": "🖼️",
+    "security_photos_short": "صور",
+    "security_videos_icon": "🎬",
+    "security_videos_short": "فيديو",
+    "security_stickers_icon": "🖼️",
+    "security_stickers_short": "ملصق",
+    "security_files_icon": "📄",
+    "security_files_short": "ملف",
+    "security_links_icon": "🔗",
+    "security_links_deleted_short": "روابط",
+    "security_mute_icon": "🔇",
+    "security_mute_short": "كتم",
+    "security_ban_icon": "🚫",
+    "security_ban_short": "حظر",
+    "security_restrict_icon": "🔒",
+    "security_restrict_short": "تقييد",
+    "antiflood_messages_title": "🔢 <b>عدد الرسائل المسموحة</b>",
+    "antiflood_messages_current": "📊 <b>القيمة الحالية:</b> <code>{count}</code> رسالة",
+    "antiflood_messages_choose": "اختر الحد الأقصى للرسائل خلال النافذة الزمنية:",
+    "antiflood_seconds_title": "⏱️ <b>النافذة الزمنية (ثواني)</b>",
+    "antiflood_seconds_current": "⏱️ <b>القيمة الحالية:</b> <code>{count}</code> ثانية",
+    "antiflood_seconds_choose": "اختر النافذة الزمنية لعدّ الرسائل:",
+    "unit_seconds": "ث",
+    "unit_minutes": "د",
+    "unit_hours": "س",
+    "unit_days": "ي",
+    "unit_months": "ش",
+    "unit_messages_abbr": "ر",
+    "admin_health": "📊 تقرير الحالة",
+    "sec_penalty_hub": "⚖️ العقوبات",
+    "back_btn": "🔙 Back",
+    "cancel_btn": "❌ Cancel",
+    "cancel_confirm": "❌ Cancel",
+    "confirm_clear": "🧹 Yes, clear all",
+    "settings_title": "⚙️ Settings",
+    "auto_publish_status": "📤 Auto-post",
+    "auto_recycle_status": "♻️ Recycle",
+    "auto_publish_toggle": "✅ Auto-post: {status}",
+    "auto_recycle_toggle": "✅ Auto-recycle: {status}",
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "status": "📊 Status",
+    "text": "Text",
+    "applying_changes": "⏳ Applying changes...",
+    "groups_title": "👥 My groups",
+    "group_list": "👥 My groups",
+    "group_default_name": "Group {id}",
+    "group_security_btn": "{number} ⚙️ Security",
+    "group_delete_btn": "{number} 🗑️ Delete",
+    "group_deleted": "✅ Group deleted",
+    "group_not_specified": "❌ Group not specified",
+    "group_locked_full": "🔒 Group locked",
+    "group_unlocked_full": "🔓 Group unlocked",
+    "group_locked": "🔒 Locked",
+    "group_unlocked": "🔓 Open",
+    "group_locked_simple": "🔒 Locked",
+    "group_unlocked_simple": "🔓 Unlocked",
+    "group_panel": "📋 Group panel",
+    "no_groups": "📭 No groups",
+    "add_bot_to_group": "➕ Add bot",
+    "not_admin_in_group": "❌ You are no longer an admin in this group",
+    "not_owner": "❌ You don't own this group",
+    "cannot_determine_group": "❌ Cannot determine the group",
+    "delete_group_confirm": "⚠️ Are you sure you want to delete the group?",
+    "yes_delete_group": "🗑️ Yes, delete",
+    "group_activated_title": "🎉 <b>Group activated successfully!</b>",
+    "group_label": "📌 <b>Group:</b>",
+    "id_label": "🆔 <b>ID:</b>",
+    "owner_label": "👑 <b>Owner:</b>",
+    "admin_label": "👤 <b>Admin:</b>",
+    "admins_label": "👥 <b>Admins:</b>",
+    "anonymous_admins_label": "🕵️ <b>Anonymous admins:</b>",
+    "protection_label": "🛡️ <b>Protection:</b> Enabled",
+    "security_hint": "💡 Use /security for settings",
+    "bot_no_perms_full": "❌ <b>Bot lacks required permissions!</b>\n\nThe bot must be admin with delete messages and restrict members permissions.",
+    "bot_no_perms_short": "❌ Bot lacks required permissions.",
+    "no_admins_fetched": "❌ Failed to fetch admins",
+    "group_register_failed": "❌ Failed to register group",
+    "not_admin_full": "❌ <b>You are not an admin in this group!</b>",
+    "updates_channel_title": "📢 Updates Channel",
+    "open_channel_btn": "📢 Open Channel",
+    "channel_link_unavailable": "⚠️ Cannot generate link for this channel",
+    "log_channel_help_full": "Add bot as admin to the channel, then send ID, @username, link, or forward a message",
+    "log_channel_removed_success": "🗑️ Log channel removed",
+    "log_channel_set_success": "📋 Log channel: {ch}",
+    "log_channel_not_set": "📭 No log channel set",
+    "post_finish": "✅ Finished adding posts",
+    "post_finished": "✅ Finished adding posts",
+    "post_added": "✅ Post added",
+    "post_add_failed": "❌ Post not added.\n• Duplicate.\n• Or drafts limit exceeded.",
+    "post_deleted": "✅ Deleted",
+    "post_clear_confirm_title": "⚠️ <b>Confirm clearing all posts</b>",
+    "post_clear_confirm_body": "<b>{count}</b> posts will be deleted permanently!",
+    "post_clear_confirm_note": "<i>Cannot be undone.</i>",
+    "clear_posts_confirm_title": "⚠️ <b>Confirm clearing all posts</b>",
+    "clear_posts_confirm_body": "<b>{count}</b> posts will be deleted permanently!",
+    "clear_posts_confirm_note": "<i>Cannot be undone.</i>",
+    "yes_clear_all": "🧹 Yes, clear all",
+    "yes_delete_post": "🗑️ Yes, delete",
+    "delete_post_confirm": "⚠️ Delete post <b>{post_id}</b>?",
+    "no_posts": "📭 No posts",
+    "no_valid_posts": "📭 No valid posts to publish",
+    "no_valid_posts_short": "📭 No posts to publish",
+    "your_posts": "📋 Your posts:",
+    "posts_cleared": "✅ All posts cleared",
+    "posts_recycled": "♻️ {count} posts!",
+    "publish_started": "✅ Publishing started",
+    "publish_started_recycled": "✅ Publishing started (after recycle)",
+    "publish_all_started": "✅ Bulk publishing started",
+    "publish_success": "✅ Published",
+    "publish_success_recycled": "✅ Published (after recycle)",
+    "publish_failed": "❌ Publish failed",
+    "publish_failed_recycled": "❌ Publish failed (after recycle)",
+    "publish_summary": "✅ Published {published} | ❌ Failed {failed}",
+    "publish_summary_lost": "✅ Published {published} | ❌ Failed {failed} | ⚠️ Lost {lost}",
+    "publish_all_failed": "❌ Bulk publish failed: {error}",
+    "publish_unexpected_error": "❌ Unexpected error: {error}",
+    "send_posts_prompt": "📥 Send the posts:",
+    "finish_btn": "✅ Done",
+    "empty_message": "❌ Empty message",
+    "all_channels_banned": "❌ All channels banned",
+    "no_channels_for_publish": "❌ No channels",
+    "no_channels_for_publish_short": "❌ No channels",
+    "no_channels": "📭 No channels",
+    "my_channels_title": "📡 <b>My Channels</b> ({count})",
+    "channels_title_plain": "📡 <b>Your channels:</b>",
+    "your_channels": "📡 Your channels:",
+    "delete_channel_confirm": "⚠️ Delete channel?",
+    "yes_delete_channel": "🗑️ Yes, delete channel",
+    "no_active_channel": "❌ No active channel",
+    "no_active_channel_alert": "❌ <b>No active channel</b>\n\n📡 Go to <b>My Channels</b> and add one first.",
+    "channel_stats": "📊 Stats",
+    "channel_selected": "✅ Channel selected!",
+    "channel_select_failed": "❌ Cannot select this channel",
+    "channel_info_unavailable": "❌ Channel info unavailable",
+    "channel_default_name": "Channel {id}",
+    "channel_not_found": "❌ Channel not found!",
+    "channel_not_specified": "❌ Channel not specified",
+    "channel_added": "✅ Channel added: {channel_name}",
+    "channel_add_failed": "❌ Failed to add channel",
+    "channel_deleted": "✅ Deleted",
+    "channel_deleted_success": "✅ Deleted",
+    "bot_not_admin": "❌ Bot is not an admin in the channel!",
+    "verify_failed": "❌ Could not verify bot permissions.",
+    "verify_error": "❌ Failed to verify permissions, try later.",
+    "must_be_admin": "❌ You must be an admin in the channel to add it!",
+    "user_verify_failed": "❌ Could not verify your permissions.",
+    "user_verify_error": "❌ Failed to verify permissions, try later.",
+    "plan_selector": "💎 <b>Choose your plan:</b>",
+    "plan_not_found": "❌ Plan not found",
+    "no_plans": "❌ No plans available",
+    "subscribe_btn": "📢 Subscribe",
+    "check_sub_btn": "✅ Check",
+    "force_sub_message": "⚠️ Subscribe to the channel first",
+    "force_sub_status": "🔒 Forced subscription: {status}",
+    "force_sub_channel": "Channel: {ch}",
+    "force_sub_enabled": "✅ Enabled",
+    "force_sub_disabled": "❌ Disabled",
+    "force_disabled": "✅ Forced subscription disabled",
+    "force_disabled_success": "✅ Forced subscription disabled",
+    "force_enabled": "✅ Forced subscription set: {channel_name}",
+    "send_force_ch_prompt": "🔒 Send forced subscription channel ID:",
+    "bot_not_admin_force": "❌ Bot is not an admin in this channel",
+    "bot_not_in_force_channel": "❌ Bot is not in the channel",
+    "subscription_active": "✅ Active",
+    "subscription_inactive": "❌ Inactive",
+    "subscription_required": "❌ <b>Active subscription required to add a channel!</b>\n\n📌 Use /subscribe\n🎁 Or /trial",
+    "subscription_required_channel": "❌ <b>Active subscription required to add a channel!</b>\n\n📌 Use /subscribe\n🎁 Or /trial",
+    "subscription_required_short": "❌ Active subscription required",
+    "subscription_expired": "❌ Your subscription expired!",
+    "reminder_subscription_expires": "⚠️ Your subscription expires soon!\n\n📅 Remaining: {days_left} days",
+    "reminder_subscription_expires_generic": "⚠️ Your subscription expires in {days} days",
+    "gift_plans_text": "💎 Choose a gift plan:",
+    "no_gift_plans": "📭 No gift plans",
+    "send_code": "📝 Send the code: /redeem_gift <code>",
+    "send_code_empty": "❌ Code not received, resend as text",
+    "own_code": "❌ You can't use a code you created",
+    "invalid_code": "❌ Invalid or already used code",
+    "gift_redeemed": "🎁 Gift redeemed! Duration: {days} days",
+    "invoice_sent": "✅ Invoice sent",
+    "invoice_failed": "❌ Failed to send invoice",
+    "invoices_title": "🧾 My invoices",
+    "no_invoices": "📭 No invoices",
+    "no_invoices_admin": "📭 None",
+    "send_support_message": "📞 <b>Support</b>\n\n📝 Send your message, we'll reply soon:",
+    "support_prompt": "📞 Send your message:",
+    "send_support_btn": "📞 Send message:",
+    "ticket_received": "✅ Message received!\n🎫 Ticket: {ticket_number}",
+    "ticket_failed": "❌ Failed to create ticket. Try later or contact the developer.",
+    "developer_info": "👨‍💻 <b>Developer</b>\n\n👤 Name: {developer_name}\n📞 Contact: {developer_contact}",
+    "dev_info_title": "Developer Info",
+    "dev_name_label": "Name",
+    "dev_contact_label": "Contact",
+    "dev_bot_label": "Bot",
+    "help_text": "📚 <b>Help</b>\n\n🏠 /start - Main menu\n💳 /subscribe - Subscription\n🎁 /trial - Free trial\n📞 /support - Support",
+    "help_title": "📚 Help",
+    "translation_label": "🌐 <b>Translation:</b>",
+    "translation_title": "🌐 <b>Translation</b>",
+    "translation_state_off": "❌ <b>Translation disabled</b>",
+    "translation_state_on": "✅ <b>Translation enabled</b> → {name}",
+    "translation_hint_off": "💡 Choose a language below to enable",
+    "translation_hint_on": "💡 Choose another language, or stop translation",
+    "translation_choose_label": "Choose the language:",
+    "translation_stop_btn": "❌ Stop translation",
+    "translation_disabled": "✅ Translation disabled",
+    "translation_error": "❌ Translation failed",
+    "translation_same_lang": "ℹ️ Message is already in your language",
+    "current_language": "Current",
+    "choose_language": "🌐 Choose the language:",
+    "trial_used": "❌ You already used the free trial",
+    "trial_activated": "🎉 Free trial activated! Duration: {days} days",
+    "trial_failed": "❌ Failed to activate trial",
+    "trial_already_longer": "ℹ️ Trial activated, but your current subscription is longer.",
+    "admin_panel": "👑 Admin panel",
+    "open_admin_panel": "👑 Admin panel\n\nPress the button below:",
+    "admin_analytics_title": "📊 Advanced Analytics",
+    "admin_logs": "📋 Admin logs",
+    "admin_logs_title": "📋 Admin logs",
+    "admin_channels_title": "📡 Channel management",
+    "admin_channels_title_full": "📡 Channel management ({count})\n\nTap a channel to toggle ban/activate:",
+    "admin_channels_hint": "Tap a channel to toggle:",
+    "admin_groups_title": "👥 Group management",
+    "admin_groups_title_full": "👥 Group management ({count})\n\nTap a group to toggle ban/activate:",
+    "admin_groups_hint": "Tap a group to toggle:",
+    "ban_user_title": "🚫 <b>Ban user</b>",
+    "ban_user_prompt": "Send user ID to ban:",
+    "ban_user_example": "<i>Example: 123456789</i>",
+    "unban_user_title": "✅ <b>Unban user</b>",
+    "unban_user_prompt": "Send user ID to unban:",
+    "unban_user_example": "<i>Example: 123456789</i>",
+    "users_title": "👥 Users",
+    "users_total": "👥 Total: {count}",
+    "users_banned": "⛔ Banned: {count}",
+    "banned_users_btn": "⛔ Banned",
+    "unban_all_btn": "✅ Unban all",
+    "banned_users_title": "⛔ Banned",
+    "no_banned_users": "📭 No banned users",
+    "unban_all_success": "✅ All users unbanned",
+    "general_stats_title": "📊 General stats",
+    "stats_users": "👥 Users: {count}",
+    "stats_channels": "📡 Channels: {count}",
+    "stats_groups": "👥 Groups: {count}",
+    "stats_posts": "📝 Posts: {count}",
+    "stats_published": "✅ Published: {count}",
+    "stats_invoices": "🧾 Invoices: {count}",
+    "stats_tickets": "🎫 Pending tickets: {count}",
+    "stats_message": "📊 **Statistics**\n\n👥 Users: {users}\n📡 Channels: {channels}\n👥 Groups: {groups}\n📝 Posts: {posts}\n✅ Published: {published}\n💎 Active subs: {active_subs}\n🎫 Tickets: {tickets}",
+    "add_admin_prompt": "👑 Send the admin ID:",
+    "remove_admin_prompt": "🗑️ Send the admin ID:",
+    "admins_list_title": "👑 Admins",
+    "no_admins": "📭 None",
+    "add_btn": "➕ Add",
+    "remove_btn": "🗑️ Remove",
+    "broadcast_prompt": "📨 Send the message:",
+    "broadcast_success": "✅ Sent: {sent}\n❌ Failed: {failed}\n⏭️ Skipped: {skipped}",
+    "broadcast_failed": "❌ Failed to fetch users",
+    "update_sent": "✅ Update sent",
+    "no_update_channel": "❌ No update channel set",
+    "update_channel_set": "📢 Update channel: {ch}",
+    "update_channel_not_set": "📭 No update channel set",
+    "update_channel_removed": "🗑️ Updates channel removed",
+    "send_update_ch_prompt": "📢 Send update channel ID:",
+    "send_update_prompt": "📝 Send update text:",
+    "send_log_ch_prompt": "📋 Send log channel ID:",
+    "send_channel_id": "🔒 Send the channel ID:",
+    "send_channel_id_prompt": "📡 Send channel ID:",
+    "upload_backup_prompt": "📤 Send backup file (.db):",
+    "ram_title": "🖥️ RAM",
+    "ram_total": "💾 Total: {value} GB",
+    "ram_used": "📊 Used: {value} GB",
+    "ram_percent": "📈 Percent: {value}%",
+    "metrics_title": "📊 System Metrics",
+    "metrics_db_size": "💾 DB size: {size}",
+    "uptime_format": "⏳ Uptime: {h}h {m}m {s}s",
+    "tickets_title": "🎫 Pending tickets",
+    "no_tickets": "📭 No tickets",
+    "delete_all_btn": "🗑️ Delete all",
+    "tickets_deleted": "✅ All tickets deleted",
+    "payment_logs_title": "💳 Payment logs",
+    "no_data": "📭 None",
+    "cache_refreshed_admin": "🔄 Cache refreshed",
+    "banned_channels_title": "🚫 Banned channels",
+    "activate_all_btn": "✅ Activate all",
+    "channels_activated": "✅ All channels activated",
+    "banned_groups_title": "🚫 Banned groups",
+    "unban_all_groups_btn": "🔓 Unban all",
+    "groups_unbanned": "✅ All groups unbanned",
+    "public_replies_title": "💬 Public replies",
+    "public_replies_title_full": "💬 Public replies",
+    "export_btn": "📤 Export",
+    "import_btn": "📥 Import",
+    "send_keyword_btn": "📝 Send keyword:",
+    "delete_keyword_btn": "🗑️ Send keyword:",
+    "send_keyword_prompt": "📝 Send the keyword:",
+    "send_keyword_delete_prompt": "🗑️ Send the keyword:",
+    "public_replies_list_title": "📋 Public replies list",
+    "public_replies_list_title_full": "📋 Public replies list",
+    "send_error_full": "❌ Send failed: {error}",
+    "no_replies": "📭 No replies",
+    "no_replies_full": "📭 No replies",
+    "send_json_btn": "📤 Send JSON file:",
+    "send_json_prompt": "📤 Send JSON file:",
+    "send_url_btn": "📥 Send URL:",
+    "send_url_prompt": "📥 Send URL:",
+    "banned_words_title": "🚫 Banned words",
+    "banned_words_title_full": "🚫 Public banned words",
+    "public_banned_words_title_full": "🚫 Public banned words",
+    "banned_words_list_title": "📋 Banned words list",
+    "banned_words_list_title_full": "📋 Public banned words list",
+    "public_banned_words_list_full": "📋 Public banned words list",
+    "words_list_title_full": "🚫 Words",
+    "send_reply_prompt": "📝 Send the reply:",
+    "empty_keyword": "❌ Keyword is empty",
+    "send_description_prompt": "📝 Send the description:",
+    "send_prize_prompt": "🎁 Send the prize:",
+    "send_date_prompt": "📅 Send the date (YYYY-MM-DD HH:MM):",
+    "invalid_date": "❌ Invalid date format. Use: YYYY-MM-DD HH:MM",
+    "send_json": "❌ Send a JSON file",
+    "file_too_large": "❌ File too large (limit: {max_size} KB)",
+    "import_success": "✅ Imported {count} replies",
+    "invalid_url": "❌ Invalid or unsafe URL",
+    "fetch_failed": "❌ Failed to fetch data",
+    "grant_success": "✅ Granted",
+    "grant_failed": "❌ Failed",
+    "usage_format": "❌ Usage: /grant_free <id> <days>",
+    "grant_success_with_id": "✅ Granted {days} days to <code>{user_id}</code>",
+    "grant_usage": "📝 /grant <user_id> <days>",
+    "grant_invalid_values": "❌ Invalid values",
+    "contest_title_prompt": "🏆 Send the title:",
+    "contest_send_title_btn": "🏆 Send the title:",
+    "choose_contest": "🏆 Choose the contest:",
+    "contest_choose_btn": "🏆 Choose the contest:",
+    "choose_contest_delete": "🗑️ Choose the contest to delete:",
+    "contest_choose_delete_btn": "🗑️ Choose the contest to delete:",
+    "contest_deleted": "✅ Contest deleted",
+    "contest_deleted_full": "✅ Contest deleted",
+    "contest_deleted_failed": "❌ Failed",
+    "no_active_contests_admin": "📭 No active contests",
+    "no_active_contests_full": "📭 No active contests",
+    "no_contests_admin": "📭 No contests",
+    "no_contests_full": "📭 No contests",
+    "backup_start": "⏳ Backing up...",
+    "backup_started": "⏳ Backing up...",
+    "backup_done": "✅ Backup done",
+    "backup_failed": "❌ Backup failed",
+    "backup_failed_full": "❌ Backup failed",
+    "backup_too_large": "⚠️ Backup ready ({size}MB) but exceeds Telegram limit.\nFile: {path}",
+    "backup_error": "❌ Backup failed: {error}",
+    "backup_error_full": "❌ Backup failed: {error}",
+    "no_backups": "📭 No backups",
+    "no_backups_full": "📭 No backups",
+    "no_backups_available": "📭 No backups available",
+    "available_backups": "Available backups:",
+    "choose_backup_restore": "📂 Choose a backup to restore:",
+    "choose_backup_restore_btn": "📂 Choose a backup to restore:",
+    "restore_success": "✅ Restore successful!\nRestart the bot.",
+    "restore_success_restart": "✅ Restore successful! Restart the bot.",
+    "restore_select": "📂 Choose a backup to restore:",
+    "restore_postgres_unsupported": "⚠️ Restore not supported on PostgreSQL.\nUse pgAdmin manually.",
+    "restore_mysql_unsupported": "⚠️ Restore not supported on MySQL.\nUse mysqldump manually.",
+    "send_db": "❌ Send a database file (.db)",
+    "db_extension": "❌ File must be .db",
+    "action_unban": "🔓 Unban",
+    "action_unban_btn": "🔓 Unban",
+    "action_ban": "🔒 Ban",
+    "prev_btn": "⬅️ Previous",
+    "next_btn": "Next ➡️",
+    "deleted_full": "✅ Deleted",
+    "replies_list_title_full": "📋 Replies",
+    "replies_stats_title_full": "📊 Reply stats",
+    "source_global_short": "🌐 Global",
+    "report_invalid_balance": "❌ Invalid balance",
+    "reminder_title": "⏰ Reminders",
+    "rem_sub_label": "🔔 Subscription",
+    "rem_daily_label": "📊 Daily",
+    "rem_weekly_label": "📈 Weekly",
+    "send_days_btn": "📅 Send days count:",
+    "send_days_count": "📅 Send days count (1-30):",
+    "days_set": "✅ {days} days",
+    "range_1_30": "❌ Must be between 1 and 30",
+    "referral_title": "🔗 Referral system",
+    "referral_link_label": "📎 Your link:",
+    "referral_referred": "👥 Referred:",
+    "referral_referred_count": "👥 Referred: {count}",
+    "referral_available": "🎁 Available days:",
+    "referral_available_days": "🎁 Available days: {days} days",
+    "referral_notification": "🎁 Referral: {referred}. You have {available} days available.",
+    "referral_claimed": "✅ Claimed {days} days!",
+    "no_rewards": "📭 No rewards available",
+    "referrals_list": "📋 Referred users",
+    "days_suffix": "days",
+    "days": "days",
+    "auto_reply_title": "🤖 Auto-reply settings:",
+    "auto_reply_settings": "🤖 Auto-reply settings",
+    "auto_reply_settings_btn": "🤖 Auto-replies:",
+    "auto_reply_status_enabled": "✅ Enabled",
+    "auto_reply_status_disabled": "❌ Disabled",
+    "auto_reply_only_admins": "Admins only: {status}",
+    "auto_reply_admins_yes": "✅ Yes",
+    "auto_reply_admins_no": "❌ No",
+    "auto_reply_full": "🤖 Auto-reply settings\n\nStatus: {status}\nAdmins only: {admins}",
+    "auto_reply_reset_confirm": "⚠️ Are you sure you want to delete all replies?\n<i>Cannot be undone.</i>",
+    "auto_reply_reset_btn": "🗑️ Yes, delete all",
+    "auto_reply_reset_success": "✅ All replies deleted",
+    "auto_reply_list_title": "📋 Replies",
+    "no_auto_replies": "📭 None",
+    "auto_reply_stats_title": "📊 Reply stats",
+    "auto_reply_source_global": "🌐 Global",
+    "auto_reply_source_group": "👥 Group",
+    "auto_reply_stats_line": "• {keyword} ({source}): {count} uses",
+    "no_auto_replies_stats": "📭 No replies",
+    "replies_list": "📋 Replies",
+    "replies_stats": "📊 Reply stats",
+    "banned_words_btn_on": "✅ Delete banned words: ON (tap to disable)",
+    "banned_words_btn_off": "❌ Delete banned words: OFF (tap to enable)",
+    "send_minutes_btn": "📅 Send minutes:",
+    "send_hours_btn": "📅 Send hours:",
+    "send_days_btn_short": "📅 Send days:",
+    "send_time_btn": "🕐 Send time HH:MM:",
+    "channel_schedule_title": "📅 Channel schedule",
+    "ban_btn": "🚫 Ban",
+    "mute_btn": "🔇 Mute",
+    "kick_btn": "👢 Kick",
+    "restrict_btn": "🔒 Restrict",
+    "no_penalty_btn": "🚫 No penalty",
+    "penalty_duration_btn": "⏱️ Penalty duration",
+    "penalty_duration_short_btn": "⏱️ Duration",
+    "penalty_type_btn": "Penalty type",
+    "yes_btn": "✅ Yes",
+    "kick_no_duration": "✅ Kick doesn't require duration",
+    "choose_warn_penalty": "⚖️ Choose excess penalty:",
+    "choose_delete_penalty": "🚫 Choose delete penalty:",
+    "choose_penalty_type": "🚫 Choose penalty type:",
+    "choose_penalty_for": "🚫 Choose penalty for {key}:",
+    "choose_duration_for": "⏱️ Choose {type_name} duration:",
+    "choose_duration": "⏱️ Choose {type} duration:",
+    "warn_count_title": "🔢 <b>Warnings before penalty</b>",
+    "warn_count_current": "Current: <b>{count}</b>",
+    "warn_count_choose": "Choose new count:",
+    "warn_count_set": "✅ Warn count set: {count}",
+    "warn_toggle_btn": "✅ Enable/Disable",
+    "warn_count_btn": "🔢 Warn count",
+    "warn_penalty_btn": "⚖️ Warn penalty",
+    "warn_penalty_duration_btn": "⏱️ Penalty duration",
+    "warnings_management": "⚠️ Warns management:",
+    "manage_warnings": "⚠️ Warns management:",
+    "warn_manage": "⚠️ Warns management",
+    "add_word": "➕ Add word",
+    "words_list": "📋 List",
+    "delete_word": "🗑️ Delete word",
+    "enable_delete": "✅ Enable delete",
+    "disable_delete": "❌ Disable delete",
+    "manage_banned_words": "🚫 Banned words management:",
+    "banned_words_manage": "🚫 Banned words management",
+    "banned_words_management": "🚫 Banned words management:",
+    "penalty_durations_title": "⏱️ Choose penalty to edit:",
+    "mute_duration_btn": "⏱️ Mute duration",
+    "ban_duration_btn": "⏱️ Ban duration",
+    "restrict_duration_btn": "⏱️ Restrict duration",
+    "warn_duration_btn": "⏱️ Warn duration",
+    "flood_duration_btn": "⏱️ Flood duration",
+    "night_duration_btn": "⏱️ Night duration",
+    "delete_penalty_duration_btn": "⏱️ Delete penalty duration",
+    "duration_permanent": "Permanent",
+    "duration_half_hour": "Half hour",
+    "duration_hour": "Hour",
+    "duration_day": "Day",
+    "duration_week": "Week",
+    "duration_ten_days": "Ten days",
+    "duration_month": "Month",
+    "duration_type_mute": "mute",
+    "duration_type_ban": "ban",
+    "duration_type_restrict": "restrict",
+    "duration_type_antiflood": "flood",
+    "duration_type_night": "night mode",
+    "duration_type_warn_penalty": "warn penalty",
+    "duration_type_delete_penalty": "delete penalty",
+    "duration_type_violation": "violation penalties",
+    "violation_settings_title": "🚨 Violation penalties:",
+    "violation_strikes_btn": "🔢 Violation count",
+    "violation_duration_btn": "⏱️ Penalty duration",
+    "violation_penalty_btn": "⚖️ Penalty type",
+    "violation_settings": "🚨 Violation settings:",
+    "violation_settings_btn": "🚨 Violation settings:",
+    "antiflood_settings_title": "🌊 Anti-flood settings:",
+    "antiflood_settings": "🌊 Anti-flood settings",
+    "antiflood_settings_btn": "🌊 Anti-flood:",
+    "messages_count_btn": "🔢 Message count",
+    "seconds_btn": "⏱️ Seconds",
+    "night_settings_title": "🌙 Night mode settings:",
+    "night_settings": "🌙 Night mode settings",
+    "start_time_btn": "🌙 Start",
+    "end_time_btn": "🌙 End",
+    "action_type_btn": "🎬 Action",
+    "action_duration_btn": "⏱️ Duration",
+    "advanced_actions_title": "🛠️ Advanced actions:",
+    "advanced_actions": "🛠️ Advanced actions",
+    "deactivate_all_btn": "🔴 Disable all",
+    "activate_all_btn_short": "🟢 Enable all",
+    "unban_btn": "🔓 Unban",
+    "pin_btn": "📌 Pin",
+    "log_btn": "📋 Log",
+    "activate_all_confirmation": "⚠️ Enable all security settings?",
+    "deactivate_all_confirmation": "⚠️ Disable all security settings?",
+    "penalty_set_success": "✅ Penalty set: {penalty_type}",
+    "penalty_set_type": "✅ Penalty set: {type}",
+    "duration_set_success": "✅ Duration set: {duration} sec.",
+    "duration_set": "✅ Duration set: {duration} sec.",
+    "no_penalty": "🚫 No penalty",
+    "invalid_penalty_type": "❌ Invalid penalty type",
+    "send_warn_count": "🔢 Send the warn count:",
+    "toggle": "🔘 On/Off",
+    "warn_count": "🔢 Warn count",
+    "warn_penalty": "⚖️ Warn penalty",
+    "penalty_duration": "⏱️ Penalty duration",
+    "warn_penalty_set_type": "✅ Warn penalty set: {type}",
+    "ban": "🚫 Ban",
+    "mute": "🔇 Mute",
+    "kick": "👢 Kick",
+    "restrict": "🔒 Restrict",
+    "permanent": "Permanent",
+    "half_hour": "Half hour",
+    "hour": "One hour",
+    "day": "One day",
+    "week": "One week",
+    "ten_days": "Ten days",
+    "month": "One month",
+    "banned_success": "✅ Banned",
+    "muted_success": "✅ Muted",
+    "kicked_success": "✅ Kicked",
+    "warned_success": "⚠️ Warn {count}",
+    "restricted_success": "✅ Restricted",
+    "unbanned_success": "✅ Unbanned",
+    "cant_ban_bot": "Cannot ban the bot",
+    "cant_mute_bot": "Cannot mute the bot",
+    "cant_kick_bot": "Cannot kick the bot",
+    "cant_warn_bot": "Cannot warn the bot",
+    "cant_restrict_bot": "Cannot restrict the bot",
+    "cant_ban_self": "❌ You can't ban yourself!",
+    "cant_moderate_admin": "❌ Cannot moderate an admin",
+    "cant_moderate_owner": "Cannot moderate the owner",
+    "cant_moderate_bot": "Cannot moderate the bot",
+    "insufficient_permissions": "Insufficient permissions",
+    "unknown_penalty_type": "Unknown penalty type",
+    "moderation_usage": "📝 /{action} user_id [duration_in_minutes]",
+    "send_max_length": "📏 Send max message length (0 = unlimited):",
+    "send_penalty_minutes": "⏱️ Send penalty duration in minutes:",
+    "send_violation_strikes": "📊 Send violations count:",
+    "send_violation_duration": "⏱️ Send penalty duration in minutes:",
+    "send_antiflood_messages": "📊 Send allowed messages:",
+    "send_antiflood_seconds": "⏱️ Send seconds:",
+    "send_night_start": "🌙 Send start time (HH:MM):",
+    "send_night_end": "🌙 Send end time (HH:MM):",
+    "send_slow_mode_seconds": "⏱️ Send slow mode seconds:",
+    "send_welcome_text": "📝 Send welcome text:",
+    "send_goodbye_text": "📝 Send goodbye text:",
+    "antiflood_penalty_set": "✅ Anti-flood penalty: {type}",
+    "night_action_set": "✅ Night action: {type}",
+    "strikes_count": "Violation count",
+    "duration": "Duration",
+    "messages_count": "Message count",
+    "seconds": "Seconds",
+    "penalty_type": "Penalty type",
+    "start_time": "Start time",
+    "end_time": "End time",
+    "action_type": "Action type",
+    "action_duration": "⏱️ Action duration",
+    "night_mode_settings": "🌙 Night mode settings:",
+    "night_mode": "Night mode",
+    "antiflood": "Anti-flood",
+    "violation_link": "🚫 Links not allowed",
+    "violation_mention": "🚫 Mentions not allowed",
+    "violation_banned_word": "🚫 Banned word",
+    "violation_max_len": "📏 Message too long",
+    "violation_forwarded": "↩️ Forwarded messages not allowed",
+    "violation_video": "🎬 Videos not allowed",
+    "violation_audio": "🎵 Audio files not allowed",
+    "violation_voice": "🎤 Voice messages not allowed",
+    "violation_animation": "🎞️ GIFs not allowed",
+    "violation_document": "📄 Documents not allowed",
+    "violation_sticker": "🖼️ Stickers not allowed",
+    "violation_photo": "📷 Photos not allowed",
+    "violation_video_note": "🎥 Video notes not allowed",
+    "violation_antiflood": "🌊 Sending messages too fast (flooding)",
+    "violation_flood": "🌊 Sending messages too fast (flooding)",
+    "violation_postbot_pattern": "🤖 Detected annoying Post Bot pattern",
+    "violation_spam_score": "🚫 Detected as spam/promotional message",
+    "violation_at_channel": "📢 Channel mentions not allowed here",
+    "violation_tg_scheme": "🔗 Telegram links not allowed here",
+    "violation_button_link": "🔘 Buttons with links not allowed",
+    "violation_email": "📧 Email addresses not allowed here",
+    "violation_poll_link": "📊 Polls with links not allowed",
+    "violation_vcard_url": "📇 Contact cards with URLs not allowed",
+    "violation_venue_url": "📍 Venue locations not allowed",
+    "violation_warning_title": "⚠️ <b>Warning</b>",
+    "violation_count_label": "📊 Violation count",
+    "violation_delete_notice": "⏳ This message will be deleted in 10 seconds",
+    "violation_generic": "🚫 Violation: {type}",
+    "violation_penalty_applied": "🚨 {msg}",
+    "penalty_header_ban": "🚫 <b>User banned</b>",
+    "penalty_header_mute": "🔇 <b>User muted</b>",
+    "penalty_header_kick": "👢 <b>User kicked</b>",
+    "penalty_header_warn": "⚠️ <b>User warned</b>",
+    "penalty_header_restrict": "🔒 <b>User restricted</b>",
+    "penalty_header_unban": "✅ <b>User unbanned</b>",
+    "penalty_label_user": "👤 <b>User:</b>",
+    "penalty_label_username": "🔗 <b>Username:</b>",
+    "penalty_label_id": "🆔",
+    "penalty_label_reason": "📝 <b>Reason:</b>",
+    "penalty_label_duration": "⏱️ <b>Duration:</b>",
+    "penalty_label_by": "🛡️ <b>By:</b>",
+    "penalty_no_reason": "No specific reason",
+    "unknown_user": "User",
+    "duration_seconds": "{seconds} sec",
+    "duration_minutes": "{minutes} min",
+    "duration_hours": "{hours} hour",
+    "duration_hours_minutes": "{hours} hour(s) and {minutes} min",
+    "duration_days": "{days} days",
+    "duration_months": "{months} months",
+    "metrics_live_title": "📊 <b>Live Metrics</b>",
+    "metrics_uptime": "⏱️ <b>Uptime:</b> {hours}h {minutes}m {seconds}s",
+    "metrics_callbacks_section": "📞 <b>Callbacks</b>",
+    "metrics_callbacks_total": "📈 Total: <b>{count}</b>",
+    "metrics_callbacks_success_rate": "✅ Success rate: <b>{rate}%</b>",
+    "metrics_callbacks_failed": "❌ Failed: {count}",
+    "metrics_callbacks_rate_limited": "⚠️ Rate-limited: {count}",
+    "metrics_latency_section": "⚡ <b>Latency</b>",
+    "metrics_latency_fast": "🟢 <100ms: {count} ({percent}%)",
+    "metrics_latency_mid": "🟡 100ms-1s: {count} ({percent}%)",
+    "metrics_latency_slow": "🔴 >1s: {count} ({percent}%)",
+    "metrics_auth_section": "🔐 <b>Auth Cache</b>",
+    "metrics_auth_hits": "✅ Hits: {count} ({percent}%)",
+    "metrics_auth_misses": "❌ Misses: {count}",
+    "metrics_auth_neg_hits": "🛡️ Neg hits: {count}",
+    "metrics_auth_api_failures": "⚠️ API failures: {count}",
+    "metrics_publishes_section": "📤 <b>Publishes</b>",
+    "metrics_publishes_success": "✅ Success: {count} ({percent}%)",
+    "metrics_publishes_failed": "❌ Failed: {count}",
+    "metrics_publishes_forbidden": "🚫 Forbidden: {count}",
+    "metrics_publishes_rate_limited": "⏱️ Rate-limited: {count}",
+    "metrics_circuits_section": "🔌 <b>Circuit Breakers</b>",
+    "metrics_circuits_active": "📡 Active: {count}",
+    "metrics_circuits_opened_now": "🔴 Opened now: <b>{count}</b>",
+    "metrics_circuits_half_open_now": "🟡 Half-open now: {count}",
+    "metrics_circuits_opened_total": "🟠 Opened (total): {count}",
+    "metrics_circuits_blocked": "🚫 Blocked: {count}",
+    "metrics_top_callbacks_section": "🏆 <b>Top Callbacks</b>",
+    "metrics_top_callbacks_empty": "   <i>—</i>",
+    "metrics_refresh_btn": "🔄 Refresh",
+    "metrics_reset_btn": "♻️ Reset",
+    "metrics_admin_btn": "📊 Live Metrics",
+    "hidden_owner_usage": "📝 /register_hidden_owner <user_id>",
+    "hidden_owner_added": "✅ Registered <code>{user_id}</code> as hidden owner",
+    "hidden_owner_removed": "✅ Removed <code>{user_id}</code>",
+    "hidden_admin_added": "✅ Added <code>{user_id}</code> as hidden admin",
+    "hidden_admin_removed": "✅ Removed <code>{user_id}</code>",
+    "hidden_list_title": "👤 <b>Hidden</b>",
+    "hidden_none": "📭 None",
+    "hidden_unknown": "Unknown",
+    "hidden_anonymous": "🕵️ Anonymous:",
+    "hidden_real": "Real:",
+    "set_min_interval_usage": "📝 /set_min_interval <minutes>",
+    "min_interval_too_small": "❌ Minimum must be at least 1 minute",
+    "min_interval_set": "✅ Minimum interval set to {val} minute(s)",
+    "send_user_id": "❌ Send user ID",
+    "send_user_id_ban": "🚫 Send user ID:",
+    "send_user_id_mute": "🔇 Send user ID:",
+    "send_user_id_warn": "⚠️ Send user ID:",
+    "send_user_id_kick": "👢 Send user ID:",
+    "send_user_id_restrict": "🔒 Send user ID:",
+    "send_user_id_unban": "🔓 Send user ID:",
+    "pin_prompt": "📌 Reply to a message to pin it:",
+    "pin_prompt_full": "📌 Reply to the message you want to pin, then send anything:",
+    "pinned_success": "✅ Pinned",
+    "pinned_full": "📌 Pinned",
+    "pin_failed": "❌ Pin failed",
+    "reply_to_pin": "❌ Reply to a message to pin it",
+    "bot_no_pin_perm": "❌ Bot lacks permission to pin messages.",
+    "mood_service_unavailable": "❌ Mood analysis service unavailable",
+    "mood_unavailable": "❌ Service unavailable",
+    "mood_analysis": "🎭 Mood analysis",
+    "mood_text": "📝 Text",
+    "mood_result": "🎯 Result",
+    "mood_positive": "😊 Positive",
+    "mood_negative": "😔 Negative",
+    "mood_words": "📊 Words",
+    "send_mood_text": "📝 Send the text to analyze:",
+    "added_success": "✅ Added",
+    "already_admin": "ℹ️ This user is already an admin",
+    "add_failed": "❌ Failed to add",
+    "removed_success": "✅ Removed",
+    "not_admin": "ℹ️ This user is not an admin",
+    "invalid_id": "❌ Invalid ID",
+    "invalid_id_full": "⚠️ Invalid ID",
+    "invalid_user_id": "❌ Invalid user ID. Send a number only.\nExample: <code>123456789</code>",
+    "user_not_found": "⚠️ This user is not registered in the bot yet.",
+    "user_not_found_full": "❌ User not found",
+    "invalid_number": "❌ Invalid number",
+    "invalid_format": "❌ Invalid format",
+    "invalid_time_format": "❌ Invalid time format (e.g. {time})",
+    "invalid_value": "❌ Invalid value",
+    "invalid_data": "❌ Invalid data",
+    "invalid_channel": "❌ Invalid channel",
+    "invalid_channel_ref": "❌ <b>Invalid value</b>\n\nSend:\n• Numeric ID: <code>-1001234567890</code>\n• Or @username\n• Or link\n\nOr send <code>none</code> to cancel.",
+    "save_failed": "❌ Save failed. Verify the ID.",
+    "saved_success": "✅ Saved",
+    "set_success": "✅ Set: {text}",
+    "deleted_success": "✅ Deleted",
+    "cache_refreshed": "🔄 Cache refreshed",
+    "wait_moment": "⚠️ Wait a moment",
+    "not_available": "⚠️ Not available",
+    "unknown_action": "⚠️ Unknown action",
+    "not_authorized": "❌ Unauthorized",
+    "unauthorized": "⛔ Unauthorized.",
+    "no_permission": "❌ No permission",
+    "unexpected_error": "❌ Unexpected error, try again",
+    "error_occurred": "❌ An error occurred",
+    "execution_failed": "❌ Execution failed",
+    "send_failed": "❌ Send failed",
+    "word_added": "✅ Word added: {word}",
+    "word_exists": "❌ Word already exists",
+    "mute_duration_set": "✅ Mute duration: {duration} min",
+    "ban_duration_set": "✅ Ban duration: {duration} min",
+    "restrict_duration_set": "✅ Restrict duration: {duration} min",
+    "replies_work": "📚 Auto-replies working!",
+    "no_channels_for_publish_short_alt": "❌ No channels"
+  },
+  "menus": {
+    "main_menu": {
+      "rows": [
+        [
+          "ch_list",
+          "groups"
+        ],
+        [
+          "post_add",
+          "post_pub"
+        ],
+        [
+          "post_list",
+          "post_rec"
+        ],
+        [
+          "pub_all"
+        ],
+        [
+          "plans",
+          "subscribe"
+        ],
+        [
+          "gift_plans",
+          "redeem_gift"
+        ],
+        [
+          "support",
+          "developer"
+        ],
+        [
+          "help",
+          "language"
+        ],
+        [
+          "trial",
+          "contests"
+        ],
+        [
+          "updates_channel_btn"
+        ],
+        [
+          "settings"
+        ]
+      ]
+    },
+    "settings": {
+      "rows": [
+        [
+          "toggle_auto",
+          "toggle_rec"
+        ],
+        [
+          "translation",
+          "reminder"
+        ],
+        [
+          "referral",
+          "invoices"
+        ],
+        [
+          "back"
+        ]
+      ]
+    },
+    "plans": {
+      "rows": [
+        [
+          "buy_sub_1",
+          "buy_sub_7"
+        ],
+        [
+          "buy_sub_30",
+          "buy_sub_90"
+        ],
+        [
+          "buy_sub_365"
+        ],
+        [
+          "gift_plans",
+          "redeem_gift"
+        ],
+        [
+          "back"
+        ]
+      ]
+    },
+    "support": {
+      "rows": [
+        [
+          "support_ticket"
+        ],
+        [
+          "back"
+        ]
+      ]
+    },
+    "admin_panel": {
+      "rows": [
+        [
+          "admin_analytics"
+        ],
+        [
+          "admin_metrics_live"
+        ],
+        [
+          "mb_panel"
+        ],
+        [
+          "admin_users",
+          "admin_banned"
+        ],
+        [
+          "admin_unban_all"
+        ],
+        [
+          "admin_ban_user",
+          "admin_unban_user"
+        ],
+        [
+          "admin_channels",
+          "admin_banned_ch"
+        ],
+        [
+          "admin_activate_ch"
+        ],
+        [
+          "admin_groups",
+          "admin_banned_gr"
+        ],
+        [
+          "admin_unban_gr"
+        ],
+        [
+          "admin_add_admin",
+          "admin_rem_admin",
+          "admin_list_admins"
+        ],
+        [
+          "admin_ram",
+          "admin_stats",
+          "admin_uptime"
+        ],
+        [
+          "admin_metrics"
+        ],
+        [
+          "admin_backup",
+          "admin_restore"
+        ],
+        [
+          "admin_upload_backup",
+          "admin_show_backups"
+        ],
+        [
+          "admin_update_ch_btn"
+        ],
+        [
+          "admin_send_update",
+          "admin_set_update_ch",
+          "admin_show_update"
+        ],
+        [
+          "admin_force_sub",
+          "admin_set_force",
+          "admin_disable_force"
+        ],
+        [
+          "admin_broadcast"
+        ],
+        [
+          "admin_tickets",
+          "admin_del_tickets"
+        ],
+        [
+          "admin_log_ch",
+          "admin_set_log_ch"
+        ],
+        [
+          "admin_replies"
+        ],
+        [
+          "admin_add_reply",
+          "admin_list_replies",
+          "admin_del_reply"
+        ],
+        [
+          "admin_banned_words",
+          "admin_add_banned"
+        ],
+        [
+          "admin_list_banned",
+          "admin_rem_banned"
+        ],
+        [
+          "admin_create_contest",
+          "admin_declare_winner"
+        ],
+        [
+          "admin_declare_winner_sel",
+          "admin_del_contest"
+        ],
+        [
+          "admin_export_replies",
+          "admin_import_replies",
+          "admin_import_github"
+        ],
+        [
+          "admin_refresh_cache"
+        ],
+        [
+          "admin_invoices",
+          "admin_payment_logs"
+        ],
+        [
+          "admin_grant_free"
+        ],
+        [
+          "back"
+        ]
+      ]
+    },
+    "analytics": {
+      "rows": [
+        [
+          "growth_30d_btn"
+        ],
+        [
+          "top_channels_btn"
+        ],
+        [
+          "publish_stats_btn"
+        ],
+        [
+          "channels_rate_btn"
+        ],
+        [
+          "subscriptions_btn"
+        ],
+        [
+          "pool_live_btn"
+        ],
+        [
+          "slow_queries_btn"
+        ],
+        [
+          "export_excel_btn"
+        ],
+        [
+          "full_health_btn"
+        ],
+        [
+          "latency_btn"
+        ],
+        [
+          "refresh_btn"
+        ],
+        [
+          "back"
+        ]
+      ]
+    },
+    "security": {
+      "rows": [
+        [
+          "sec_links",
+          "sec_mentions",
+          "sec_forward"
+        ],
+        [
+          "sec_video",
+          "sec_audio",
+          "sec_anim"
+        ],
+        [
+          "sec_voice"
+        ],
+        [
+          "sec_doc",
+          "sec_sticker",
+          "sec_service"
+        ],
+        [
+          "sec_poll",
+          "sec_game",
+          "sec_videonote"
+        ],
+        [
+          "sec_at_channel",
+          "sec_tg_scheme"
+        ],
+        [
+          "sec_button_links",
+          "sec_emails"
+        ],
+        [
+          "sec_protected_any",
+          "sec_postbot"
+        ],
+        [
+          "sec_flood",
+          "sec_slow",
+          "sec_night"
+        ],
+        [
+          "sec_slow_mode_seconds"
+        ],
+        [
+          "sec_welcome",
+          "sec_goodbye"
+        ],
+        [
+          "sec_welcome_text",
+          "sec_goodbye_text"
+        ],
+        [
+          "sec_approve_join",
+          "sec_reject_join"
+        ],
+        [
+          "sec_banned_words",
+          "sec_nsfw"
+        ],
+        [
+          "sec_maxlen",
+          "sec_warn"
+        ],
+        [
+          "sec_warn_count"
+        ],
+        [
+          "sec_warn_penalty",
+          "sec_warn_penalty_duration"
+        ],
+        [
+          "sec_violation_penalties"
+        ],
+        [
+          "sec_penalty",
+          "sec_del_pen"
+        ],
+        [
+          "sec_penalty_durations"
+        ],
+        [
+          "sec_adv_act",
+          "sec_act_log"
+        ],
+        [
+          "sec_auto_reply_menu"
+        ],
+        [
+          "log_channel_btn"
+        ],
+        [
+          "sec_antiflood_settings",
+          "sec_night_settings"
+        ],
+        [
+          "sec_enable_all",
+          "sec_disable_all"
+        ],
+        [
+          "sec_close"
+        ]
+      ]
+    },
+    "banned_words": {
+      "rows": [
+        [
+          "ban_add",
+          "ban_list"
+        ],
+        [
+          "ban_rem"
+        ],
+        [
+          "sec_toggle_banned_words"
+        ],
+        [
+          "back"
+        ]
+      ]
+    },
+    "penalty": {
+      "rows": [
+        [
+          "pen_ban",
+          "pen_mute"
+        ],
+        [
+          "pen_kick",
+          "pen_warn"
+        ],
+        [
+          "back"
+        ]
+      ]
+    },
+    "advanced_actions": {
+      "rows": [
+        [
+          "act_ban",
+          "act_mute"
+        ],
+        [
+          "act_warn",
+          "act_kick"
+        ],
+        [
+          "act_restrict",
+          "act_unban"
+        ],
+        [
+          "act_pin"
+        ],
+        [
+          "act_log"
+        ],
+        [
+          "back"
+        ]
+      ]
+    },
+    "auto_reply": {
+      "rows": [
+        [
+          "auto_reply_toggle",
+          "auto_reply_admins"
+        ],
+        [
+          "auto_reply_add",
+          "auto_reply_del"
+        ],
+        [
+          "auto_reply_list",
+          "auto_reply_stats"
+        ],
+        [
+          "auto_reply_reset"
+        ],
+        [
+          "back"
+        ]
+      ]
+    },
+    "auto_reply_manage": {
+      "rows": [
+        [
+          "auto_reply_toggle",
+          "auto_reply_admins"
+        ],
+        [
+          "auto_reply_add",
+          "auto_reply_del"
+        ],
+        [
+          "auto_reply_list",
+          "auto_reply_stats"
+        ],
+        [
+          "auto_reply_reset"
+        ],
+        [
+          "back"
+        ]
+      ]
+    },
+    "translation": {
+      "rows": [
+        [
+          "trans_off"
+        ],
+        [
+          "back"
+        ]
+      ]
+    },
+    "referral": {
+      "rows": [
+        [
+          "ref_claim",
+          "ref_list"
+        ],
+        [
+          "back"
+        ]
+      ]
+    },
+    "reminder": {
+      "rows": [
+        [
+          "rem_sub",
+          "rem_daily"
+        ],
+        [
+          "rem_weekly",
+          "rem_days"
+        ],
+        [
+          "back"
+        ]
+      ]
+    },
+    "contests": {
+      "rows": [
+        [
+          "contest_winners"
+        ],
+        [
+          "back"
+        ]
+      ]
+    },
+    "panel": {
+      "rows": [
+        [
+          "panel_lock",
+          "panel_unlock"
+        ],
+        [
+          "panel_close"
+        ]
+      ]
+    },
+    "channel_settings": {
+      "rows": [
+        [
+          "sched_min",
+          "sched_hour"
+        ],
+        [
+          "sched_day",
+          "sched_time"
+        ],
+        [
+          "back"
+        ]
+      ]
+    },
+    "antiflood_settings": {
+      "rows": [
+        [
+          "sec_set_antiflood_messages",
+          "sec_set_antiflood_seconds"
+        ],
+        [
+          "sec_set_antiflood_penalty"
+        ],
+        [
+          "sec_antiflood_duration"
+        ],
+        [
+          "back"
+        ]
+      ]
+    },
+    "night_settings": {
+      "rows": [
+        [
+          "sec_set_night_start",
+          "sec_set_night_end"
+        ],
+        [
+          "sec_set_night_action"
+        ],
+        [
+          "sec_night_duration"
+        ],
+        [
+          "back"
+        ]
+      ]
+    },
+    "violation_penalties": {
+      "rows": [
+        [
+          "sec_set_violation_strikes",
+          "sec_set_violation_duration"
+        ],
+        [
+          "back"
+        ]
+      ]
+    },
+    "admin": {
+      "rows": [
+        [
+          "admin_users",
+          "admin_banned"
+        ],
+        [
+          "admin_unban_all"
+        ],
+        [
+          "admin_channels",
+          "admin_groups"
+        ],
+        [
+          "admin_ban_user",
+          "admin_unban_user"
+        ],
+        [
+          "admin_grant_free",
+          "admin_add_admin"
+        ],
+        [
+          "admin_broadcast",
+          "admin_invoices"
+        ],
+        [
+          "admin_backup",
+          "admin_restore"
+        ],
+        [
+          "admin_ram",
+          "admin_metrics"
+        ],
+        [
+          "back"
+        ]
+      ]
+    }
+  }
+}
