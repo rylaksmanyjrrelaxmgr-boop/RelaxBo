@@ -859,6 +859,24 @@ class SubscriptionMixin:
         )
         return await self.fetchone(sql, (plan_id,))
 
+    async def get_plan_for_invoice(self, plan_id: int) -> Optional[Dict]:
+        """Resolve an existing invoice's plan, even if sales were later disabled."""
+        sql = (
+            "SELECT id, name, description, price, duration_days, is_gift "
+            "FROM plans WHERE id = {}".format(_ph(1))
+        )
+        return await self.fetchone(sql, (plan_id,))
+
+    async def get_gift_plan_for_invoice(
+        self, plan_id: int
+    ) -> Optional[Dict]:
+        """Resolve a purchased gift's plan without requiring it to remain on sale."""
+        sql = (
+            "SELECT id, name, description, price, duration_days AS days, is_gift "
+            "FROM plans WHERE id = {} AND is_gift = 1".format(_ph(1))
+        )
+        return await self.fetchone(sql, (plan_id,))
+
     # =================================================================
     # استرداد كود الهدية
     # =================================================================
@@ -888,7 +906,7 @@ class SubscriptionMixin:
                         "SELECT id, name, description, price, "
                         f"       duration_days AS days "
                         "FROM plans WHERE id = {} AND is_gift = 1 "
-                        f"AND is_active = 1".format(_ph(1))
+                        .format(_ph(1))
                     )
                     plan = await self._fetchone_with_conn(
                         conn, sql_plan, gift_code['plan_id']
@@ -1388,7 +1406,7 @@ class SubscriptionMixin:
                 async with self.transaction() as conn:
                     sql_plan = (
                         "SELECT * FROM plans "
-                        "WHERE id = {} AND is_active = 1".format(_ph(1))
+                        "WHERE id = {}".format(_ph(1))
                     )
                     plan = await self._fetchone_with_conn(
                         conn, sql_plan, plan_id
