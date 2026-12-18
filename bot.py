@@ -1883,7 +1883,9 @@ async def successful_payment(update, context):
                 "⚠️ استلمنا إشعار الدفع لكن تعذر التحقق منه حالياً. "
                 "لا تعاود الدفع؛ تواصل مع الدعم وأرسل تفاصيل العملية.",
             )
-        return
+        raise _utils_module.WebhookRetryableError(
+            "Temporary database failure while validating successful payment"
+        )
     if invoice is None or plan is None:
         try:
             _pd = json.loads(payment.invoice_payload)
@@ -1953,7 +1955,11 @@ async def successful_payment(update, context):
                 user_id=user_id, invoice_number=invoice['number'],
                 payment_id=payment_id, plan_id=plan['id'],
             )
-        except Exception:
+        except Exception as _activation_error:
+            logger.exception(
+                "Subscription activation failed invoice=%s",
+                invoice['number'],
+            )
             success = False
         if success:
             await safe_send(context.bot, user_id, f"✅ تم تفعيل اشتراك {plan_name}!")
@@ -1998,6 +2004,11 @@ async def successful_payment(update, context):
                     f"<code>{_html_escape(str(invoice['number']))}</code>",
                     parse_mode='HTML',
                 )
+                if current_invoice and current_invoice.get('status') == 'paid':
+                    return
+                raise _utils_module.WebhookRetryableError(
+                    "Subscription payment was not committed"
+                )
     elif data.get('type') == 'gift':
         try:
             code = await DB.mark_gift_invoice_paid_and_create_code(
@@ -2023,16 +2034,28 @@ async def successful_payment(update, context):
             current = None
             try:
                 current = await DB.get_invoice(invoice['number'])
-            except Exception:
-                pass
+            except Exception as _invoice_check_error:
+                logger.exception(
+                    "Could not confirm gift payment state invoice=%s",
+                    invoice['number'],
+                )
+                raise _utils_module.WebhookRetryableError(
+                    "Temporary database failure while confirming gift payment"
+                ) from _invoice_check_error
             if current and current.get('status') == 'paid':
                 recovered_code = None
                 try:
                     recovered_code = await DB.get_gift_code_for_invoice(
                         invoice['number']
                     )
-                except Exception:
-                    pass
+                except Exception as _gift_code_error:
+                    logger.exception(
+                        "Could not recover gift code invoice=%s",
+                        invoice['number'],
+                    )
+                    raise _utils_module.WebhookRetryableError(
+                        "Temporary database failure while recovering gift code"
+                    ) from _gift_code_error
                 if recovered_code:
                     await safe_send(
                         context.bot, user_id,
@@ -2049,6 +2072,10 @@ async def successful_payment(update, context):
                         parse_mode='HTML',
                     )
             else:
+                if current and current.get('status') == 'pending':
+                    raise _utils_module.WebhookRetryableError(
+                        "Gift invoice remains pending after successful payment"
+                    )
                 try:
                     await _notify_dev_log(
                         context,
@@ -3648,10 +3675,10 @@ async def main():
             webhook_url = f"https://{hostname}/{bot_token}"
             logger.info("🔗 Webhook: %s", _safe_url(webhook_url))
 
-            await app.bot.delete_webhook(drop_pending_updates=True)
+            await app.bot.delete_webhook(drop_pending_updates=False)
             await app.bot.set_webhook(
                 url=webhook_url,
-                drop_pending_updates=True,
+                drop_pending_updates=False,
                 allowed_updates=ALLOWED_UPDATES,
                 secret_token=(getattr(CONFIG, "WEBHOOK_SECRET", "") or None),
             )
