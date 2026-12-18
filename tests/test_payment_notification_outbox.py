@@ -1,0 +1,114 @@
+import sqlite3
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DATABASE = (ROOT / "database.py").read_text(encoding="utf-8")
+SUBSCRIPTIONS = (ROOT / "database_subscriptions.py").read_text(encoding="utf-8")
+BOT = (ROOT / "bot.py").read_text(encoding="utf-8")
+WORKER = (ROOT / "payment_notification_outbox.py").read_text(encoding="utf-8")
+
+
+class PaymentNotificationOutboxTests(unittest.TestCase):
+    def test_bootstrap_hash_is_bumped_for_new_outbox_migration(self):
+        self.assertIn("BOOTSTRAP_DATA_VERSION = 9", DATABASE)
+        migration = DATABASE[
+            DATABASE.index("async def _migrate_schema"):
+            DATABASE.index("def _get_secondary_indexes", DATABASE.index("async def _migrate_schema"))
+        ]
+        self.assertIn("CREATE TABLE IF NOT EXISTS payment_notification_outbox", migration)
+        self.assertIn("idx_payment_notification_outbox_due", migration)
+        self.assertIn('if not await _table_exists(conn, "payment_notification_outbox")', migration)
+
+    def test_success_notifications_are_enqueued_inside_payment_transactions(self):
+        gift = SUBSCRIPTIONS[
+            SUBSCRIPTIONS.index("async def mark_gift_invoice_paid_and_create_code"):
+            SUBSCRIPTIONS.index("async def get_invoice")
+        ]
+        subscription = SUBSCRIPTIONS[
+            SUBSCRIPTIONS.index("async def activate_subscription_with_payment"):
+            SUBSCRIPTIONS.index("# إنشاء كود هدية", SUBSCRIPTIONS.index("async def activate_subscription_with_payment"))
+        ]
+        self.assertIn("async with self.transaction() as conn:", gift)
+        self.assertIn("await self._enqueue_payment_notification_with_conn(", gift)
+        self.assertIn('f"gift:{invoice_number}"', gift)
+        self.assertIn("async with self.transaction() as conn:", subscription)
+        self.assertIn("await self._enqueue_payment_notification_with_conn(", subscription)
+        self.assertIn('f"subscription:{invoice_number}"', subscription)
+
+    def test_queue_claim_and_delivery_use_lease_and_retry(self):
+        self.assertIn("claim_token", SUBSCRIPTIONS)
+        self.assertIn("locked_until", SUBSCRIPTIONS)
+        self.assertIn("status = 'processing'", SUBSCRIPTIONS)
+        self.assertIn("status = 'dead'", SUBSCRIPTIONS)
+        self.assertIn("safe_send(", WORKER)
+        self.assertIn("if sent is None:", WORKER)
+        self.assertIn("retry_payment_notification(", WORKER)
+        self.assertIn("mark_payment_notification_sent(", WORKER)
+
+    def test_payment_handler_no_longer_sends_success_inline(self):
+        start = BOT.index("async def successful_payment")
+        end = BOT.index("async def keep_alive", start)
+        handler = BOT[start:end]
+        self.assertIn("payment_notification_outbox_loop", BOT)
+        self.assertIn("DB.enqueue_payment_notification(", handler)
+        self.assertNotIn('await safe_send(context.bot, user_id, f"✅ تم تفعيل اشتراك', handler)
+        self.assertNotIn('await safe_send(\n                context.bot, user_id,\n                f"🎉 كود الهدية:', handler)
+
+    def test_sqlite_outbox_is_transactional_and_deduplicated(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("""
+            CREATE TABLE payment_notification_outbox (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_key TEXT NOT NULL UNIQUE,
+                user_id INTEGER NOT NULL,
+                message TEXT NOT NULL,
+                parse_mode TEXT,
+                status TEXT NOT NULL DEFAULT 'pending',
+                attempts INTEGER NOT NULL DEFAULT 0,
+                next_attempt_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                locked_until TEXT,
+                claim_token TEXT,
+                last_error TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                sent_at TEXT
+            )
+        """)
+        db.execute("BEGIN")
+        db.execute(
+            "INSERT OR IGNORE INTO payment_notification_outbox "
+            "(event_key,user_id,message) VALUES (?,?,?)",
+            ("subscription:inv-1", 123, "paid"),
+        )
+        db.rollback()
+        self.assertEqual(
+            db.execute("SELECT COUNT(*) FROM payment_notification_outbox").fetchone()[0],
+            0,
+        )
+
+        db.execute(
+            "INSERT OR IGNORE INTO payment_notification_outbox "
+            "(event_key,user_id,message) VALUES (?,?,?)",
+            ("subscription:inv-1", 123, "paid"),
+        )
+        db.execute(
+            "INSERT OR IGNORE INTO payment_notification_outbox "
+            "(event_key,user_id,message) VALUES (?,?,?)",
+            ("subscription:inv-1", 123, "duplicate"),
+        )
+        row = db.execute(
+            "SELECT user_id,message,status FROM payment_notification_outbox "
+            "WHERE event_key=?",
+            ("subscription:inv-1",),
+        ).fetchone()
+        self.assertEqual(row, (123, "paid", "pending"))
+        self.assertEqual(
+            db.execute("SELECT COUNT(*) FROM payment_notification_outbox").fetchone()[0],
+            1,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
