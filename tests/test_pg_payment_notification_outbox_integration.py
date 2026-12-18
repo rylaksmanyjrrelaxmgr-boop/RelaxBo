@@ -169,6 +169,50 @@ class PostgreSQLPaymentOutboxIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent["status"], "sent")
         self.assertIsNone(sent["claim_token"])
 
+    async def test_postgres_lease_renewal_and_expiry_fencing(self):
+        self.assertTrue(await self.db.enqueue_payment_notification(
+            "pg:lease-heartbeat", 8004, "long-running send"
+        ))
+        claimed = await self.db.claim_payment_notification(lease_seconds=30)
+        self.assertIsNotNone(claimed)
+        original = await self.conn.fetchval(
+            "SELECT locked_until FROM payment_notification_outbox WHERE id = $1",
+            claimed["id"],
+        )
+
+        self.assertTrue(await self.db.renew_payment_notification_lease(
+            claimed["id"], claimed["claim_token"], lease_seconds=300
+        ))
+        renewed = await self.conn.fetchval(
+            "SELECT locked_until FROM payment_notification_outbox WHERE id = $1",
+            claimed["id"],
+        )
+        self.assertGreater(renewed, original)
+        self.assertIsNone(await self.db.claim_payment_notification())
+
+        # An expired owner cannot revive its lease, even before another worker
+        # claims the row. A new claim token fences the former owner afterwards.
+        await self.conn.execute(
+            """
+            UPDATE payment_notification_outbox
+            SET locked_until = CURRENT_TIMESTAMP - INTERVAL '1 second'
+            WHERE id = $1
+            """,
+            claimed["id"],
+        )
+        self.assertFalse(await self.db.renew_payment_notification_lease(
+            claimed["id"], claimed["claim_token"], lease_seconds=300
+        ))
+        reclaimed = await self.db.claim_payment_notification()
+        self.assertIsNotNone(reclaimed)
+        self.assertNotEqual(reclaimed["claim_token"], claimed["claim_token"])
+        self.assertFalse(await self.db.renew_payment_notification_lease(
+            claimed["id"], claimed["claim_token"], lease_seconds=300
+        ))
+        self.assertTrue(await self.db.renew_payment_notification_lease(
+            reclaimed["id"], reclaimed["claim_token"], lease_seconds=300
+        ))
+
     async def test_postgres_retry_and_dead_letter_transitions(self):
         self.assertTrue(await self.db.enqueue_payment_notification(
             "pg:retry", 8002, "retry me"
