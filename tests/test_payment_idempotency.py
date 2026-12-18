@@ -87,7 +87,11 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         self.assertIn("FROM information_schema.columns", add_column_safe)
         self.assertIn("AND table_name = %s AND column_name = %s", add_column_safe)
         self.assertIn("raise RuntimeError(", migration)
-        self.assertIn("raise\n            if total_added > 0:", migration)
+        self.assertIn(
+            'raise RuntimeError(\n                    "Required migration missing: payment_notification_outbox"',
+            migration,
+        )
+        self.assertIn("if total_added > 0:", migration)
 
         bootstrap = DATABASE[
             DATABASE.index("async def _do_bootstrap_inner"):
