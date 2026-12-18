@@ -831,6 +831,22 @@ class SubscriptionMixin:
         sql = "SELECT * FROM plans WHERE id = {} AND is_active = 1".format(_ph(1))
         return await self.fetchone(sql, (plan_id,))
 
+    async def get_plan_for_payment(self, plan_id: int) -> Optional[Dict]:
+        """Resolve a plan referenced by an already-issued invoice, even if disabled."""
+        sql = (
+            "SELECT * FROM plans WHERE id = {} AND is_gift = 0"
+            .format(_ph(1))
+        )
+        return await self.fetchone(sql, (plan_id,))
+
+    async def get_gift_plan_for_payment(self, plan_id: int) -> Optional[Dict]:
+        """Resolve a gift plan referenced by an already-issued invoice, even if disabled."""
+        sql = (
+            "SELECT id, name, description, price, duration_days AS days "
+            "FROM plans WHERE id = {} AND is_gift = 1".format(_ph(1))
+        )
+        return await self.fetchone(sql, (plan_id,))
+
     async def get_plan_by_name(self, name: str) -> Optional[Dict]:
         sql = (
             "SELECT * FROM plans WHERE name = {} "
@@ -887,11 +903,16 @@ class SubscriptionMixin:
                     sql_plan = (
                         "SELECT id, name, description, price, "
                         f"       duration_days AS days "
-                        "FROM plans WHERE id = {} AND is_gift = 1 "
-                        f"AND is_active = 1".format(_ph(1))
+                        "FROM plans p WHERE p.id = {} AND p.is_gift = 1 "
+                        "AND (p.is_active = 1 OR EXISTS ("
+                        "SELECT 1 FROM invoices i "
+                        "WHERE i.number = {} AND i.plan_id = p.id "
+                        "AND i.status = 'paid'))"
+                        .format(_ph(1), _ph(2))
                     )
                     plan = await self._fetchone_with_conn(
-                        conn, sql_plan, gift_code['plan_id']
+                        conn, sql_plan,
+                        gift_code['plan_id'], gift_code.get('invoice_number'),
                     )
                     if not plan:
                         return False, 0
@@ -1336,7 +1357,7 @@ class SubscriptionMixin:
                 async with self.transaction() as conn:
                     sql_plan = (
                         "SELECT * FROM plans "
-                        "WHERE id = {} AND is_active = 1".format(_ph(1))
+                        "WHERE id = {}".format(_ph(1))
                     )
                     plan = await self._fetchone_with_conn(
                         conn, sql_plan, plan_id
