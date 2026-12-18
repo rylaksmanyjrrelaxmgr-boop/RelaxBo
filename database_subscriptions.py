@@ -1248,7 +1248,8 @@ class SubscriptionMixin:
             "(number, user_id, plan_id, amount, currency, status, "
             " provider, created_at, duration_days_snapshot) "
             "SELECT {}, {}, p.id, {}, {}, 'pending', {}, {}, p.duration_days "
-            "FROM plans p WHERE p.id = {} AND p.is_active = 1"
+            "FROM plans p WHERE p.id = {} AND p.is_active = 1 "
+            "AND p.duration_days IS NOT NULL AND p.duration_days > 0"
             .format(
                 _ph(1), _ph(2), _ph(3), _ph(4),
                 _ph(5), _ph(6), _ph(7),
