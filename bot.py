@@ -1869,19 +1869,24 @@ async def successful_payment(update, context):
             )
         except Exception:
             logger.exception("Could not notify developers about unverified payment")
-        if _invoice_ref:
-            await safe_send(
-                context.bot, user_id,
-                "⚠️ استلمنا إشعار الدفع لكن تعذر التحقق منه بسبب عطل مؤقت. "
-                "لا تعاود الدفع الآن؛ تواصل مع الدعم وأرسل رقم الفاتورة: "
-                f"<code>{_html_escape(str(_invoice_ref))}</code>",
-                parse_mode='HTML',
-            )
-        else:
-            await safe_send(
-                context.bot, user_id,
-                "⚠️ استلمنا إشعار الدفع لكن تعذر التحقق منه حالياً. "
-                "لا تعاود الدفع؛ تواصل مع الدعم وأرسل تفاصيل العملية.",
+        try:
+            if _invoice_ref:
+                await safe_send(
+                    context.bot, user_id,
+                    "⚠️ استلمنا إشعار الدفع لكن تعذر التحقق منه بسبب عطل مؤقت. "
+                    "لا تعاود الدفع الآن؛ تواصل مع الدعم وأرسل رقم الفاتورة: "
+                    f"<code>{_html_escape(str(_invoice_ref))}</code>",
+                    parse_mode='HTML',
+                )
+            else:
+                await safe_send(
+                    context.bot, user_id,
+                    "⚠️ استلمنا إشعار الدفع لكن تعذر التحقق منه حالياً. "
+                    "لا تعاود الدفع؛ تواصل مع الدعم وأرسل تفاصيل العملية.",
+                )
+        except Exception:
+            logger.exception(
+                "Could not notify user about temporary payment verification failure"
             )
         raise _utils_module.WebhookRetryableError(
             "Temporary database failure while validating successful payment"
@@ -2015,13 +2020,18 @@ async def successful_payment(update, context):
                     logger.exception(
                         "Could not notify developers about failed subscription activation"
                     )
-                await safe_send(
-                    context.bot, user_id,
-                    "⚠️ استلمنا إشعار الدفع لكن تعذر تأكيد تفعيل الاشتراك. "
-                    "لا تعاود الدفع؛ تواصل مع الدعم وأرسل رقم الفاتورة: "
-                    f"<code>{_html_escape(str(invoice['number']))}</code>",
-                    parse_mode='HTML',
-                )
+                try:
+                    await safe_send(
+                        context.bot, user_id,
+                        "⚠️ استلمنا إشعار الدفع لكن تعذر تأكيد تفعيل الاشتراك. "
+                        "لا تعاود الدفع؛ تواصل مع الدعم وأرسل رقم الفاتورة: "
+                        f"<code>{_html_escape(str(invoice['number']))}</code>",
+                        parse_mode='HTML',
+                    )
+                except Exception:
+                    logger.exception(
+                        "Could not notify user about failed subscription activation"
+                    )
                 if current_invoice and current_invoice.get('status') == 'paid':
                     return
                 raise _utils_module.WebhookRetryableError(
