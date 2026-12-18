@@ -363,7 +363,7 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
             INSERT INTO plans(id, is_active, duration_days) VALUES (31, 1, 30);
             INSERT INTO invoices(number, user_id, plan_id, status, duration_days)
             VALUES ('SUB-SNAPSHOT', 31, 31, 'pending', 30);
-            UPDATE plans SET duration_days=90 WHERE id=31;
+            UPDATE plans SET duration_days=90, is_active=0 WHERE id=31;
             """
         )
         result = await self.db.activate_subscription_with_payment(
@@ -383,7 +383,7 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.db.conn.executescript(
             """
             INSERT INTO plans(id, is_active, duration_days, name, is_gift)
-            VALUES (32, 1, 90, 'Gift', 1);
+            VALUES (32, 0, 90, 'Gift', 1);
             INSERT INTO gift_codes(code, plan_id, creator_id, created_at, duration_days)
             VALUES ('GIFT-SNAPSHOT', 32, 999, '2026-12-18', 17);
             """
@@ -391,6 +391,25 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.db.conn.commit()
         result = await self.db.redeem_gift_code(33, "GIFT-SNAPSHOT")
         self.assertEqual(result, (True, 17))
+
+    async def test_invoice_plan_lookup_allows_disabled_plans_without_reopening_sales(self):
+        self.db.conn.executescript(
+            """
+            INSERT INTO plans(id, is_active, duration_days, is_gift)
+            VALUES (40, 0, 30, 0);
+            INSERT INTO plans(id, is_active, duration_days, is_gift)
+            VALUES (41, 0, 20, 1);
+            """
+        )
+        self.db.conn.commit()
+
+        subscription_plan = await self.db.get_plan_for_invoice(40)
+        gift_plan = await self.db.get_gift_plan_for_invoice(41)
+
+        self.assertEqual(subscription_plan["id"], 40)
+        self.assertEqual(gift_plan["id"], 41)
+        # New purchase listings must still hide inactive plans after this lookup.
+        self.assertIsNone(await self.db.get_gift_plan(41))
 
     async def test_manual_gift_code_snapshots_plan_duration(self):
         self.db.conn.execute(

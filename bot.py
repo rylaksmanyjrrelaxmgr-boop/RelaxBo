@@ -1749,15 +1749,20 @@ async def _validate_invoice_for_payment(user_id: int, payload: str):
     if not plan_id:
         return None, None, None, "plan_missing"
     try:
-        plan = (await DB.get_plan(plan_id) if payment_type == 'subscription'
-                else await DB.get_gift_plan(plan_id))
+        # The invoice was created while the plan was on sale. A later
+        # deactivation must not invalidate an already-issued, pending invoice.
+        plan = (
+            await DB.get_plan_for_invoice(plan_id)
+            if payment_type == 'subscription'
+            else await DB.get_gift_plan_for_invoice(plan_id)
+        )
     except Exception as _e:
-        logger.error("DB.get_plan(%s) failed: %s", plan_id, _e)
+        logger.error("Invoice plan lookup failed for plan %s: %s", plan_id, _e)
         return None, None, None, "db_error"
     if not plan:
         return None, None, None, "plan_missing"
     # A normal subscription payload must never resolve to a gift-only plan.
-    # get_gift_plan() already enforces is_gift=1 for gift purchases.
+    # get_gift_plan_for_invoice() enforces is_gift=1 for gift purchases.
     if payment_type == 'subscription':
         try:
             if int(plan.get('is_gift') or 0) != 0:

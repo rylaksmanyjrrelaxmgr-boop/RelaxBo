@@ -142,6 +142,8 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         method = BOT[start:end]
         self.assertIn("invoice_plan_id != payload_plan_id", method)
         self.assertIn("resolved_plan_id != payload_plan_id", method)
+        self.assertIn("DB.get_plan_for_invoice(plan_id)", method)
+        self.assertIn("DB.get_gift_plan_for_invoice(plan_id)", method)
         self.assertIn("int(plan.get('is_gift') or 0) != 0", method)
         self.assertIn('"plan_mismatch"', method)
 
