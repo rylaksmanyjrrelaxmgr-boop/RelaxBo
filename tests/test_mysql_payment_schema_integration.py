@@ -242,6 +242,7 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "INSERT INTO plans(id, duration_days, is_active) "
             "VALUES (1, 30, 1), (2, 14, 0), (3, NULL, 1), (4, 0, 1)"
         )
+        await self.db._migrate_schema(self.conn)
         self.db._pool = _SingleConnectionPool(self.conn)
         self.db._initialized = True
         try:
