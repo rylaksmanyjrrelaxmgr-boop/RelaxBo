@@ -1,0 +1,201 @@
+"""Live PostgreSQL integration tests for payment notification outbox methods.
+
+Runs only against the isolated PostgreSQL service supplied by CI. The test
+uses a dedicated schema and drops only that schema during teardown.
+"""
+import asyncio
+import os
+import unittest
+from urllib.parse import urlparse
+
+try:
+    import asyncpg
+except ImportError:  # pragma: no cover - configured CI installs asyncpg
+    asyncpg = None
+
+try:
+    import database as database_module
+except Exception:  # pragma: no cover - reported by the test when misconfigured
+    database_module = None
+
+_DSN = os.getenv("RELAXBO_TEST_POSTGRES_URL", "").strip()
+_SCHEMA = "relaxbo_ci_payment_notification_outbox"
+
+
+@unittest.skipUnless(
+    asyncpg is not None and _DSN and database_module is not None
+    and getattr(database_module, "USE_POSTGRES", False),
+    "requires isolated PostgreSQL service and DATABASE_URL",
+)
+class PostgreSQLPaymentNotificationOutboxTests(unittest.TestCase):
+    def setUp(self):
+        asyncio.run(self._set_up())
+
+    def tearDown(self):
+        asyncio.run(self._tear_down())
+
+    async def _set_up(self):
+        self.conn = await asyncpg.connect(_DSN)
+        await self.conn.execute(f'DROP SCHEMA IF EXISTS "{_SCHEMA}" CASCADE')
+        await self.conn.execute(f'CREATE SCHEMA "{_SCHEMA}"')
+        await self.conn.execute(f'SET search_path TO "{_SCHEMA}"')
+        await self.conn.execute(
+            """
+            CREATE TABLE payment_notification_outbox (
+                id BIGSERIAL PRIMARY KEY,
+                event_key TEXT NOT NULL UNIQUE,
+                user_id BIGINT NOT NULL,
+                message TEXT NOT NULL,
+                parse_mode TEXT,
+                status TEXT NOT NULL DEFAULT 'pending',
+                attempts INTEGER NOT NULL DEFAULT 0,
+                next_attempt_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                locked_until TIMESTAMP,
+                claim_token VARCHAR(64),
+                last_error TEXT,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                sent_at TIMESTAMP
+            )
+            """
+        )
+
+        # Use the production Database transaction and outbox methods against
+        # this isolated connection; no global pool or production database.
+        self.db = database_module.Database()
+        self.db._initialized = True
+
+        async def get_connection():
+            return self.conn
+
+        async def return_connection(_conn):
+            return None
+
+        async def destroy_connection(_conn):
+            return None
+
+        self.db._get_connection = get_connection
+        self.db._return_connection = return_connection
+        self.db._destroy_connection = destroy_connection
+
+    async def _tear_down(self):
+        conn = getattr(self, "conn", None)
+        if conn is not None and not conn.is_closed():
+            try:
+                await conn.execute(f'DROP SCHEMA IF EXISTS "{_SCHEMA}" CASCADE')
+            finally:
+                await conn.close()
+
+    def test_postgres_outbox_enqueue_rollback_claim_retry_and_sent(self):
+        async def exercise():
+            # Confirm the PostgreSQL-specific production migration declares
+            # the expected table and due-work index.
+            source_path = (
+                __import__("pathlib").Path(__file__).resolve().parents[1]
+                / "database.py"
+            )
+            source = source_path.read_text(encoding="utf-8")
+            migration = source[
+                source.index("async def _migrate_schema"):
+                source.index("def _get_secondary_indexes")
+            ]
+            self.assertIn("CREATE TABLE IF NOT EXISTS payment_notification_outbox", migration)
+            self.assertIn("idx_payment_notification_outbox_due", migration)
+
+            # An enqueue in a failed payment transaction must roll back.
+            with self.assertRaisesRegex(RuntimeError, "force rollback"):
+                async with self.db.transaction() as conn:
+                    await self.db._enqueue_payment_notification_with_conn(
+                        conn, "subscription:rollback", 8101,
+                        "payment confirmation",
+                    )
+                    raise RuntimeError("force rollback")
+
+            rolled_back = await self.conn.fetchval(
+                "SELECT COUNT(*) FROM payment_notification_outbox "
+                "WHERE event_key = $1",
+                "subscription:rollback",
+            )
+            self.assertEqual(rolled_back, 0)
+
+            # Event keys are idempotent, including concurrent-recovery retries.
+            first = await self.db.enqueue_payment_notification(
+                "subscription:paid-1", 8102, "subscription active", "HTML"
+            )
+            duplicate = await self.db.enqueue_payment_notification(
+                "subscription:paid-1", 8102, "duplicate text", "HTML"
+            )
+            self.assertTrue(first)
+            self.assertFalse(duplicate)
+
+            row = await self.conn.fetchrow(
+                "SELECT user_id, message, status FROM payment_notification_outbox "
+                "WHERE event_key = $1",
+                "subscription:paid-1",
+            )
+            self.assertEqual(
+                dict(row),
+                {
+                    "user_id": 8102,
+                    "message": "subscription active",
+                    "status": "pending",
+                },
+            )
+
+            # Exercise the production lease claim and retry methods.
+            claimed = await self.db.claim_payment_notification()
+            self.assertIsNotNone(claimed)
+            self.assertEqual(claimed["event_key"], "subscription:paid-1")
+            self.assertTrue(claimed["claim_token"])
+            self.assertFalse(
+                await self.db.mark_payment_notification_sent(
+                    claimed["id"], "wrong-claim-token"
+                )
+            )
+            self.assertTrue(
+                await self.db.retry_payment_notification(
+                    claimed["id"], claimed["claim_token"], 1,
+                    "simulated Telegram outage",
+                )
+            )
+
+            retried = await self.conn.fetchrow(
+                "SELECT status, attempts, claim_token, last_error "
+                "FROM payment_notification_outbox WHERE id = $1",
+                claimed["id"],
+            )
+            self.assertEqual(
+                tuple(retried),
+                ("pending", 1, None, "simulated Telegram outage"),
+            )
+
+            await self.conn.execute(
+                "UPDATE payment_notification_outbox "
+                "SET next_attempt_at = CURRENT_TIMESTAMP WHERE id = $1",
+                claimed["id"],
+            )
+            reclaimed = await self.db.claim_payment_notification()
+            self.assertIsNotNone(reclaimed)
+            self.assertEqual(reclaimed["id"], claimed["id"])
+            self.assertNotEqual(reclaimed["claim_token"], claimed["claim_token"])
+            self.assertTrue(
+                await self.db.mark_payment_notification_sent(
+                    reclaimed["id"], reclaimed["claim_token"]
+                )
+            )
+
+            sent = await self.conn.fetchrow(
+                "SELECT status, attempts, claim_token, locked_until, sent_at "
+                "FROM payment_notification_outbox WHERE id = $1",
+                claimed["id"],
+            )
+            self.assertEqual(sent["status"], "sent")
+            self.assertEqual(sent["attempts"], 1)
+            self.assertIsNone(sent["claim_token"])
+            self.assertIsNone(sent["locked_until"])
+            self.assertIsNotNone(sent["sent_at"])
+
+        asyncio.run(exercise())
+
+
+if __name__ == "__main__":
+    unittest.main()
