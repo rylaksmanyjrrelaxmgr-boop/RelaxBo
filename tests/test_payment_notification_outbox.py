@@ -8,6 +8,7 @@ DATABASE = (ROOT / "database.py").read_text(encoding="utf-8")
 SUBSCRIPTIONS = (ROOT / "database_subscriptions.py").read_text(encoding="utf-8")
 BOT = (ROOT / "bot.py").read_text(encoding="utf-8")
 WORKER = (ROOT / "payment_notification_outbox.py").read_text(encoding="utf-8")
+UTILS = (ROOT / "utils.py").read_text(encoding="utf-8")
 
 
 class PaymentNotificationOutboxTests(unittest.TestCase):
@@ -57,6 +58,45 @@ class PaymentNotificationOutboxTests(unittest.TestCase):
         self.assertIn("DB.enqueue_payment_notification(", handler)
         self.assertNotIn('await safe_send(context.bot, user_id, f"✅ تم تفعيل اشتراك', handler)
         self.assertNotIn('await safe_send(\n                context.bot, user_id,\n                f"🎉 كود الهدية:', handler)
+
+    def test_cleanup_prunes_only_sent_notifications_older_than_90_days(self):
+        self.assertIn(
+            "DELETE FROM payment_notification_outbox "
+            "WHERE status = 'sent' AND sent_at < ?",
+            UTILS,
+        )
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("""
+            CREATE TABLE payment_notification_outbox (
+                event_key TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                sent_at TEXT
+            )
+        """)
+        db.executemany(
+            "INSERT INTO payment_notification_outbox VALUES (?, ?, ?)",
+            [
+                ("old-sent", "sent", "2026-01-01 00:00:00"),
+                ("recent-sent", "sent", "2026-12-01 00:00:00"),
+                ("pending", "pending", None),
+                ("processing", "processing", None),
+                ("dead", "dead", None),
+            ],
+        )
+        db.execute(
+            "DELETE FROM payment_notification_outbox "
+            "WHERE status = 'sent' AND sent_at < ?",
+            ("2026-09-20 00:00:00",),
+        )
+        remaining = {
+            row[0] for row in db.execute(
+                "SELECT event_key FROM payment_notification_outbox"
+            )
+        }
+        self.assertEqual(
+            remaining, {"recent-sent", "pending", "processing", "dead"}
+        )
 
     def test_sqlite_outbox_is_transactional_and_deduplicated(self):
         db = sqlite3.connect(":memory:")
