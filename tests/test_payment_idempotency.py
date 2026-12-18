@@ -251,6 +251,9 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         self.assertIn("p.duration_days) AS days", method)
         self.assertIn("i.status = 'paid'", method)
         self.assertIn("p.is_active = 1 OR i.number IS NOT NULL", method)
+        self.assertIn("duration_days = int(plan['days'])", method)
+        self.assertIn("if duration_days <= 0:", method)
+        self.assertIn("timedelta(days=duration_days)", method)
 
         db = sqlite3.connect(":memory:")
         self.addCleanup(db.close)
