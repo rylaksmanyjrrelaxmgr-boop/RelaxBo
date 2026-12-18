@@ -520,21 +520,21 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self._execute("DROP TABLE IF EXISTS subscriptions")
         await self._execute("DROP TABLE IF EXISTS plans")
         await self._execute("DROP TABLE IF EXISTS users")
-        await this._execute("""
+        await self._execute("""
             CREATE TABLE users (
                 user_id BIGINT PRIMARY KEY,
                 subscription_end DATETIME NULL,
                 updated_at DATETIME NULL
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         """)
-        await this._execute("""
+        await self._execute("""
             CREATE TABLE plans (
                 id BIGINT PRIMARY KEY,
                 name VARCHAR(128) NOT NULL,
                 duration_days INT NOT NULL
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         """)
-        await this._execute("""
+        await self._execute("""
             CREATE TABLE subscriptions (
                 id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
                 user_id BIGINT NOT NULL,
