@@ -170,6 +170,8 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         )
         self.assertIn("Subscription payment was not committed", handler)
         self.assertIn("Gift invoice remains pending after successful payment", handler)
+        self.assertIn("Temporary database failure while recovering paid invoice", handler)
+        self.assertIn("Temporary database failure while recovering already-issued gift", handler)
 
     def test_webhook_startup_preserves_pending_telegram_updates(self):
         self.assertIn("delete_webhook(drop_pending_updates=False)", BOT)
