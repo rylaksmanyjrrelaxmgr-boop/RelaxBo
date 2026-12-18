@@ -1,8 +1,27 @@
 import asyncio
+import importlib
+import sys
+import types
 import unittest
 from unittest.mock import patch
 
-import payment_notification_outbox as worker
+# The worker's send function is patched in every test. Stub utils before
+# importing the worker so this focused unit test does not require Telegram SDK.
+_previous_utils = sys.modules.get("utils")
+_utils_stub = types.ModuleType("utils")
+
+async def _unused_safe_send(*args, **kwargs):
+    raise AssertionError("safe_send should be patched by the test")
+
+_utils_stub.safe_send = _unused_safe_send
+sys.modules["utils"] = _utils_stub
+try:
+    worker = importlib.import_module("payment_notification_outbox")
+finally:
+    if _previous_utils is None:
+        sys.modules.pop("utils", None)
+    else:
+        sys.modules["utils"] = _previous_utils
 
 
 class PaymentNotificationOutboxWorkerTests(unittest.IsolatedAsyncioTestCase):
