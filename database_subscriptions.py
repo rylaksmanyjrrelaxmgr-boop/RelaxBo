@@ -916,6 +916,16 @@ class SubscriptionMixin:
                     )
                     if not plan:
                         return False, 0
+                    try:
+                        duration_days = int(plan['days'])
+                    except (TypeError, ValueError):
+                        return False, 0
+                    if duration_days <= 0:
+                        logger.warning(
+                            "Gift code %s references invalid duration=%s",
+                            code, plan.get('days'),
+                        )
+                        return False, 0
 
                     # ✅ v7.7.29: WHERE used_by IS NULL — منع سباق
                     sql_upd = (
@@ -942,7 +952,7 @@ class SubscriptionMixin:
                         current_end if current_end and current_end > now
                         else now
                     )
-                    new_end = base + timedelta(days=plan['days'])
+                    new_end = base + timedelta(days=duration_days)
 
                     await self._insert_subscription_simple(
                         conn, user_id, gift_code['plan_id'],
@@ -951,7 +961,7 @@ class SubscriptionMixin:
 
                     await self._refresh_user_subscription_end(conn, user_id)
                     await user_cache.invalidate(user_id)
-                    return True, plan['days']
+                    return True, duration_days
         except Exception as e:
             logger.error(f"❌ redeem_gift_code: {e}", exc_info=True)
             return False, 0
