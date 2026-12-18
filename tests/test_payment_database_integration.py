@@ -401,6 +401,39 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
         ).fetchone()[0]
         self.assertEqual(snapshot, 25)
 
+    async def test_legacy_gift_invoice_falls_back_to_plan_duration(self):
+        self.db.conn.executescript(
+            """
+            INSERT INTO plans(id, is_active, duration_days) VALUES (35, 1, 40);
+            INSERT INTO invoices(number, user_id, plan_id, status, duration_days)
+            VALUES ('GIFT-LEGACY-INVOICE', 35, 35, 'pending', NULL);
+            """
+        )
+        self.db.conn.commit()
+        code = await self.db.mark_gift_invoice_paid_and_create_code(
+            "GIFT-LEGACY-INVOICE", 35, "legacy-charge", 35,
+        )
+        self.assertTrue(code)
+        duration = self.db.conn.execute(
+            "SELECT duration_days FROM gift_codes WHERE invoice_number=?",
+            ("GIFT-LEGACY-INVOICE",),
+        ).fetchone()[0]
+        self.assertEqual(duration, 40)
+
+    async def test_legacy_gift_code_redemption_falls_back_to_plan_duration(self):
+        self.db.conn.executescript(
+            """
+            INSERT INTO plans(id, is_active, duration_days, name, is_gift)
+            VALUES (36, 1, 55, 'Legacy gift', 1);
+            INSERT INTO gift_codes(
+                code, plan_id, creator_id, created_at, duration_days
+            ) VALUES ('GIFT-LEGACY-CODE', 36, 999, '2026-12-18', NULL);
+            """
+        )
+        self.db.conn.commit()
+        result = await self.db.redeem_gift_code(37, "GIFT-LEGACY-CODE")
+        self.assertEqual(result, (True, 55))
+
     async def test_real_mark_invoice_paid_is_idempotent(self):
         self.db.conn.execute(
             """
