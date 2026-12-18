@@ -1848,10 +1848,41 @@ async def successful_payment(update, context):
     payment = update.message.successful_payment
     invoice, plan, data, err = await _validate_invoice_for_payment(user_id, payment.invoice_payload)
     if err == "db_error":
-        await safe_send(
-            context.bot, user_id,
-            "⚠️ خطأ تقني مؤقت في قاعدة البيانات. سيتم التحقق من الدفع تلقائياً لاحقاً."
+        # Telegram's successful-payment update is not a durable retry queue.
+        # Record enough context for support instead of promising automatic recovery.
+        _payment_id = (
+            getattr(payment, 'telegram_payment_charge_id', None)
+            or getattr(payment, 'provider_payment_charge_id', None)
         )
+        _invoice_ref = None
+        try:
+            _payment_payload = json.loads(payment.invoice_payload)
+            if isinstance(_payment_payload, dict):
+                _invoice_ref = _payment_payload.get('invoice')
+        except Exception:
+            pass
+        try:
+            await _notify_dev_log(
+                context,
+                "⚠️ successful_payment DB verification failed "
+                f"user={user_id} invoice={_invoice_ref} payment_id={_payment_id}",
+            )
+        except Exception:
+            logger.exception("Could not notify developers about unverified payment")
+        if _invoice_ref:
+            await safe_send(
+                context.bot, user_id,
+                "⚠️ استلمنا إشعار الدفع لكن تعذر التحقق منه بسبب عطل مؤقت. "
+                "لا تعاود الدفع الآن؛ تواصل مع الدعم وأرسل رقم الفاتورة: "
+                f"<code>{_html_escape(str(_invoice_ref))}</code>",
+                parse_mode='HTML',
+            )
+        else:
+            await safe_send(
+                context.bot, user_id,
+                "⚠️ استلمنا إشعار الدفع لكن تعذر التحقق منه حالياً. "
+                "لا تعاود الدفع؛ تواصل مع الدعم وأرسل تفاصيل العملية.",
+            )
         return
     if invoice is None or plan is None:
         try:
@@ -1931,7 +1962,42 @@ async def successful_payment(update, context):
             except Exception:
                 pass
         else:
-            await safe_send(context.bot, user_id, "⚠️ الدفع مستلم لكن التفعيل فشل.")
+            # A failed return can also mean the DB commit succeeded but its
+            # acknowledgement was lost. Confirm the invoice before reporting failure.
+            current_invoice = None
+            try:
+                current_invoice = await DB.get_invoice(invoice['number'])
+            except Exception:
+                logger.exception(
+                    "Could not confirm subscription payment state invoice=%s",
+                    invoice['number'],
+                )
+            if (current_invoice
+                    and current_invoice.get('status') == 'paid'
+                    and current_invoice.get('provider_payment_id') == payment_id):
+                await safe_send(
+                    context.bot, user_id,
+                    f"✅ تم تفعيل اشتراك {plan_name}!",
+                )
+            else:
+                try:
+                    await _notify_dev_log(
+                        context,
+                        "⚠️ subscription payment needs manual recovery "
+                        f"user={user_id} invoice={invoice['number']} "
+                        f"payment_id={payment_id} plan={plan['id']}",
+                    )
+                except Exception:
+                    logger.exception(
+                        "Could not notify developers about failed subscription activation"
+                    )
+                await safe_send(
+                    context.bot, user_id,
+                    "⚠️ استلمنا إشعار الدفع لكن تعذر تأكيد تفعيل الاشتراك. "
+                    "لا تعاود الدفع؛ تواصل مع الدعم وأرسل رقم الفاتورة: "
+                    f"<code>{_html_escape(str(invoice['number']))}</code>",
+                    parse_mode='HTML',
+                )
     elif data.get('type') == 'gift':
         try:
             code = await DB.mark_gift_invoice_paid_and_create_code(
