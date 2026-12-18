@@ -1374,6 +1374,29 @@ class SubscriptionMixin:
             logger.exception("payment notification claim failed")
             raise
 
+    async def renew_payment_notification_lease(
+        self, row_id: int, claim_token: str, lease_seconds: int = 120,
+    ) -> bool:
+        """Extend a still-live lease, fenced by its current claim token."""
+        now_dt = TimeUtils.utc_now()
+        now = (
+            now_dt if (USE_POSTGRES or USE_MYSQL)
+            else now_dt.strftime("%Y-%m-%d %H:%M:%S")
+        )
+        lease_dt = now_dt + timedelta(seconds=max(30, int(lease_seconds)))
+        lease_until = (
+            lease_dt if (USE_POSTGRES or USE_MYSQL)
+            else lease_dt.strftime("%Y-%m-%d %H:%M:%S")
+        )
+        sql = (
+            "UPDATE payment_notification_outbox SET locked_until = {} "
+            "WHERE id = {} AND claim_token = {} "
+            "AND status = 'processing' AND locked_until > {}"
+        ).format(_ph(1), _ph(2), _ph(3), _ph(4))
+        return await self.execute(
+            sql, (lease_until, row_id, claim_token, now)
+        ) == 1
+
     async def mark_payment_notification_sent(
         self, row_id: int, claim_token: str,
     ) -> bool:
