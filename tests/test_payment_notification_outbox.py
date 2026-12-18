@@ -59,8 +59,11 @@ class PaymentNotificationOutboxTests(unittest.TestCase):
 
     def test_cleanup_prunes_only_sent_notifications_older_than_90_days(self):
         self.assertIn(
-            "DELETE FROM payment_notification_outbox "
-            "WHERE status = 'sent' AND sent_at < ?",
+            '"DELETE FROM payment_notification_outbox "',
+            UTILS,
+        )
+        self.assertIn(
+            '"WHERE status = \'sent\' AND sent_at < ?"',
             UTILS,
         )
         db = sqlite3.connect(":memory:")
