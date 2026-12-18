@@ -575,8 +575,12 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "charset": "utf8mb4",
             "autocommit": True,
         }
-        db_a = self.database_module.Database()
-        db_b = self.database_module.Database()
+        # Database() is a process-wide singleton; bypass __new__ here so the
+        # race really uses independent per-instance locks and connection pools.
+        db_a = object.__new__(self.database_module.Database)
+        db_a.__init__()
+        db_b = object.__new__(self.database_module.Database)
+        db_b.__init__()
         db_a._pool = _ConnectionFactoryPool(connect_kwargs)
         db_b._pool = _ConnectionFactoryPool(connect_kwargs)
         db_a._initialized = True
