@@ -5015,10 +5015,12 @@ class MessageHandlers:
 
             if matched is None and not bwm_handled:
                 try:
-                    # Bound the retry too: a cache/DB stall must not hold the
-                    # entire message handler after the primary scan timed out.
+                    # Use the cache helper's non-strict mode for this retry:
+                    # if refreshing rules fails, it can still return the last
+                    # known cache instead of disabling moderation during a DB
+                    # outage. The timeout still bounds the message handler.
                     banned_words = await asyncio.wait_for(
-                        get_banned_words_cached(chat_id, raise_on_error=True),
+                        get_banned_words_cached(chat_id),
                         timeout=1.5,
                     )
                 except asyncio.TimeoutError:
