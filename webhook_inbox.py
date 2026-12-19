@@ -315,6 +315,61 @@ def _is_invoice_purchase_callback_update(payload: Any) -> bool:
     return isinstance(data, str) and data.startswith(("buy_sub_", "buy_gift:"))
 
 
+def _retry_alert_milestone(attempts: int) -> bool:
+    """Bound alert volume while making long-running retries visible."""
+    count = int(attempts)
+    return count in {5, 10, 25, 50} or (count >= 100 and count % 100 == 0)
+
+
+def _retry_alert_chat_ids() -> set:
+    """Resolve configured owner/developer recipients without requiring secrets."""
+    try:
+        from config import CONFIG
+        recipients = {int(CONFIG.PRIMARY_OWNER_ID)} if CONFIG.PRIMARY_OWNER_ID > 0 else set()
+        recipients.update(int(uid) for uid in CONFIG.DEVELOPER_IDS if int(uid) > 0)
+        return recipients
+    except Exception:
+        logger.exception("Could not load webhook retry alert recipients")
+        return set()
+
+
+async def _notify_retry_escalation(app: Any, update_id: int, attempts: int, error: Any, payload: Any) -> None:
+    """Notify configured developers at sparse milestones; never block retries."""
+    if not _retry_alert_milestone(attempts):
+        return
+    bot = getattr(app, "bot", None)
+    send_message = getattr(bot, "send_message", None)
+    recipients = _retry_alert_chat_ids()
+    if not callable(send_message) or not recipients:
+        logger.error(
+            "Webhook retry escalation has no Telegram alert route "
+            "(update_id=%s attempts=%s recipients=%s)",
+            update_id, attempts, len(recipients),
+        )
+        return
+    if _is_successful_payment_update(payload):
+        update_kind = "successful payment"
+    elif _is_invoice_purchase_callback_update(payload):
+        update_kind = "invoice purchase callback"
+    else:
+        update_kind = "webhook update"
+    error_text = str(error).replace("\\n", " ")[:300]
+    message = (
+        "⚠️ RelaxBo webhook update still failing and will retry automatically.\\n"
+        f"Update ID: {update_id}\\n"
+        f"Type: {update_kind}\\n"
+        f"Attempts: {attempts}\\n"
+        f"Last error: {error_text}"
+    )
+    for chat_id in sorted(recipients):
+        try:
+            await send_message(chat_id=chat_id, text=message)
+        except Exception:
+            logger.exception(
+                "Could not send webhook retry alert to developer chat_id=%s",
+                chat_id,
+            )
+
 class WebhookInboxWorker:
     """Single-task polling worker for durable Telegram webhook updates."""
 
@@ -474,7 +529,7 @@ class WebhookInboxWorker:
         except Exception as error:
             logger.exception("Webhook update %s failed", update_id)
             try:
-                await retry_update(
+                retry_scheduled = await retry_update(
                     self.db,
                     update_id,
                     claim["lock_token"],
@@ -494,6 +549,10 @@ class WebhookInboxWorker:
                     ),
                     delay_seconds=min(60.0, 2.0 ** max(0, claim["attempts"] - 1)),
                 )
+                if retry_scheduled:
+                    await _notify_retry_escalation(
+                        self.app, update_id, claim["attempts"], error, payload
+                    )
             except Exception:
                 logger.exception("Could not schedule retry for update_id=%s", update_id)
         finally:
