@@ -1215,7 +1215,74 @@ class SubscriptionMixin:
     async def create_invoice(
         self, user_id: int, plan_id: int, amount: int,
         currency: str = 'XTR', provider: str = 'xtr',
+        request_id: Optional[str] = None,
     ) -> str:
+        """Create an invoice once per durable request_id when supplied."""
+        created = (
+            TimeUtils.utc_now() if USE_POSTGRES else TimeUtils.sql_iso()
+        )
+
+        if request_id:
+            request_id = str(request_id).strip()
+            if not request_id or len(request_id) > 128:
+                raise ValueError("request_id must contain 1..128 characters")
+            try:
+                async with self.transaction() as conn:
+                    existing = await self._fetchone_with_conn(
+                        conn,
+                        "SELECT invoice_number FROM invoice_requests "
+                        f"WHERE request_id = {_ph(1)}",
+                        request_id,
+                    )
+                    if existing and existing.get("invoice_number"):
+                        return str(existing["invoice_number"])
+
+                    number = (
+                        f"INV-{TimeUtils.utc_now().strftime('%Y%m')}-"
+                        f"{secrets.token_urlsafe(12).upper()}"
+                    )
+                    sql_invoice = (
+                        "INSERT INTO invoices "
+                        "(number, user_id, plan_id, amount, currency, status, "
+                        "provider, created_at) VALUES ({})".format(_phs(8))
+                    )
+                    inserted = await self._execute_with_conn(
+                        conn, sql_invoice, number, user_id, plan_id, amount,
+                        currency, "pending", provider, created,
+                    )
+                    if inserted != 1:
+                        raise RuntimeError("Invoice insert did not create one row")
+
+                    sql_request = (
+                        "INSERT INTO invoice_requests "
+                        "(request_id, invoice_number, created_at) "
+                        "VALUES ({})".format(_phs(3))
+                    )
+                    await self._execute_with_conn(
+                        conn, sql_request, request_id, number, created,
+                    )
+                    return number
+            except Exception as e:
+                # A concurrent worker may have won the unique request_id race.
+                # The failed transaction is rolled back before this lookup.
+                try:
+                    existing = await self.fetchone(
+                        "SELECT invoice_number FROM invoice_requests "
+                        f"WHERE request_id = {_ph(1)}",
+                        (request_id,),
+                    )
+                    if existing and existing.get("invoice_number"):
+                        return str(existing["invoice_number"])
+                except Exception:
+                    logger.exception(
+                        "Could not recover invoice request id=%s", request_id
+                    )
+                logger.error(
+                    "create_invoice failed for request_id=%s: %s",
+                    request_id, e, exc_info=True,
+                )
+                return ""
+
         number = (
             f"INV-{TimeUtils.utc_now().strftime('%Y%m')}-"
             f"{secrets.token_urlsafe(12).upper()}"
@@ -1225,9 +1292,6 @@ class SubscriptionMixin:
             f"(number, user_id, plan_id, amount, currency, status, "
             f" provider, created_at) "
             "VALUES ({})".format(_phs(8))
-        )
-        created = (
-            TimeUtils.utc_now() if USE_POSTGRES else TimeUtils.sql_iso()
         )
         result = await self.execute(
             sql, (number, user_id, plan_id, amount, currency,
