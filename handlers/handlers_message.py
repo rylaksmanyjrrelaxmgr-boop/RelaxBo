@@ -3717,7 +3717,7 @@ except ImportError:
 _compiled_banned_patterns: "OrderedDict[str, re.Pattern]" = OrderedDict()
 _compiled_spaced_patterns: "OrderedDict[str, re.Pattern]" = OrderedDict()
 
-_WORD_SEP_CLASS = r'[\s\-_.|/*+=~^´`°•●○◦▪▫■□♦♢※]'
+_WORD_SEP_CLASS = r'[\s\-_.|/*+=~^´`°·،؛•●○◦▪▫■□♦♢※]'
 
 
 def _get_banned_pattern(banned_word: str) -> Optional[re.Pattern]:
@@ -3768,20 +3768,50 @@ def _contains_banned_word(text, banned_word) -> bool:
             return _bwm_contains(text, banned_word)
         normalized_text = _normalize_text(text).lower()
         normalized_word = _normalize_text(str(banned_word)).lower()
+        # Keep the legacy fallback's Arabic normalization aligned with the
+        # primary BWM matcher (hamza/alif variants, taa marbuta, yaa, and tatweel).
+        normalized_text = normalized_text.replace(_BWM_TATWEEL, '').translate(_BWM_UNIFY_TABLE)
+        normalized_word = normalized_word.replace(_BWM_TATWEEL, '').translate(_BWM_UNIFY_TABLE)
         if not normalized_word:
             return False
         pattern = _get_banned_pattern(normalized_word)
         if pattern is not None and pattern.search(normalized_text):
             return True
         if ANTIEVASION_COMPACT_WORDS and len(normalized_word) >= 3:
-            compact_text = re.sub(_WORD_SEP_CLASS, '', normalized_text)
+            # Keep compact matching aligned with the primary matcher: retain
+            # source positions so a hit inside a longer token is not blocked.
+            compact_parts = []
+            compact_map = []
+            for _ci, _ch in enumerate(normalized_text):
+                if re.fullmatch(_WORD_SEP_CLASS, _ch):
+                    continue
+                compact_parts.append(_ch)
+                compact_map.append(_ci)
+            compact_text = ''.join(compact_parts)
             compact_word = re.sub(_WORD_SEP_CLASS, '', normalized_word)
-            if compact_word and compact_word in compact_text:
-                return True
+            if compact_word and len(compact_word) >= 3:
+                idx = 0
+                while True:
+                    pos = compact_text.find(compact_word, idx)
+                    if pos < 0:
+                        break
+                    end = pos + len(compact_word)
+                    orig_start = compact_map[pos]
+                    orig_end = compact_map[end - 1] + 1
+                    left_ok = (
+                        orig_start == 0
+                        or not normalized_text[orig_start - 1].isalnum()
+                    )
+                    right_ok = (
+                        orig_end >= len(normalized_text)
+                        or not normalized_text[orig_end].isalnum()
+                    )
+                    if left_ok and right_ok:
+                        return True
+                    idx = pos + 1
             spaced_pattern = _get_spaced_banned_pattern(normalized_word)
-            if spaced_pattern is not None:
-                if spaced_pattern.search(normalized_text):
-                    return True
+            if spaced_pattern is not None and spaced_pattern.search(normalized_text):
+                return True
         return False
     except Exception:
         try:
@@ -3900,7 +3930,7 @@ async def _bwm_check_nonblocking(
     banned_words: Optional[List[str]] = None
     try:
         banned_words = await asyncio.wait_for(
-            get_banned_words_cached(chat_id),
+            get_banned_words_cached(chat_id, raise_on_error=True),
             timeout=1.5,
         )
     except asyncio.TimeoutError:
@@ -3916,8 +3946,10 @@ async def _bwm_check_nonblocking(
             type(e).__name__, str(e)[:100])
         return None
 
+    # An empty list is a successful check with no match. None is
+    # reserved for an unavailable/failed check so the caller can fall back.
     if not banned_words:
-        return None
+        return ""
 
     # Phase 2: substring matching في executor (سريع جداً)
     loop = asyncio.get_running_loop()
@@ -4005,9 +4037,11 @@ async def _bwm_check_nonblocking(
                             return bw
                         idx = pos + 1
 
-            return None
+            # Completed the full scan without a match.
+            return ""
         except Exception as e:
             logger.debug("BWM match error: %s", e)
+            # None means the scan did not complete reliably.
             return None
 
     try:
@@ -4964,9 +4998,12 @@ class MessageHandlers:
 
             if _HAS_BWM and BannedWordsManager is not None:
                 try:
-                    matched = await _bwm_check_nonblocking(
+                    bwm_result = await _bwm_check_nonblocking(
                         ctx.analysis_text, chat_id)
-                    bwm_handled = True
+                    # Empty string = completed scan/no match; None = failure
+                    # or timeout, so allow the legacy fallback to retry.
+                    bwm_handled = bwm_result is not None
+                    matched = bwm_result or None
                 except asyncio.CancelledError:
                     raise
                 except Exception as _e_bwm:
@@ -4978,7 +5015,19 @@ class MessageHandlers:
 
             if matched is None and not bwm_handled:
                 try:
-                    banned_words = await get_banned_words_cached(chat_id)
+                    # Use the cache helper's non-strict mode for this retry:
+                    # if refreshing rules fails, it can still return the last
+                    # known cache instead of disabling moderation during a DB
+                    # outage. The timeout still bounds the message handler.
+                    banned_words = await asyncio.wait_for(
+                        get_banned_words_cached(chat_id),
+                        timeout=1.5,
+                    )
+                except asyncio.TimeoutError:
+                    logger.warning(
+                        "BWM legacy fallback cache timeout | chat=%s",
+                        chat_id)
+                    banned_words = None
                 except Exception:
                     banned_words = None
                 if banned_words:
