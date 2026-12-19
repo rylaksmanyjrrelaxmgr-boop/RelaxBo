@@ -103,6 +103,7 @@ class WebhookInboxDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
         update_id = secrets.randbelow(8_000_000_000_000_000) + 1_000_000_000_000_000
         retry_id = update_id + 1
         payload = {"update_id": update_id, "message": {"text": "integration"}}
+        load_ids = []
         try:
             self.assertTrue(await webhook_inbox.enqueue_update(db, update_id, payload))
             self.assertFalse(await webhook_inbox.enqueue_update(db, update_id, payload))
@@ -215,6 +216,12 @@ class WebhookInboxDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     "DELETE FROM telegram_update_inbox WHERE update_id = ?",
                     retry_id,
                 )
+                for item_id in load_ids:
+                    await db._execute_with_conn(
+                        conn,
+                        "DELETE FROM telegram_update_inbox WHERE update_id = ?",
+                        item_id,
+                    )
 
     async def test_postgres_atomic_claim_and_lease_fencing(self):
         url = os.getenv("RELAXBO_TEST_DATABASE_URL")
