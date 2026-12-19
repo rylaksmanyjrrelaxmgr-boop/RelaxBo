@@ -1405,9 +1405,11 @@ class SubscriptionMixin:
             "UPDATE payment_notification_outbox SET status = 'sent', "
             "sent_at = {}, locked_until = NULL, claim_token = NULL, "
             "last_error = NULL WHERE id = {} AND claim_token = {} "
-            "AND status = 'processing'"
-        ).format(_ph(1), _ph(2), _ph(3))
-        return await self.execute(sql, (now, row_id, claim_token)) == 1
+            "AND status = 'processing' AND locked_until > {}"
+        ).format(_ph(1), _ph(2), _ph(3), _ph(4))
+        return await self.execute(
+            sql, (now, row_id, claim_token, now)
+        ) == 1
 
     async def retry_payment_notification(
         self, row_id: int, claim_token: str, attempt_number: int,
@@ -1416,7 +1418,12 @@ class SubscriptionMixin:
         attempt_number = max(1, int(attempt_number))
         dead = attempt_number >= max(1, int(max_attempts))
         delay = min(30 * (2 ** min(attempt_number - 1, 7)), 3600)
-        next_dt = TimeUtils.utc_now() + timedelta(seconds=delay)
+        now_dt = TimeUtils.utc_now()
+        now = (
+            now_dt if (USE_POSTGRES or USE_MYSQL)
+            else now_dt.strftime("%Y-%m-%d %H:%M:%S")
+        )
+        next_dt = now_dt + timedelta(seconds=delay)
         next_at = (
             next_dt if (USE_POSTGRES or USE_MYSQL)
             else next_dt.strftime("%Y-%m-%d %H:%M:%S")
@@ -1426,10 +1433,11 @@ class SubscriptionMixin:
             "UPDATE payment_notification_outbox SET "
             "attempts = attempts + 1, status = {}, next_attempt_at = {}, "
             "locked_until = NULL, claim_token = NULL, last_error = {} "
-            "WHERE id = {} AND claim_token = {} AND status = 'processing'"
-        ).format(_ph(1), _ph(2), _ph(3), _ph(4), _ph(5))
+            "WHERE id = {} AND claim_token = {} AND status = 'processing' "
+            "AND locked_until > {}"
+        ).format(_ph(1), _ph(2), _ph(3), _ph(4), _ph(5), _ph(6))
         changed = await self.execute(
-            sql, (status, next_at, str(error)[:1000], row_id, claim_token)
+            sql, (status, next_at, str(error)[:1000], row_id, claim_token, now)
         )
         if changed == 1 and dead:
             logger.critical(

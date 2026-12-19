@@ -12,6 +12,12 @@ permissions:
 
 jobs:
   syntax-and-docker:
+    # Safe placeholders satisfy config.py import-time validation in every
+    # integration-test step; no real Telegram credentials are used.
+    env:
+      BOT_TOKEN: "ci-test-token-not-for-authentication"
+      MAIN_ADMIN_ID: "1"
+      ENABLE_2FA: "false"
     runs-on: ubuntu-latest
     timeout-minutes: 60
     services:
