@@ -176,6 +176,7 @@ class WebhookInboxWorkerTests(unittest.IsolatedAsyncioTestCase):
             "UPDATE telegram_update_inbox SET attempts = 9 WHERE update_id = ?",
             (7009,),
         )
+        self.db.conn.commit()
         claim["attempts"] = 9
         claim["payload"] = json.dumps({
             "update_id": 7009,
