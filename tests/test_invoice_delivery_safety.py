@@ -208,6 +208,21 @@ class InvoiceDeliverySafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("INV-TEST-1" in message for message in edits))
         self.assertEqual(deleted, [])
 
+    async def test_subscription_plan_database_error_is_propagated_for_durable_retry(self):
+        class BrokenPlanDB(FakeDB):
+            async def fetchone(self, *_args):
+                raise RuntimeError("temporary database outage")
+
+        db, _bot, edits, _deleted, caught = await self._run_handler(
+            "_handle_buy_subscription", "buy_sub_30",
+            error=None, db=BrokenPlanDB(), expect_error=True,
+        )
+
+        self.assertIsInstance(caught, RuntimeError)
+        self.assertIn("Could not load subscription plan", str(caught))
+        self.assertEqual(db.invoice_create_calls, 0)
+        self.assertEqual(edits, [])
+
     async def test_successful_subscription_delivery_deletes_original_message(self):
         db, bot, edits, deleted, _ = await self._run_handler(
             "_handle_buy_subscription", "buy_sub_30", error=None
