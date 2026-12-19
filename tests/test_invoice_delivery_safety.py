@@ -124,7 +124,8 @@ class InvoiceDeliverySafetyTests(unittest.IsolatedAsyncioTestCase):
             raise AssertionError("Could not extract both invoice handler methods")
 
     async def _run_handler(
-        self, method_name, data, *, error, db=None, update_id=987654321
+        self, method_name, data, *, error, db=None, update_id=987654321,
+        expect_error=False,
     ):
         db = db or FakeDB()
         bot = FakeBot(error=error)
@@ -165,17 +166,27 @@ class InvoiceDeliverySafetyTests(unittest.IsolatedAsyncioTestCase):
         ast.fix_missing_locations(module)
         exec(compile(module, str(HANDLERS_PATH), "exec"), namespace)
 
-        await namespace[method_name](
-            FakeUpdate(update_id), FakeContext(bot), FakeQuery(),
-            12345, data, "ar"
-        )
-        return db, bot, edits, deleted
+        caught_error = None
+        try:
+            await namespace[method_name](
+                FakeUpdate(update_id), FakeContext(bot), FakeQuery(),
+                12345, data, "ar"
+            )
+        except Exception as exc:
+            caught_error = exc
+            if not expect_error:
+                raise
+        if expect_error and caught_error is None:
+            raise AssertionError("invoice delivery error was swallowed")
+        return db, bot, edits, deleted, caught_error
 
     async def test_subscription_remains_pending_if_telegram_accepted_but_response_was_lost(self):
-        db, bot, edits, deleted = await self._run_handler(
+        db, bot, edits, deleted, caught = await self._run_handler(
             "_handle_buy_subscription", "buy_sub_30",
             error=TimeoutError("response timed out after delivery"),
+            expect_error=True,
         )
+        self.assertIsInstance(caught, TimeoutError)
 
         self.assertEqual(len(bot.delivered_invoices), 1)
         self.assertEqual(db.invoice_status["INV-TEST-1"], "pending")
@@ -184,10 +195,12 @@ class InvoiceDeliverySafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(deleted, [])
 
     async def test_gift_remains_pending_if_telegram_accepted_but_response_was_lost(self):
-        db, bot, edits, deleted = await self._run_handler(
+        db, bot, edits, deleted, caught = await self._run_handler(
             "_handle_buy_gift", "buy_gift:22",
             error=TimeoutError("response timed out after delivery"),
+            expect_error=True,
         )
+        self.assertIsInstance(caught, TimeoutError)
 
         self.assertEqual(len(bot.delivered_invoices), 1)
         self.assertEqual(db.invoice_status["INV-TEST-1"], "pending")
@@ -196,7 +209,7 @@ class InvoiceDeliverySafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(deleted, [])
 
     async def test_successful_subscription_delivery_deletes_original_message(self):
-        db, bot, edits, deleted = await self._run_handler(
+        db, bot, edits, deleted, _ = await self._run_handler(
             "_handle_buy_subscription", "buy_sub_30", error=None
         )
 
@@ -218,12 +231,12 @@ class InvoiceDeliverySafetyTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_subscription_retry_reuses_invoice_after_ambiguous_delivery(self):
         db = FakeDB()
-        _, first_bot, first_edits, first_deleted = await self._run_handler(
+        _, first_bot, first_edits, first_deleted, _ = await self._run_handler(
             "_handle_buy_subscription", "buy_sub_30",
             error=TimeoutError("Telegram accepted request; response was lost"),
-            db=db, update_id=424242,
+            db=db, update_id=424242, expect_error=True,
         )
-        _, second_bot, second_edits, second_deleted = await self._run_handler(
+        _, second_bot, second_edits, second_deleted, _ = await self._run_handler(
             "_handle_buy_subscription", "buy_sub_30",
             error=None, db=db, update_id=424242,
         )
@@ -245,12 +258,12 @@ class InvoiceDeliverySafetyTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_gift_retry_reuses_invoice_after_ambiguous_delivery(self):
         db = FakeDB()
-        _, first_bot, _, _ = await self._run_handler(
+        _, first_bot, _, _, _ = await self._run_handler(
             "_handle_buy_gift", "buy_gift:22",
             error=TimeoutError("Telegram accepted request; response was lost"),
-            db=db, update_id=515151,
+            db=db, update_id=515151, expect_error=True,
         )
-        _, second_bot, _, second_deleted = await self._run_handler(
+        _, second_bot, _, second_deleted, _ = await self._run_handler(
             "_handle_buy_gift", "buy_gift:22",
             error=None, db=db, update_id=515151,
         )
