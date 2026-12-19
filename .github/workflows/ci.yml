@@ -42,7 +42,9 @@ jobs:
       - name: Install PostgreSQL integration-test driver
         run: python -m pip install asyncpg==0.29.0 aiosqlite==0.20.0
       - name: Install penalty resolution test dependencies
-        run: python -m pip install aiohttp==3.10.10 python-telegram-bot==22.8 cachetools==5.5.0 python-dotenv==1.0.1
+        run: |
+          python -m pip install aiohttp==3.10.10 python-telegram-bot==22.8 cachetools==5.5.0 python-dotenv==1.0.1
+          python -c "import telegram; print('python-telegram-bot', telegram.__version__)"
       - name: Compile all Python files
         run: python -m compileall -q .
       - name: Test Render build-time patches
