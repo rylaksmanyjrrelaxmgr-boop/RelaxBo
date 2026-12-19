@@ -167,6 +167,41 @@ class WebhookInboxStorageTests(unittest.IsolatedAsyncioTestCase):
             await webhook_inbox.enqueue_update(self.db, 404, [], now=1.0)
 
 
+    async def test_prune_removes_only_old_completed_rows(self):
+        await webhook_inbox.enqueue_update(
+            self.db, 606, {"update_id": 606}, now=1000.0
+        )
+        old_claim = await webhook_inbox.claim_next_update(
+            self.db, now=1001.0
+        )
+        await webhook_inbox.complete_update(
+            self.db, 606, old_claim["lock_token"], now=1002.0
+        )
+
+        await webhook_inbox.enqueue_update(
+            self.db, 607, {"update_id": 607}, now=1000.0
+        )
+        pending_claim = await webhook_inbox.claim_next_update(
+            self.db, now=1001.0
+        )
+        await webhook_inbox.retry_update(
+            self.db, 607, pending_claim["lock_token"], "keep pending",
+            attempts=1, max_attempts=3, delay_seconds=0, now=1002.0,
+        )
+
+        removed = await webhook_inbox.prune_completed_updates(
+            self.db, older_than_seconds=100, now=1200.0
+        )
+        self.assertEqual(removed, 1)
+        old_row = self.db.conn.execute(
+            "SELECT 1 FROM telegram_update_inbox WHERE update_id=606"
+        ).fetchone()
+        pending_row = self.db.conn.execute(
+            "SELECT status FROM telegram_update_inbox WHERE update_id=607"
+        ).fetchone()
+        self.assertIsNone(old_row)
+        self.assertEqual(pending_row["status"], "pending")
+
     async def test_lease_renewal_is_fenced_by_current_token(self):
         await webhook_inbox.enqueue_update(
             self.db, 505, {"update_id": 505}, now=5000.0
