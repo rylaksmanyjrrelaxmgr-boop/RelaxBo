@@ -188,6 +188,43 @@ class PaymentNotificationOutboxTests(unittest.TestCase):
         stale_claim_alert = asyncio.run(run_case(False))
         stale_claim_alert.assert_not_awaited()
 
+    def test_alert_exception_is_not_misreported_as_retry_schedule_failure(self):
+        async def run_case():
+            database = SimpleNamespace(
+                claim_payment_notification=mock.AsyncMock(
+                    side_effect=[
+                        {
+                            "id": 89,
+                            "claim_token": "claim-89",
+                            "user_id": 913,
+                            "message": "payment confirmed",
+                            "parse_mode": None,
+                            "attempts": 19,
+                        },
+                        None,
+                    ]
+                ),
+                retry_payment_notification=mock.AsyncMock(return_value=True),
+                mark_payment_notification_sent=mock.AsyncMock(return_value=True),
+            )
+            alert = mock.AsyncMock(side_effect=RuntimeError("config unavailable"))
+            sleep = mock.AsyncMock(side_effect=asyncio.CancelledError)
+            with mock.patch.object(outbox, "DB", database), \\
+                 mock.patch.object(outbox, "safe_send", mock.AsyncMock(return_value=None)), \\
+                 mock.patch.object(outbox, "_alert_payment_notification_dead_letter", alert), \\
+                 mock.patch.object(outbox.asyncio, "sleep", sleep), \\
+                 self.assertLogs(outbox.logger, level="ERROR") as captured:
+                with self.assertRaises(asyncio.CancelledError):
+                    await outbox.payment_notification_outbox_loop(mock.sentinel.bot)
+
+            database.retry_payment_notification.assert_awaited_once()
+            alert.assert_awaited_once()
+            logs = "\\n".join(captured.output)
+            self.assertIn("Could not alert operators for payment notification dead-letter", logs)
+            self.assertNotIn("Could not schedule payment notification retry", logs)
+
+        asyncio.run(run_case())
+
     def test_payment_handler_no_longer_sends_success_inline(self):
         start = BOT.index("async def successful_payment")
         end = BOT.index("async def keep_alive", start)
