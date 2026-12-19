@@ -101,6 +101,7 @@ class WebhookInboxDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def _exercise_backend(self, db, db_type):
         await webhook_inbox.ensure_webhook_inbox_table(db, db_type)
         update_id = secrets.randbelow(8_000_000_000_000_000) + 1_000_000_000_000_000
+        retry_id = update_id + 1
         payload = {"update_id": update_id, "message": {"text": "integration"}}
         try:
             self.assertTrue(await webhook_inbox.enqueue_update(db, update_id, payload))
@@ -133,12 +134,52 @@ class WebhookInboxDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 )
             )
             self.assertIsNone(await webhook_inbox.claim_next_update(db))
+
+            # Exercise retry scheduling and terminal parking on this backend.
+            self.assertTrue(
+                await webhook_inbox.enqueue_update(
+                    db, retry_id, {"update_id": retry_id, "message": {"text": "retry"}}
+                )
+            )
+            retry_first = await webhook_inbox.claim_next_update(db, lease_seconds=30)
+            self.assertIsNotNone(retry_first)
+            self.assertEqual(retry_first["update_id"], retry_id)
+            self.assertTrue(
+                await webhook_inbox.retry_update(
+                    db, retry_id, retry_first["lock_token"], "temporary failure",
+                    attempts=1, max_attempts=2, delay_seconds=10, now=1000.0,
+                )
+            )
+            self.assertIsNone(await webhook_inbox.claim_next_update(db, now=1009.0))
+            retry_second = await webhook_inbox.claim_next_update(db, now=1011.0)
+            self.assertIsNotNone(retry_second)
+            self.assertEqual(retry_second["attempts"], 2)
+            self.assertTrue(
+                await webhook_inbox.retry_update(
+                    db, retry_id, retry_second["lock_token"], "terminal failure",
+                    attempts=2, max_attempts=2, delay_seconds=10, now=1012.0,
+                )
+            )
+            self.assertIsNone(await webhook_inbox.claim_next_update(db, now=9999.0))
+            async with db.connection() as conn:
+                failed = await db._fetchone_with_conn(
+                    conn,
+                    "SELECT status, last_error FROM telegram_update_inbox WHERE update_id = ?",
+                    retry_id,
+                )
+            self.assertEqual(failed["status"], "failed")
+            self.assertEqual(failed["last_error"], "terminal failure")
         finally:
             async with db.transaction() as conn:
                 await db._execute_with_conn(
                     conn,
                     "DELETE FROM telegram_update_inbox WHERE update_id = ?",
                     update_id,
+                )
+                await db._execute_with_conn(
+                    conn,
+                    "DELETE FROM telegram_update_inbox WHERE update_id = ?",
+                    retry_id,
                 )
 
     async def test_postgres_atomic_claim_and_lease_fencing(self):
