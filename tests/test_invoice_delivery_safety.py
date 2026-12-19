@@ -219,7 +219,7 @@ class InvoiceDeliverySafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(deleted, [True])
 
     async def test_successful_gift_delivery_deletes_original_message(self):
-        db, bot, edits, deleted = await self._run_handler(
+        db, bot, edits, deleted, _ = await self._run_handler(
             "_handle_buy_gift", "buy_gift:22", error=None
         )
 
