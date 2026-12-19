@@ -1,0 +1,199 @@
+"""Tests for durable webhook worker processing outcomes."""
+import asyncio
+import json
+import unittest
+from types import SimpleNamespace
+
+import webhook_inbox
+from test_webhook_inbox_storage import _SQLiteDatabase
+
+
+class _PTBLikeApplication:
+    """Mimic PTB: route handler errors to error handlers and return normally."""
+
+    def __init__(self, *, fail=False):
+        self.bot = object()
+        self.fail = fail
+
+    async def process_update(self, update):
+        if self.fail:
+            # This is what the registered ErrorHandler does for PTB errors.
+            webhook_inbox.mark_current_update_failed(
+                update, RuntimeError("simulated handler failure")
+            )
+        # Deliberately do not raise: PTB process_update can return normally.
+
+
+class WebhookInboxWorkerTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.db = _SQLiteDatabase()
+        await webhook_inbox.ensure_webhook_inbox_table(self.db, "sqlite")
+
+    async def asyncTearDown(self):
+        self.db.close()
+
+    async def _claim(self, update_id):
+        payload = {"update_id": update_id, "message": {"text": "test"}}
+        await webhook_inbox.enqueue_update(
+            self.db, update_id, payload, now=1000.0
+        )
+        claim = await webhook_inbox.claim_next_update(
+            self.db, now=1001.0, lease_seconds=60
+        )
+        self.assertEqual(claim["update_id"], update_id)
+        return claim
+
+    async def test_ptb_error_handler_failure_is_retried_not_completed(self):
+        claim = await self._claim(7001)
+        app = _PTBLikeApplication(fail=True)
+        worker = webhook_inbox.WebhookInboxWorker(
+            app,
+            self.db,
+            "sqlite",
+            update_factory=lambda payload, bot: SimpleNamespace(
+                update_id=payload["update_id"]
+            ),
+        )
+
+        await worker._process_claim(claim)
+
+        row = self.db.conn.execute(
+            "SELECT status, attempts, last_error FROM telegram_update_inbox "
+            "WHERE update_id = ?",
+            (7001,),
+        ).fetchone()
+        self.assertEqual(row["status"], "pending")
+        self.assertEqual(row["attempts"], 1)
+        self.assertIn("simulated handler failure", row["last_error"])
+
+    async def test_successful_processing_is_completed(self):
+        claim = await self._claim(7002)
+        app = _PTBLikeApplication(fail=False)
+        worker = webhook_inbox.WebhookInboxWorker(
+            app,
+            self.db,
+            "sqlite",
+            update_factory=lambda payload, bot: SimpleNamespace(
+                update_id=payload["update_id"]
+            ),
+        )
+
+        await worker._process_claim(claim)
+
+        row = self.db.conn.execute(
+            "SELECT status, attempts FROM telegram_update_inbox "
+            "WHERE update_id = ?",
+            (7002,),
+        ).fetchone()
+        self.assertEqual(row["status"], "completed")
+        self.assertEqual(row["attempts"], 1)
+
+    async def test_failed_update_is_retried_then_completed_on_second_attempt(self):
+        claim = await self._claim(7004)
+        app = _PTBLikeApplication(fail=True)
+        worker = webhook_inbox.WebhookInboxWorker(
+            app,
+            self.db,
+            "sqlite",
+            update_factory=lambda payload, bot: SimpleNamespace(
+                update_id=payload["update_id"]
+            ),
+        )
+
+        await worker._process_claim(claim)
+        first_row = self.db.conn.execute(
+            "SELECT status, attempts FROM telegram_update_inbox "
+            "WHERE update_id = ?",
+            (7004,),
+        ).fetchone()
+        self.assertEqual(first_row["status"], "pending")
+        self.assertEqual(first_row["attempts"], 1)
+
+        # The worker schedules the first retry with a one-second backoff.
+        await asyncio.sleep(1.1)
+        retry_claim = await webhook_inbox.claim_next_update(self.db)
+        self.assertIsNotNone(retry_claim)
+        self.assertEqual(retry_claim["update_id"], 7004)
+        self.assertEqual(retry_claim["attempts"], 2)
+
+        app.fail = False
+        await worker._process_claim(retry_claim)
+        final_row = self.db.conn.execute(
+            "SELECT status, attempts, last_error FROM telegram_update_inbox "
+            "WHERE update_id = ?",
+            (7004,),
+        ).fetchone()
+        self.assertEqual(final_row["status"], "completed")
+        self.assertEqual(final_row["attempts"], 2)
+        self.assertIsNone(final_row["last_error"])
+
+    async def test_successful_payment_update_retries_beyond_normal_limit(self):
+        claim = await self._claim(7005)
+        claim["attempts"] = 8
+        claim["payload"] = json.dumps({
+            "update_id": 7005,
+            "message": {"successful_payment": {"invoice_payload": "test"}},
+        })
+        app = _PTBLikeApplication(fail=True)
+        worker = webhook_inbox.WebhookInboxWorker(
+            app,
+            self.db,
+            "sqlite",
+            update_factory=lambda payload, bot: SimpleNamespace(
+                update_id=payload["update_id"]
+            ),
+        )
+
+        await worker._process_claim(claim)
+
+        row = self.db.conn.execute(
+            "SELECT status, last_error FROM telegram_update_inbox "
+            "WHERE update_id = ?",
+            (7005,),
+        ).fetchone()
+        self.assertEqual(row["status"], "pending")
+        self.assertIn("simulated handler failure", row["last_error"])
+
+    async def test_successful_payment_payload_detection_is_strict(self):
+        self.assertTrue(webhook_inbox._is_successful_payment_update({
+            "update_id": 7006,
+            "message": {"successful_payment": {"total_amount": 10}},
+        }))
+        self.assertFalse(webhook_inbox._is_successful_payment_update({
+            "update_id": 7007,
+            "message": {"text": "ordinary update"},
+        }))
+        self.assertFalse(webhook_inbox._is_successful_payment_update({
+            "update_id": 7008,
+            "edited_message": {"successful_payment": {"total_amount": 10}},
+        }))
+
+    async def test_raised_processing_exception_is_retried(self):
+        claim = await self._claim(7003)
+
+        class RaisingApplication(_PTBLikeApplication):
+            async def process_update(self, update):
+                raise RuntimeError("process_update crashed")
+
+        worker = webhook_inbox.WebhookInboxWorker(
+            RaisingApplication(),
+            self.db,
+            "sqlite",
+            update_factory=lambda payload, bot: SimpleNamespace(
+                update_id=payload["update_id"]
+            ),
+        )
+
+        await worker._process_claim(claim)
+
+        row = self.db.conn.execute(
+            "SELECT status, last_error FROM telegram_update_inbox "
+            "WHERE update_id = ?",
+            (7003,),
+        ).fetchone()
+        self.assertEqual(row["status"], "pending")
+        self.assertIn("process_update crashed", row["last_error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

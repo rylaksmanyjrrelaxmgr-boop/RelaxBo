@@ -173,7 +173,7 @@ except Exception:
     _DB_ERRORS_AVAILABLE = False
 
 from config import CONFIG
-from database import DB, initialize_db, TimeUtils
+from database import DB, initialize_db, TimeUtils, DB_TYPE
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 🆕 v5.7.26 REMOVE-HOTFIX-PUBLISHED-TRUE:
@@ -868,7 +868,7 @@ async def _initialize_with_retry(
                 attempt, max_attempts, str(_e)[:120], delay,
             )
             try:
-                await app.bot.delete_webhook(drop_pending_updates=True)
+                await app.bot.delete_webhook()
             except Exception:
                 pass
         except _NetworkError as _e:
@@ -1838,6 +1838,29 @@ async def pre_checkout(update, context):
             except Exception:
                 pass
             return
+    # A durable short lease prevents two copies of the same invoice from
+    # being approved for payment concurrently. Telegram retries of the same
+    # pre-checkout query remain idempotent.
+    try:
+        checkout_claimed = await DB.claim_invoice_pre_checkout(
+            invoice["number"], query.id, ttl_seconds=600
+        )
+    except Exception:
+        logger.exception(
+            "pre_checkout: failed to claim invoice=%s",
+            invoice.get("number"),
+        )
+        checkout_claimed = False
+    if not checkout_claimed:
+        try:
+            await query.answer(
+                ok=False,
+                error_message="الفاتورة قيد الدفع بالفعل أو انتهت صلاحيتها. حاول بعد قليل.",
+            )
+        except Exception:
+            pass
+        return
+
     try:
         await query.answer(ok=True)
     except Exception:
@@ -1848,85 +1871,74 @@ async def successful_payment(update, context):
     payment = update.message.successful_payment
     invoice, plan, data, err = await _validate_invoice_for_payment(user_id, payment.invoice_payload)
     if err == "db_error":
-        # Telegram's successful-payment update is not a durable retry queue.
-        # Record enough context for support instead of promising automatic recovery.
-        _payment_id = (
-            getattr(payment, 'telegram_payment_charge_id', None)
-            or getattr(payment, 'provider_payment_charge_id', None)
+        # A successful charge must remain in the durable inbox until verified.
+        raise RuntimeError(
+            "Temporary database failure while verifying successful payment; "
+            "retry this durable Telegram update"
         )
-        _invoice_ref = None
-        try:
-            _payment_payload = json.loads(payment.invoice_payload)
-            if isinstance(_payment_payload, dict):
-                _invoice_ref = _payment_payload.get('invoice')
-        except Exception:
-            pass
-        try:
-            await _notify_dev_log(
-                context,
-                "⚠️ successful_payment DB verification failed "
-                f"user={user_id} invoice={_invoice_ref} payment_id={_payment_id}",
-            )
-        except Exception:
-            logger.exception("Could not notify developers about unverified payment")
-        if _invoice_ref:
-            await safe_send(
-                context.bot, user_id,
-                "⚠️ استلمنا إشعار الدفع لكن تعذر التحقق منه بسبب عطل مؤقت. "
-                "لا تعاود الدفع الآن؛ تواصل مع الدعم وأرسل رقم الفاتورة: "
-                f"<code>{_html_escape(str(_invoice_ref))}</code>",
-                parse_mode='HTML',
-            )
-        else:
-            await safe_send(
-                context.bot, user_id,
-                "⚠️ استلمنا إشعار الدفع لكن تعذر التحقق منه حالياً. "
-                "لا تعاود الدفع؛ تواصل مع الدعم وأرسل تفاصيل العملية.",
-            )
-        return
     if invoice is None or plan is None:
+        # A successful-payment update means Telegram has already charged the
+        # user. Do not complete it until the invoice and entitlement reconcile.
         try:
-            _pd = json.loads(payment.invoice_payload)
-            if _pd.get('invoice'):
-                _existing = await DB.get_invoice(_pd['invoice'])
-                if (_existing and _existing.get('user_id') == user_id
-                        and _existing.get('status') == 'paid'):
-                    if _pd.get('type') == 'gift':
-                        _gift_code = await DB.get_gift_code_for_invoice(
-                            _pd['invoice']
+            payment_payload = json.loads(payment.invoice_payload)
+        except (TypeError, ValueError):
+            payment_payload = {}
+        if isinstance(payment_payload, dict) and payment_payload.get("invoice"):
+            invoice_ref = payment_payload["invoice"]
+            try:
+                existing = await DB.get_invoice(invoice_ref)
+            except Exception as verify_error:
+                raise RuntimeError(
+                    "Database unavailable while reconciling successful payment"
+                ) from verify_error
+            if existing and existing.get("user_id") == user_id:
+                if existing.get("status") == "paid":
+                    payment_id = (
+                        getattr(payment, "telegram_payment_charge_id", None)
+                        or getattr(payment, "provider_payment_charge_id", None)
+                    )
+                    if (not payment_id
+                            or existing.get("provider_payment_id") != payment_id):
+                        raise RuntimeError(
+                            "Conflicting successful payment id for already-paid "
+                            f"invoice {invoice_ref}"
                         )
-                        if _gift_code:
-                            await safe_send(
-                                context.bot, user_id,
-                                "🎉 كود الهدية: "
-                                f"<code>{_html_escape(str(_gift_code))}</code>",
-                                parse_mode='HTML',
+                    if payment_payload.get("type") == "gift":
+                        try:
+                            gift_code = await DB.get_gift_code_for_invoice(
+                                invoice_ref
                             )
-                        else:
-                            await safe_send(
-                                context.bot, user_id,
-                                "⚠️ الفاتورة مدفوعة لكن لم يُعثر على كود الهدية. "
-                                "تواصل مع الدعم مع رقم الفاتورة: "
-                                f"<code>{_html_escape(str(_pd['invoice']))}</code>",
-                                parse_mode='HTML',
+                        except Exception as code_error:
+                            raise RuntimeError(
+                                "Database unavailable while recovering paid gift code"
+                            ) from code_error
+                        if not gift_code:
+                            raise RuntimeError(
+                                f"Paid gift invoice has no recoverable code: {invoice_ref}"
                             )
+                        await safe_send(
+                            context.bot, user_id,
+                            "🎉 كود الهدية: "
+                            f"<code>{_html_escape(str(gift_code))}</code>",
+                            parse_mode="HTML",
+                        )
                     else:
-                        await safe_send(context.bot, user_id, "✅ الفاتورة معالجة مسبقاً.")
+                        await safe_send(
+                            context.bot, user_id, "✅ الفاتورة معالجة مسبقاً."
+                        )
                     return
-        except Exception:
-            pass
-        await safe_send(context.bot, user_id, "❌ خطأ في معالجة الدفع.")
-        return
+        raise RuntimeError(
+            "Successful payment could not yet be reconciled "
+            f"(validation={err!r})"
+        )
     if not isinstance(data, dict):
-        await safe_send(context.bot, user_id, "❌ بيانات الدفع غير صالحة.")
-        return
+        raise RuntimeError("Successful payment payload is not a valid object")
     payment_id = (
         getattr(payment, 'telegram_payment_charge_id', None)
         or getattr(payment, 'provider_payment_charge_id', None)
     )
     if not payment_id:
-        await safe_send(context.bot, user_id, "❌ بيانات الدفع غير صالحة.")
-        return
+        raise RuntimeError("Successful payment has no Telegram payment identifier")
     # Revalidate the final successful-payment payload; pre_checkout alone is
     # not sufficient because the final update is the entitlement boundary.
     try:
@@ -1944,8 +1956,9 @@ async def successful_payment(update, context):
             user_id, invoice.get('number'), paid_currency,
             invoice_currency, paid_amount, invoice_amount,
         )
-        await safe_send(context.bot, user_id, "❌ بيانات الدفع لا تطابق الفاتورة.")
-        return
+        raise RuntimeError(
+            "Successful payment currency or amount does not match its invoice"
+        )
     plan_name = plan.get('name', 'الخطة')
     if data.get('type') == 'subscription':
         try:
@@ -1967,11 +1980,14 @@ async def successful_payment(update, context):
             current_invoice = None
             try:
                 current_invoice = await DB.get_invoice(invoice['number'])
-            except Exception:
+            except Exception as verify_error:
                 logger.exception(
                     "Could not confirm subscription payment state invoice=%s",
                     invoice['number'],
                 )
+                raise RuntimeError(
+                    "Database unavailable while confirming subscription payment"
+                ) from verify_error
             if (current_invoice
                     and current_invoice.get('status') == 'paid'
                     and current_invoice.get('provider_payment_id') == payment_id):
@@ -1980,23 +1996,10 @@ async def successful_payment(update, context):
                     f"✅ تم تفعيل اشتراك {plan_name}!",
                 )
             else:
-                try:
-                    await _notify_dev_log(
-                        context,
-                        "⚠️ subscription payment needs manual recovery "
-                        f"user={user_id} invoice={invoice['number']} "
-                        f"payment_id={payment_id} plan={plan['id']}",
-                    )
-                except Exception:
-                    logger.exception(
-                        "Could not notify developers about failed subscription activation"
-                    )
-                await safe_send(
-                    context.bot, user_id,
-                    "⚠️ استلمنا إشعار الدفع لكن تعذر تأكيد تفعيل الاشتراك. "
-                    "لا تعاود الدفع؛ تواصل مع الدعم وأرسل رقم الفاتورة: "
-                    f"<code>{_html_escape(str(invoice['number']))}</code>",
-                    parse_mode='HTML',
+                # Do not complete a paid update while entitlement is unconfirmed.
+                raise RuntimeError(
+                    "Subscription payment is not yet confirmed as applied "
+                    f"for invoice {invoice['number']}"
                 )
     elif data.get('type') == 'gift':
         try:
@@ -2023,16 +2026,28 @@ async def successful_payment(update, context):
             current = None
             try:
                 current = await DB.get_invoice(invoice['number'])
-            except Exception:
-                pass
+            except Exception as verify_error:
+                logger.exception(
+                    "Could not confirm gift payment state invoice=%s",
+                    invoice['number'],
+                )
+                raise RuntimeError(
+                    "Database unavailable while confirming gift payment"
+                ) from verify_error
             if current and current.get('status') == 'paid':
                 recovered_code = None
                 try:
                     recovered_code = await DB.get_gift_code_for_invoice(
                         invoice['number']
                     )
-                except Exception:
-                    pass
+                except Exception as code_error:
+                    logger.exception(
+                        "Could not recover gift code invoice=%s",
+                        invoice['number'],
+                    )
+                    raise RuntimeError(
+                        "Database unavailable while recovering paid gift code"
+                    ) from code_error
                 if recovered_code:
                     await safe_send(
                         context.bot, user_id,
@@ -2041,12 +2056,9 @@ async def successful_payment(update, context):
                         parse_mode='HTML',
                     )
                 else:
-                    await safe_send(
-                        context.bot, user_id,
-                        "⚠️ الفاتورة مدفوعة لكن لم يُعثر على كود الهدية. "
-                        "تواصل مع الدعم مع رقم الفاتورة: "
-                        f"<code>{_html_escape(str(invoice['number']))}</code>",
-                        parse_mode='HTML',
+                    raise RuntimeError(
+                        "Gift invoice is paid but its code is not yet recoverable "
+                        f"for invoice {invoice['number']}"
                     )
             else:
                 try:
@@ -2057,12 +2069,9 @@ async def successful_payment(update, context):
                     )
                 except Exception:
                     pass
-                await safe_send(
-                    context.bot, user_id,
-                    "⚠️ تعذر إكمال إنشاء كود الهدية. "
-                    "تواصل مع الدعم مع رقم الفاتورة: "
-                    f"<code>{_html_escape(str(invoice['number']))}</code>",
-                    parse_mode='HTML',
+                raise RuntimeError(
+                    "Gift payment is not yet confirmed as applied "
+                    f"for invoice {invoice['number']}"
                 )
 
 async def keep_alive():
@@ -3648,10 +3657,9 @@ async def main():
             webhook_url = f"https://{hostname}/{bot_token}"
             logger.info("🔗 Webhook: %s", _safe_url(webhook_url))
 
-            await app.bot.delete_webhook(drop_pending_updates=True)
+            await app.bot.delete_webhook()
             await app.bot.set_webhook(
                 url=webhook_url,
-                drop_pending_updates=True,
                 allowed_updates=ALLOWED_UPDATES,
                 secret_token=(getattr(CONFIG, "WEBHOOK_SECRET", "") or None),
             )
@@ -3674,6 +3682,9 @@ async def main():
 
             if _early_runner is not None:
                 _utils_module._telegram_app = app
+                await _utils_module.webhook_inbox.start_webhook_inbox_worker(
+                    app, DB, DB_TYPE
+                )
                 _boot_state["webhook_ready"] = True
                 logger.info(
                     "✅ Webhook route ACTIVE on early server :%d "
@@ -3684,6 +3695,9 @@ async def main():
                     "⚠️ early_runner غير متاح — فتح webhook عبر setup_webhook")
                 runner = await setup_webhook(app, port)
                 _utils_module._telegram_app = app
+                await _utils_module.webhook_inbox.start_webhook_inbox_worker(
+                    app, DB, DB_TYPE
+                )
                 _boot_state["webhook_ready"] = True
 
             await _run_post_init_hooks(app)
@@ -3733,7 +3747,6 @@ async def main():
                     raise RuntimeError("app.running=False")
                 _polling_state["running"] = True
                 await app.updater.start_polling(
-                    drop_pending_updates=True,
                     allowed_updates=ALLOWED_UPDATES,
                 )
                 logger.warning("⚠️ POLLING STARTED")
@@ -3754,6 +3767,14 @@ async def main():
                         pass
     finally:
         _set_health_ready(False)
+        # Stop accepting new webhook updates before draining the worker.
+        _utils_module._telegram_app = None
+        try:
+            await _utils_module.webhook_inbox.stop_webhook_inbox_worker(
+                timeout=10.0
+            )
+        except Exception:
+            logger.exception("Webhook inbox worker shutdown failed")
         try:
             await _shutdown_group_log()
         except Exception:

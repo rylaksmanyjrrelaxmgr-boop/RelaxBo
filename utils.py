@@ -95,6 +95,7 @@ import aiohttp.web as web
 
 from config import CONFIG, PATHS
 from database import DB
+import webhook_inbox
 from health_state import is_ready as _is_health_ready
 
 # v5.7.32 SQL_INJECTION_FIX: column/table name validation
@@ -4478,30 +4479,13 @@ _NON_RETRYABLE_WEBHOOK_ERRORS = frozenset({
 })
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# 🆕 v7.10.29 FIX-WEBHOOK-DEDUP: dedup + fire-and-forget
-# ═══════════════════════════════════════════════════════════════════════════
-# المشكلة: webhook_handler كان ينفّذ process_update() بشكل متزامن (await)
-# ثم يرد 200 بعد اكتماله. مع handler ثقيل (/audit_full = 30-60s):
-#   - Telegram يرى timeout (>60s) → يُعيد إرسال نفس update_id
-#   - webhook ينفّذ مرة أخرى → حلقة مفرغة → عدة تقارير + GIL blocked
-#
-# الحل: ثلاث طبقات دفاع
-#   1) _WEBHOOK_PROCESSED: OrderedDict[update_id, ts] مع TTL=180s
-#      → نفس update_id خلال 3 دقائق = DUPLICATE → 200 فوري
-#   2) _WEBHOOK_INFLIGHT: Dict[update_id, asyncio.Task]
-#      → نفس update_id قيد التنفيذ = BUSY → 200 فوري
-#   3) fire-and-forget: spawn asyncio.Task لـ process_update، رد 200 فوراً
-# ═══════════════════════════════════════════════════════════════════════════
-
-_WEBHOOK_PROCESSED: "OrderedDict[int, float]" = OrderedDict()
-_WEBHOOK_INFLIGHT: Dict[int, asyncio.Task] = {}
-_WEBHOOK_PROCESSED_MAX = 2000
-_WEBHOOK_PROCESSED_TTL = 180.0
-_webhook_lock = asyncio.Lock()
-
-
+# Durable webhook inbox:
+# - Persist the raw Telegram update before returning HTTP 200.
+# - A unique update_id makes Telegram retries idempotent.
+# - A background worker claims and processes committed rows.
+# - Handler failures are tracked by ErrorHandler and rescheduled for retry.
 async def webhook_handler(request):
+    """Persist Telegram updates before acknowledging them to Telegram."""
     expected_secret = getattr(CONFIG, 'WEBHOOK_SECRET', None)
     if expected_secret:
         received = request.headers.get(
@@ -4513,99 +4497,45 @@ async def webhook_handler(request):
     if _telegram_app is None or not hasattr(_telegram_app, 'bot'):
         logger.error("❌ Telegram app not initialized")
         return web.Response(status=503, text="Service Unavailable")
+    persistence_started = False
     try:
         raw_ct = request.content_type or ''
         ct = raw_ct.split(';')[0].strip().lower()
         if ct != 'application/json':
-            logger.warning(
-                "⚠️ Webhook non-JSON content: %r", raw_ct)
+            logger.warning("⚠️ Webhook non-JSON content: %r", raw_ct)
             return web.Response(status=400, text="Bad Request")
+
         data = await request.json()
+        if not isinstance(data, dict):
+            return web.Response(status=400, text="Bad Request")
         update_obj = Update.de_json(data, _telegram_app.bot)
         if update_obj is None:
             return web.Response(status=200, text="OK")
 
         update_id = getattr(update_obj, "update_id", None)
+        if isinstance(update_id, bool) or not isinstance(update_id, int):
+            logger.warning("Webhook update has no valid update_id")
+            return web.Response(status=400, text="Bad Request")
 
-        # 🆕 v7.10.29: DEDUP — نفس update_id شوهد مؤخراً؟
-        if update_id is not None:
-            now = time.monotonic()
-            async with _webhook_lock:
-                while (_WEBHOOK_PROCESSED
-                       and (now - next(iter(_WEBHOOK_PROCESSED.values())))
-                           > _WEBHOOK_PROCESSED_TTL):
-                    _WEBHOOK_PROCESSED.popitem(last=False)
-
-                prev_ts = _WEBHOOK_PROCESSED.get(update_id)
-                if prev_ts is not None and \
-                        (now - prev_ts) < _WEBHOOK_PROCESSED_TTL:
-                    logger.warning(
-                        "⚠️ WEBHOOK-DUP-SKIP: update_id=%s "
-                        "(شوهد قبل %.1fs — Telegram retry)",
-                        update_id, now - prev_ts,
-                    )
-                    return web.Response(status=200, text="OK")
-
-                _WEBHOOK_PROCESSED[update_id] = now
-                while len(_WEBHOOK_PROCESSED) > _WEBHOOK_PROCESSED_MAX:
-                    _WEBHOOK_PROCESSED.popitem(last=False)
-
-                existing = _WEBHOOK_INFLIGHT.get(update_id)
-                if existing is not None and not existing.done():
-                    logger.warning(
-                        "⚠️ WEBHOOK-IN-FLIGHT: update_id=%s "
-                        "(قيد التنفيذ — تجاهل)",
-                        update_id,
-                    )
-                    return web.Response(status=200, text="OK")
-
-        # 🆕 v7.10.29: FIRE-AND-FORGET — ارد 200 فوراً، عالج في الخلفية
-        async def _process_update_bg(u, uid):
-            try:
-                await _telegram_app.process_update(u)
-            except Exception as _e:
-                logger.error(
-                    "❌ process_update %s: %s",
-                    uid if uid is not None else "?",
-                    _e, exc_info=True,
-                )
-            finally:
-                if uid is not None:
-                    try:
-                        async with _webhook_lock:
-                            _WEBHOOK_INFLIGHT.pop(uid, None)
-                    except Exception:
-                        _WEBHOOK_INFLIGHT.pop(uid, None)
-
-        try:
-            task = asyncio.create_task(
-                _process_update_bg(update_obj, update_id),
-                name=f"wh-{update_id}" if update_id is not None else "wh-bg",
-            )
-            if update_id is not None:
-                async with _webhook_lock:
-                    _WEBHOOK_INFLIGHT[update_id] = task
-        except Exception as _spawn_e:
-            logger.error("❌ webhook spawn task: %s", _spawn_e)
-            try:
-                await _telegram_app.process_update(update_obj)
-            except Exception as _sync_e:
-                logger.error(
-                    "❌ webhook sync fallback: %s", _sync_e)
-
-        # ⚡ 200 فوراً — Telegram لن يُعيد الإرسال حتى لو الـ handler استغرق 10 دقائق
+        # Acknowledge only after the durable insert commits. Duplicate IDs are
+        # idempotent, including updates already completed or awaiting retry.
+        persistence_started = True
+        inserted = await webhook_inbox.enqueue_update(DB, update_id, data)
+        if not inserted:
+            logger.debug("Webhook duplicate safely acknowledged: %s", update_id)
         return web.Response(status=200, text="OK")
     except Exception as e:
         err_type = type(e).__name__.lower()
         err_msg = str(e)[:200]
-        if any(k in err_type for k in _NON_RETRYABLE_WEBHOOK_ERRORS):
+        if (not persistence_started
+                and any(k in err_type for k in _NON_RETRYABLE_WEBHOOK_ERRORS)):
             logger.warning(
-                "⚠️ Webhook non-retryable [%s]: %s",
-                err_type, err_msg)
+                "⚠️ Webhook non-retryable [%s]: %s", err_type, err_msg)
             return web.Response(status=200, text="OK")
         logger.error(
-            "❌ Webhook error [%s]: %s",
+            "❌ Webhook persistence error [%s]: %s",
             err_type, err_msg, exc_info=True)
+        # Telegram must retry if durable persistence did not succeed.
         return web.Response(status=500, text="Internal Error")
 
 
@@ -4647,6 +4577,12 @@ class ErrorHandler:
     @staticmethod
     async def handle_error(update: Update,
                            context: ContextTypes.DEFAULT_TYPE) -> None:
+        # PTB routes handler exceptions here and may then return normally from
+        # Application.process_update(); mark the current durable update first.
+        try:
+            webhook_inbox.mark_current_update_failed(update, context.error)
+        except Exception:
+            logger.exception("Could not mark webhook update handler failure")
         try:
             error_msg = str(context.error)
             try:

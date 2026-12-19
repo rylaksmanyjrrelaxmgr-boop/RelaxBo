@@ -1215,7 +1215,74 @@ class SubscriptionMixin:
     async def create_invoice(
         self, user_id: int, plan_id: int, amount: int,
         currency: str = 'XTR', provider: str = 'xtr',
+        request_id: Optional[str] = None,
     ) -> str:
+        """Create an invoice once per durable request_id when supplied."""
+        created = (
+            TimeUtils.utc_now() if USE_POSTGRES else TimeUtils.sql_iso()
+        )
+
+        if request_id:
+            request_id = str(request_id).strip()
+            if not request_id or len(request_id) > 128:
+                raise ValueError("request_id must contain 1..128 characters")
+            try:
+                async with self.transaction() as conn:
+                    existing = await self._fetchone_with_conn(
+                        conn,
+                        "SELECT invoice_number FROM invoice_requests "
+                        f"WHERE request_id = {_ph(1)}",
+                        request_id,
+                    )
+                    if existing and existing.get("invoice_number"):
+                        return str(existing["invoice_number"])
+
+                    number = (
+                        f"INV-{TimeUtils.utc_now().strftime('%Y%m')}-"
+                        f"{secrets.token_urlsafe(12).upper()}"
+                    )
+                    sql_invoice = (
+                        "INSERT INTO invoices "
+                        "(number, user_id, plan_id, amount, currency, status, "
+                        "provider, created_at) VALUES ({})".format(_phs(8))
+                    )
+                    inserted = await self._execute_with_conn(
+                        conn, sql_invoice, number, user_id, plan_id, amount,
+                        currency, "pending", provider, created,
+                    )
+                    if inserted != 1:
+                        raise RuntimeError("Invoice insert did not create one row")
+
+                    sql_request = (
+                        "INSERT INTO invoice_requests "
+                        "(request_id, invoice_number, created_at) "
+                        "VALUES ({})".format(_phs(3))
+                    )
+                    await self._execute_with_conn(
+                        conn, sql_request, request_id, number, created,
+                    )
+                    return number
+            except Exception as e:
+                # A concurrent worker may have won the unique request_id race.
+                # The failed transaction is rolled back before this lookup.
+                try:
+                    existing = await self.fetchone(
+                        "SELECT invoice_number FROM invoice_requests "
+                        f"WHERE request_id = {_ph(1)}",
+                        (request_id,),
+                    )
+                    if existing and existing.get("invoice_number"):
+                        return str(existing["invoice_number"])
+                except Exception:
+                    logger.exception(
+                        "Could not recover invoice request id=%s", request_id
+                    )
+                logger.error(
+                    "create_invoice failed for request_id=%s: %s",
+                    request_id, e, exc_info=True,
+                )
+                return ""
+
         number = (
             f"INV-{TimeUtils.utc_now().strftime('%Y%m')}-"
             f"{secrets.token_urlsafe(12).upper()}"
@@ -1226,14 +1293,88 @@ class SubscriptionMixin:
             f" provider, created_at) "
             "VALUES ({})".format(_phs(8))
         )
-        created = (
-            TimeUtils.utc_now() if USE_POSTGRES else TimeUtils.sql_iso()
-        )
         result = await self.execute(
             sql, (number, user_id, plan_id, amount, currency,
                   'pending', provider, created),
         )
         return number if result > 0 else ""
+
+    async def claim_invoice_pre_checkout(
+        self, invoice_number: str, query_id: str, ttl_seconds: int = 600,
+    ) -> bool:
+        """Allow one active Telegram pre-checkout per invoice.
+
+        Re-delivery of the same query id is idempotent. A different query may
+        claim the invoice only after the previous short checkout lease expires.
+        """
+        query_id = str(query_id or "").strip()
+        if not query_id or len(query_id) > 255:
+            return False
+        now = TimeUtils.utc_now()
+        cutoff = now - timedelta(seconds=max(60, int(ttl_seconds)))
+        claimed_at = now if USE_POSTGRES else TimeUtils.sql_iso()
+        expired_before = cutoff if USE_POSTGRES else cutoff.strftime("%Y-%m-%d %H:%M:%S")
+        try:
+            async with self.transaction() as conn:
+                lock_suffix = " FOR UPDATE" if (USE_POSTGRES or USE_MYSQL) else ""
+                invoice = await self._fetchone_with_conn(
+                    conn,
+                    "SELECT status FROM invoices WHERE number = {}".format(_ph(1))
+                    + lock_suffix,
+                    invoice_number,
+                )
+                if not invoice or invoice.get("status") != "pending":
+                    return False
+
+                existing = await self._fetchone_with_conn(
+                    conn,
+                    "SELECT query_id FROM invoice_checkout_claims "
+                    f"WHERE invoice_number = {_ph(1)}",
+                    invoice_number,
+                )
+                if existing:
+                    if str(existing.get("query_id")) == query_id:
+                        return True
+                    changed = await self._execute_with_conn(
+                        conn,
+                        "UPDATE invoice_checkout_claims SET query_id = {}, "
+                        "claimed_at = {} WHERE invoice_number = {} "
+                        "AND claimed_at <= {}".format(
+                            _ph(1), _ph(2), _ph(3), _ph(4)
+                        ),
+                        query_id, claimed_at, invoice_number, expired_before,
+                    )
+                    return changed == 1
+
+                await self._execute_with_conn(
+                    conn,
+                    "INSERT INTO invoice_checkout_claims "
+                    "(invoice_number, query_id, claimed_at) VALUES ({})"
+                    .format(_phs(3)),
+                    invoice_number, query_id, claimed_at,
+                )
+                return True
+        except Exception as e:
+            # Concurrent first claims may race on the invoice_number PK.
+            # Recover only when this exact Telegram query already owns it.
+            try:
+                existing = await self.fetchone(
+                    "SELECT query_id FROM invoice_checkout_claims "
+                    f"WHERE invoice_number = {_ph(1)}",
+                    (invoice_number,),
+                )
+                if existing and str(existing.get("query_id")) == query_id:
+                    return True
+            except Exception:
+                logger.exception(
+                    "Could not recover pre-checkout claim invoice=%s",
+                    invoice_number,
+                )
+            logger.warning(
+                "Could not claim pre-checkout invoice=%s query=%s: %s",
+                invoice_number, query_id, e,
+            )
+            return False
 
     async def mark_invoice_paid(
         self, invoice_number: str, payment_id: str
