@@ -81,7 +81,7 @@ class _MySQLInboxDB:
 
     async def _fetchone_with_conn(self, conn, query, *params):
         query = query.replace("?", "%s")
-        async with conn.cursor() as cursor:
+        async with conn.cursor(self.cursor_class) as cursor:
             await cursor.execute(query, params)
             row = await cursor.fetchone()
             return dict(row) if row else None
