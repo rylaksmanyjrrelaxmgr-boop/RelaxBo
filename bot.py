@@ -173,7 +173,7 @@ except Exception:
     _DB_ERRORS_AVAILABLE = False
 
 from config import CONFIG
-from database import DB, initialize_db, TimeUtils
+from database import DB, initialize_db, TimeUtils, DB_TYPE
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 🆕 v5.7.26 REMOVE-HOTFIX-PUBLISHED-TRUE:
@@ -3674,6 +3674,9 @@ async def main():
 
             if _early_runner is not None:
                 _utils_module._telegram_app = app
+                await _utils_module.webhook_inbox.start_webhook_inbox_worker(
+                    app, DB, DB_TYPE
+                )
                 _boot_state["webhook_ready"] = True
                 logger.info(
                     "✅ Webhook route ACTIVE on early server :%d "
@@ -3684,6 +3687,9 @@ async def main():
                     "⚠️ early_runner غير متاح — فتح webhook عبر setup_webhook")
                 runner = await setup_webhook(app, port)
                 _utils_module._telegram_app = app
+                await _utils_module.webhook_inbox.start_webhook_inbox_worker(
+                    app, DB, DB_TYPE
+                )
                 _boot_state["webhook_ready"] = True
 
             await _run_post_init_hooks(app)
@@ -3754,6 +3760,12 @@ async def main():
                         pass
     finally:
         _set_health_ready(False)
+        try:
+            await _utils_module.webhook_inbox.stop_webhook_inbox_worker(
+                timeout=10.0
+            )
+        except Exception:
+            logger.exception("Webhook inbox worker shutdown failed")
         try:
             await _shutdown_group_log()
         except Exception:
