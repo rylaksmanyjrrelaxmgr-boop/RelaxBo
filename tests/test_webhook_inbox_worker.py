@@ -127,6 +127,47 @@ class WebhookInboxWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(final_row["attempts"], 2)
         self.assertIsNone(final_row["last_error"])
 
+    async def test_successful_payment_update_retries_beyond_normal_limit(self):
+        claim = await self._claim(7005)
+        claim["attempts"] = 8
+        claim["payload"] = json.dumps({
+            "update_id": 7005,
+            "message": {"successful_payment": {"invoice_payload": "test"}},
+        })
+        app = _PTBLikeApplication(fail=True)
+        worker = webhook_inbox.WebhookInboxWorker(
+            app,
+            self.db,
+            "sqlite",
+            update_factory=lambda payload, bot: SimpleNamespace(
+                update_id=payload["update_id"]
+            ),
+        )
+
+        await worker._process_claim(claim)
+
+        row = self.db.conn.execute(
+            "SELECT status, last_error FROM telegram_update_inbox "
+            "WHERE update_id = ?",
+            (7005,),
+        ).fetchone()
+        self.assertEqual(row["status"], "pending")
+        self.assertIn("simulated handler failure", row["last_error"])
+
+    async def test_successful_payment_payload_detection_is_strict(self):
+        self.assertTrue(webhook_inbox._is_successful_payment_update({
+            "update_id": 7006,
+            "message": {"successful_payment": {"total_amount": 10}},
+        }))
+        self.assertFalse(webhook_inbox._is_successful_payment_update({
+            "update_id": 7007,
+            "message": {"text": "ordinary update"},
+        }))
+        self.assertFalse(webhook_inbox._is_successful_payment_update({
+            "update_id": 7008,
+            "edited_message": {"successful_payment": {"total_amount": 10}},
+        }))
+
     async def test_raised_processing_exception_is_retried(self):
         claim = await self._claim(7003)
 
