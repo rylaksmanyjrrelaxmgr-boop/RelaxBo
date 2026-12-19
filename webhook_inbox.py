@@ -228,6 +228,26 @@ async def retry_update(
     return changed == 1
 
 
+async def prune_completed_updates(
+    db: Any,
+    *,
+    older_than_seconds: float = 7 * 24 * 60 * 60,
+    now: Optional[float] = None,
+) -> int:
+    """Remove completed deduplication records older than the retention window."""
+    cutoff = (time.time() if now is None else float(now)) - max(
+        0.0, float(older_than_seconds)
+    )
+    async with db.transaction() as conn:
+        return await db._execute_with_conn(
+            conn,
+            f"DELETE FROM {TABLE_NAME} "
+            "WHERE status = 'completed' AND processed_at IS NOT NULL "
+            "AND processed_at < ?",
+            cutoff,
+        )
+
+
 async def renew_update_lease(
     db: Any,
     update_id: int,
@@ -293,6 +313,7 @@ class WebhookInboxWorker:
         self.update_factory = update_factory
         self._task = None
         self._stopping = False
+        self._last_cleanup_at = 0.0
 
     async def start(self) -> None:
         if self._task is not None and not self._task.done():
@@ -321,6 +342,10 @@ class WebhookInboxWorker:
     async def _run(self) -> None:
         while not self._stopping:
             try:
+                monotonic_now = time.monotonic()
+                if monotonic_now - self._last_cleanup_at >= 3600.0:
+                    await prune_completed_updates(self.db)
+                    self._last_cleanup_at = monotonic_now
                 claim = await claim_next_update(
                     self.db, lease_seconds=self.lease_seconds
                 )
