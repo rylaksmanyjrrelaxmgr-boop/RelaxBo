@@ -172,6 +172,37 @@ class WebhookInboxDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 )
             self.assertEqual(failed["status"], "failed")
             self.assertEqual(failed["last_error"], "terminal failure")
+
+            # Queue-load regression: multiple consumers drain a prefilled queue.
+            load_ids = [update_id + 100 + i for i in range(64)]
+            inserted = await asyncio.gather(*[
+                webhook_inbox.enqueue_update(
+                    db, item_id,
+                    {"update_id": item_id, "message": {"text": "load"}},
+                )
+                for item_id in load_ids
+            ])
+            self.assertTrue(all(inserted), "all load updates must be persisted")
+            claimed_ids = []
+            deadline = asyncio.get_running_loop().time() + 15.0
+
+            async def consume_load():
+                while len(claimed_ids) < len(load_ids):
+                    claim = await webhook_inbox.claim_next_update(
+                        db, lease_seconds=30
+                    )
+                    if claim is None:
+                        if asyncio.get_running_loop().time() >= deadline:
+                            raise AssertionError("queue did not drain under concurrent load")
+                        await asyncio.sleep(0.005)
+                        continue
+                    claimed_ids.append(claim["update_id"])
+                    self.assertTrue(await webhook_inbox.complete_update(
+                        db, claim["update_id"], claim["lock_token"]
+                    ))
+
+            await asyncio.gather(*(consume_load() for _ in range(8)))
+            self.assertEqual(sorted(claimed_ids), sorted(load_ids))
         finally:
             async with db.transaction() as conn:
                 await db._execute_with_conn(
