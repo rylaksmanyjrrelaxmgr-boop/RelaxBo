@@ -167,5 +167,29 @@ class WebhookInboxStorageTests(unittest.IsolatedAsyncioTestCase):
             await webhook_inbox.enqueue_update(self.db, 404, [], now=1.0)
 
 
+    async def test_lease_renewal_is_fenced_by_current_token(self):
+        await webhook_inbox.enqueue_update(
+            self.db, 505, {"update_id": 505}, now=5000.0
+        )
+        first = await webhook_inbox.claim_next_update(
+            self.db, now=5001.0, lease_seconds=5
+        )
+        self.assertTrue(
+            await webhook_inbox.renew_update_lease(
+                self.db, 505, first["lock_token"],
+                now=5004.0, lease_seconds=30,
+            )
+        )
+        self.assertIsNone(
+            await webhook_inbox.claim_next_update(self.db, now=5010.0)
+        )
+        self.assertFalse(
+            await webhook_inbox.renew_update_lease(
+                self.db, 505, "stale-token",
+                now=5011.0, lease_seconds=30,
+            )
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
