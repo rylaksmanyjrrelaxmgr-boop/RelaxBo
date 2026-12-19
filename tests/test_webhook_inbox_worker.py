@@ -1,4 +1,5 @@
 """Tests for durable webhook worker processing outcomes."""
+import asyncio
 import json
 import unittest
 from types import SimpleNamespace
