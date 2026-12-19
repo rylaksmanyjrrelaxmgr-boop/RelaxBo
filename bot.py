@@ -1871,42 +1871,11 @@ async def successful_payment(update, context):
     payment = update.message.successful_payment
     invoice, plan, data, err = await _validate_invoice_for_payment(user_id, payment.invoice_payload)
     if err == "db_error":
-        # Telegram's successful-payment update is not a durable retry queue.
-        # Record enough context for support instead of promising automatic recovery.
-        _payment_id = (
-            getattr(payment, 'telegram_payment_charge_id', None)
-            or getattr(payment, 'provider_payment_charge_id', None)
+        # A successful charge must remain in the durable inbox until verified.
+        raise RuntimeError(
+            "Temporary database failure while verifying successful payment; "
+            "retry this durable Telegram update"
         )
-        _invoice_ref = None
-        try:
-            _payment_payload = json.loads(payment.invoice_payload)
-            if isinstance(_payment_payload, dict):
-                _invoice_ref = _payment_payload.get('invoice')
-        except Exception:
-            pass
-        try:
-            await _notify_dev_log(
-                context,
-                "⚠️ successful_payment DB verification failed "
-                f"user={user_id} invoice={_invoice_ref} payment_id={_payment_id}",
-            )
-        except Exception:
-            logger.exception("Could not notify developers about unverified payment")
-        if _invoice_ref:
-            await safe_send(
-                context.bot, user_id,
-                "⚠️ استلمنا إشعار الدفع لكن تعذر التحقق منه بسبب عطل مؤقت. "
-                "لا تعاود الدفع الآن؛ تواصل مع الدعم وأرسل رقم الفاتورة: "
-                f"<code>{_html_escape(str(_invoice_ref))}</code>",
-                parse_mode='HTML',
-            )
-        else:
-            await safe_send(
-                context.bot, user_id,
-                "⚠️ استلمنا إشعار الدفع لكن تعذر التحقق منه حالياً. "
-                "لا تعاود الدفع؛ تواصل مع الدعم وأرسل تفاصيل العملية.",
-            )
-        return
     if invoice is None or plan is None:
         try:
             _pd = json.loads(payment.invoice_payload)
@@ -1990,11 +1959,14 @@ async def successful_payment(update, context):
             current_invoice = None
             try:
                 current_invoice = await DB.get_invoice(invoice['number'])
-            except Exception:
+            except Exception as verify_error:
                 logger.exception(
                     "Could not confirm subscription payment state invoice=%s",
                     invoice['number'],
                 )
+                raise RuntimeError(
+                    "Database unavailable while confirming subscription payment"
+                ) from verify_error
             if (current_invoice
                     and current_invoice.get('status') == 'paid'
                     and current_invoice.get('provider_payment_id') == payment_id):
@@ -2003,23 +1975,10 @@ async def successful_payment(update, context):
                     f"✅ تم تفعيل اشتراك {plan_name}!",
                 )
             else:
-                try:
-                    await _notify_dev_log(
-                        context,
-                        "⚠️ subscription payment needs manual recovery "
-                        f"user={user_id} invoice={invoice['number']} "
-                        f"payment_id={payment_id} plan={plan['id']}",
-                    )
-                except Exception:
-                    logger.exception(
-                        "Could not notify developers about failed subscription activation"
-                    )
-                await safe_send(
-                    context.bot, user_id,
-                    "⚠️ استلمنا إشعار الدفع لكن تعذر تأكيد تفعيل الاشتراك. "
-                    "لا تعاود الدفع؛ تواصل مع الدعم وأرسل رقم الفاتورة: "
-                    f"<code>{_html_escape(str(invoice['number']))}</code>",
-                    parse_mode='HTML',
+                # Do not complete a paid update while entitlement is unconfirmed.
+                raise RuntimeError(
+                    "Subscription payment is not yet confirmed as applied "
+                    f"for invoice {invoice['number']}"
                 )
     elif data.get('type') == 'gift':
         try:
@@ -2046,16 +2005,28 @@ async def successful_payment(update, context):
             current = None
             try:
                 current = await DB.get_invoice(invoice['number'])
-            except Exception:
-                pass
+            except Exception as verify_error:
+                logger.exception(
+                    "Could not confirm gift payment state invoice=%s",
+                    invoice['number'],
+                )
+                raise RuntimeError(
+                    "Database unavailable while confirming gift payment"
+                ) from verify_error
             if current and current.get('status') == 'paid':
                 recovered_code = None
                 try:
                     recovered_code = await DB.get_gift_code_for_invoice(
                         invoice['number']
                     )
-                except Exception:
-                    pass
+                except Exception as code_error:
+                    logger.exception(
+                        "Could not recover gift code invoice=%s",
+                        invoice['number'],
+                    )
+                    raise RuntimeError(
+                        "Database unavailable while recovering paid gift code"
+                    ) from code_error
                 if recovered_code:
                     await safe_send(
                         context.bot, user_id,
@@ -2064,12 +2035,9 @@ async def successful_payment(update, context):
                         parse_mode='HTML',
                     )
                 else:
-                    await safe_send(
-                        context.bot, user_id,
-                        "⚠️ الفاتورة مدفوعة لكن لم يُعثر على كود الهدية. "
-                        "تواصل مع الدعم مع رقم الفاتورة: "
-                        f"<code>{_html_escape(str(invoice['number']))}</code>",
-                        parse_mode='HTML',
+                    raise RuntimeError(
+                        "Gift invoice is paid but its code is not yet recoverable "
+                        f"for invoice {invoice['number']}"
                     )
             else:
                 try:
@@ -2080,12 +2048,9 @@ async def successful_payment(update, context):
                     )
                 except Exception:
                     pass
-                await safe_send(
-                    context.bot, user_id,
-                    "⚠️ تعذر إكمال إنشاء كود الهدية. "
-                    "تواصل مع الدعم مع رقم الفاتورة: "
-                    f"<code>{_html_escape(str(invoice['number']))}</code>",
-                    parse_mode='HTML',
+                raise RuntimeError(
+                    "Gift payment is not yet confirmed as applied "
+                    f"for invoice {invoice['number']}"
                 )
 
 async def keep_alive():
