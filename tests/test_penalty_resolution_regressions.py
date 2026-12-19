@@ -107,3 +107,52 @@ class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    async def test_real_banned_word_violation_uses_group_penalty_setting(self):
+        with patch.object(
+            database.DB, "VALID_VIOLATION_TYPES", {"banned_word"}, create=True
+        ), patch(
+            "handlers.handlers_message.DB.get_violation_penalty",
+            new=AsyncMock(return_value=None),
+        ):
+            result = await MessageHandlers._resolve_penalty(
+                -100123,
+                "banned_word",
+                {
+                    "violation_penalty": "warn",
+                    "auto_penalty": "ban",
+                    "violation_penalty_duration": 1200,
+                    "auto_mute_duration": 7200,
+                },
+            )
+
+        self.assertEqual(result, ("warn", 1200))
+
+    async def test_real_violation_none_does_not_fall_back_to_mute(self):
+        with patch.object(
+            database.DB, "VALID_VIOLATION_TYPES", {"banned_word"}, create=True
+        ), patch(
+            "handlers.handlers_message.DB.get_violation_penalty",
+            new=AsyncMock(return_value=None),
+        ):
+            result = await MessageHandlers._resolve_penalty(
+                -100123,
+                "banned_word",
+                {"violation_penalty": "none", "auto_penalty": "mute"},
+            )
+
+        self.assertEqual(result, (None, 0))
+
+    async def test_real_violation_uses_violation_duration_and_zero_is_permanent(self):
+        with patch.object(
+            database.DB, "VALID_VIOLATION_TYPES", {"banned_word"}, create=True
+        ):
+            duration = MessageHandlers._get_penalty_duration(
+                {
+                    "violation_penalty_duration": 0,
+                    "auto_mute_duration": 7200,
+                },
+                "banned_word",
+            )
+
+        self.assertEqual(duration, 0)
