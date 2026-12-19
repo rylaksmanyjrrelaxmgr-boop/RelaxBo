@@ -1877,48 +1877,68 @@ async def successful_payment(update, context):
             "retry this durable Telegram update"
         )
     if invoice is None or plan is None:
+        # A successful-payment update means Telegram has already charged the
+        # user. Do not complete it until the invoice and entitlement reconcile.
         try:
-            _pd = json.loads(payment.invoice_payload)
-            if _pd.get('invoice'):
-                _existing = await DB.get_invoice(_pd['invoice'])
-                if (_existing and _existing.get('user_id') == user_id
-                        and _existing.get('status') == 'paid'):
-                    if _pd.get('type') == 'gift':
-                        _gift_code = await DB.get_gift_code_for_invoice(
-                            _pd['invoice']
+            payment_payload = json.loads(payment.invoice_payload)
+        except (TypeError, ValueError):
+            payment_payload = {}
+        if isinstance(payment_payload, dict) and payment_payload.get("invoice"):
+            invoice_ref = payment_payload["invoice"]
+            try:
+                existing = await DB.get_invoice(invoice_ref)
+            except Exception as verify_error:
+                raise RuntimeError(
+                    "Database unavailable while reconciling successful payment"
+                ) from verify_error
+            if existing and existing.get("user_id") == user_id:
+                if existing.get("status") == "paid":
+                    payment_id = (
+                        getattr(payment, "telegram_payment_charge_id", None)
+                        or getattr(payment, "provider_payment_charge_id", None)
+                    )
+                    if (not payment_id
+                            or existing.get("provider_payment_id") != payment_id):
+                        raise RuntimeError(
+                            "Conflicting successful payment id for already-paid "
+                            f"invoice {invoice_ref}"
                         )
-                        if _gift_code:
-                            await safe_send(
-                                context.bot, user_id,
-                                "🎉 كود الهدية: "
-                                f"<code>{_html_escape(str(_gift_code))}</code>",
-                                parse_mode='HTML',
+                    if payment_payload.get("type") == "gift":
+                        try:
+                            gift_code = await DB.get_gift_code_for_invoice(
+                                invoice_ref
                             )
-                        else:
-                            await safe_send(
-                                context.bot, user_id,
-                                "⚠️ الفاتورة مدفوعة لكن لم يُعثر على كود الهدية. "
-                                "تواصل مع الدعم مع رقم الفاتورة: "
-                                f"<code>{_html_escape(str(_pd['invoice']))}</code>",
-                                parse_mode='HTML',
+                        except Exception as code_error:
+                            raise RuntimeError(
+                                "Database unavailable while recovering paid gift code"
+                            ) from code_error
+                        if not gift_code:
+                            raise RuntimeError(
+                                f"Paid gift invoice has no recoverable code: {invoice_ref}"
                             )
+                        await safe_send(
+                            context.bot, user_id,
+                            "🎉 كود الهدية: "
+                            f"<code>{_html_escape(str(gift_code))}</code>",
+                            parse_mode="HTML",
+                        )
                     else:
-                        await safe_send(context.bot, user_id, "✅ الفاتورة معالجة مسبقاً.")
+                        await safe_send(
+                            context.bot, user_id, "✅ الفاتورة معالجة مسبقاً."
+                        )
                     return
-        except Exception:
-            pass
-        await safe_send(context.bot, user_id, "❌ خطأ في معالجة الدفع.")
-        return
+        raise RuntimeError(
+            "Successful payment could not yet be reconciled "
+            f"(validation={err!r})"
+        )
     if not isinstance(data, dict):
-        await safe_send(context.bot, user_id, "❌ بيانات الدفع غير صالحة.")
-        return
+        raise RuntimeError("Successful payment payload is not a valid object")
     payment_id = (
         getattr(payment, 'telegram_payment_charge_id', None)
         or getattr(payment, 'provider_payment_charge_id', None)
     )
     if not payment_id:
-        await safe_send(context.bot, user_id, "❌ بيانات الدفع غير صالحة.")
-        return
+        raise RuntimeError("Successful payment has no Telegram payment identifier")
     # Revalidate the final successful-payment payload; pre_checkout alone is
     # not sufficient because the final update is the entitlement boundary.
     try:
@@ -1936,8 +1956,9 @@ async def successful_payment(update, context):
             user_id, invoice.get('number'), paid_currency,
             invoice_currency, paid_amount, invoice_amount,
         )
-        await safe_send(context.bot, user_id, "❌ بيانات الدفع لا تطابق الفاتورة.")
-        return
+        raise RuntimeError(
+            "Successful payment currency or amount does not match its invoice"
+        )
     plan_name = plan.get('name', 'الخطة')
     if data.get('type') == 'subscription':
         try:
