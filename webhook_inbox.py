@@ -304,6 +304,17 @@ def _is_successful_payment_update(payload: Any) -> bool:
     return isinstance(payment, dict) and bool(payment)
 
 
+def _is_invoice_purchase_callback_update(payload: Any) -> bool:
+    """Keep purchase callbacks retryable until invoice delivery is resolved."""
+    if not isinstance(payload, dict):
+        return False
+    callback = payload.get("callback_query")
+    if not isinstance(callback, dict):
+        return False
+    data = callback.get("data")
+    return isinstance(data, str) and data.startswith(("buy_sub_", "buy_gift:"))
+
+
 class WebhookInboxWorker:
     """Single-task polling worker for durable Telegram webhook updates."""
 
@@ -470,11 +481,15 @@ class WebhookInboxWorker:
                     error,
                     attempts=claim["attempts"],
                     # A successful-payment update represents money already
-                    # charged. Never park it as terminally failed: keep
-                    # retrying until database state confirms fulfillment.
+                    # charged. A purchase callback also owns a durable invoice
+                    # request: keep retrying it until Telegram delivery is
+                    # resolved, rather than requiring an operator to replay it.
                     max_attempts=(
                         None
-                        if _is_successful_payment_update(payload)
+                        if (
+                            _is_successful_payment_update(payload)
+                            or _is_invoice_purchase_callback_update(payload)
+                        )
                         else self.max_attempts
                     ),
                     delay_seconds=min(60.0, 2.0 ** max(0, claim["attempts"] - 1)),
