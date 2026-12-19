@@ -2526,10 +2526,15 @@ class CallbackHandlers:
                 "keeping status=pending to avoid rejecting a real payment",
                 invoice_number, e, exc_info=True,
             )
-            await safe_edit(query, f"❌ تعذر تأكيد إرسال الفاتورة. "
-                            f"إذا ظهرت لك الفاتورة فلا تدفع مرة أخرى؛ "
-                            f"تواصل مع الدعم برقمها: {invoice_number}",
-                            bot=context.bot)
+            await safe_edit(
+                query,
+                "⚠️ تعذر تأكيد إرسال الفاتورة؛ ستتم إعادة المحاولة تلقائياً "
+                f"باستخدام الفاتورة نفسها ({invoice_number}).",
+                bot=context.bot,
+            )
+            # Propagate to the durable webhook worker. It must not mark this
+            # callback complete while Telegram's delivery result is unknown.
+            raise
 
     @staticmethod
     async def _handle_buy_gift(update, context, query, user_id, data, lang):
@@ -2602,10 +2607,15 @@ class CallbackHandlers:
                 "keeping status=pending to avoid rejecting a real payment",
                 invoice_number, e, exc_info=True,
             )
-            await safe_edit(query, f"❌ تعذر تأكيد إرسال فاتورة الهدية. "
-                            f"إذا ظهرت لك الفاتورة فلا تدفع مرة أخرى؛ "
-                            f"تواصل مع الدعم برقمها: {invoice_number}",
-                            bot=context.bot)
+            await safe_edit(
+                query,
+                "⚠️ تعذر تأكيد إرسال فاتورة الهدية؛ ستتم إعادة المحاولة "
+                f"تلقائياً باستخدام الفاتورة نفسها ({invoice_number}).",
+                bot=context.bot,
+            )
+            # Keep the durable update pending so the worker retries this
+            # exact invoice instead of completing the callback prematurely.
+            raise
 
     @staticmethod
     async def _handle_group_delete(update, context, query, user_id,
