@@ -2479,7 +2479,7 @@ class CallbackHandlers:
                 f"tgcb:{user_id}:{source_chat_id}:{source_message_id}:{data}"
             )
         else:
-            request_id = f"telegram:{int(update.update_id)}"
+            request_id = f"telegram:{getattr(update, 'update_id', None) or getattr(query, 'id', None) or f'fallback:{user_id}:{data}'}"
         invoice_number = await DB.create_invoice(
             user_id, plan_id, price, request_id=request_id
         )
@@ -2556,7 +2556,7 @@ class CallbackHandlers:
                 f"tgcb:{user_id}:{source_chat_id}:{source_message_id}:{data}"
             )
         else:
-            request_id = f"telegram:{int(update.update_id)}"
+            request_id = f"telegram:{getattr(update, 'update_id', None) or getattr(query, 'id', None) or f'fallback:{user_id}:{data}'}"
         invoice_number = await DB.create_invoice(
             user_id, plan_id, price, request_id=request_id
         )
