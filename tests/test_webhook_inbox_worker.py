@@ -248,5 +248,59 @@ class WebhookInboxWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("process_update crashed", row["last_error"])
 
 
+    async def test_two_worker_instances_process_distinct_updates_concurrently(self):
+        # Exercise two real worker polling loops against one shared inbox.
+        started = asyncio.Event()
+        release = asyncio.Event()
+        active = 0
+        max_active = 0
+        processed = {}
+
+        class ConcurrentApplication(_PTBLikeApplication):
+            async def process_update(self, update):
+                nonlocal active, max_active
+                active += 1
+                max_active = max(max_active, active)
+                if active >= 2:
+                    started.set()
+                try:
+                    await asyncio.wait_for(release.wait(), timeout=3.0)
+                    processed[update.update_id] = processed.get(update.update_id, 0) + 1
+                finally:
+                    active -= 1
+
+        app = ConcurrentApplication()
+        update_factory = lambda payload, bot: SimpleNamespace(
+            update_id=payload["update_id"]
+        )
+        workers = [
+            webhook_inbox.WebhookInboxWorker(
+                app, self.db, "sqlite", poll_interval=0.1,
+                lease_seconds=30, update_factory=update_factory,
+            )
+            for _ in range(2)
+        ]
+        for update_id in (7010, 7011):
+            await webhook_inbox.enqueue_update(
+                self.db, update_id, {"update_id": update_id}, now=1000.0
+            )
+
+        try:
+            await asyncio.gather(*(worker.start() for worker in workers))
+            await asyncio.wait_for(started.wait(), timeout=3.0)
+            self.assertEqual(max_active, 2)
+        finally:
+            release.set()
+            await asyncio.gather(*(worker.stop() for worker in workers))
+
+        rows = self.db.conn.execute(
+            "SELECT update_id, status, attempts FROM telegram_update_inbox "
+            "WHERE update_id IN (7010, 7011) ORDER BY update_id"
+        ).fetchall()
+        self.assertEqual([row["status"] for row in rows], ["completed", "completed"])
+        self.assertEqual(sorted(processed), [7010, 7011])
+        self.assertEqual(processed, {7010: 1, 7011: 1})
+
+
 if __name__ == "__main__":
     unittest.main()
