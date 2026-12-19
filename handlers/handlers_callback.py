@@ -2471,11 +2471,39 @@ class CallbackHandlers:
         price = _coerce_int(plan_d.get('price'), 0)
         name = plan_d.get('name') or f"{days} days"
         description = plan_d.get('description') or name
-        request_id = f"telegram:{int(update.update_id)}"
+        source_message = getattr(query, "message", None)
+        source_chat_id = getattr(source_message, "chat_id", None)
+        source_message_id = getattr(source_message, "message_id", None)
+        if source_chat_id is not None and source_message_id is not None:
+            request_id = (
+                f"tgcb:{user_id}:{source_chat_id}:{source_message_id}:{data}"
+            )
+        else:
+            request_id = f"telegram:{int(update.update_id)}"
         invoice_number = await DB.create_invoice(
             user_id, plan_id, price, request_id=request_id
         )
         if not invoice_number:
+            await safe_edit(query,
+                await _trans('invoice_failed', lang, "❌"),
+                bot=context.bot); return
+        invoice_record = await DB.get_invoice(invoice_number)
+        if (not invoice_record
+                or invoice_record.get("user_id") != user_id
+                or invoice_record.get("plan_id") != plan_id):
+            await safe_edit(query,
+                await _trans('invoice_failed', lang, "❌"),
+                bot=context.bot); return
+        if invoice_record.get("status") != "pending":
+            await safe_edit(
+                query, "✅ تمت معالجة هذه الفاتورة مسبقاً.",
+                bot=context.bot,
+            )
+            return
+        # Replays must use the original amount stored with the invoice,
+        # not a possibly changed current plan price.
+        invoice_amount = _coerce_int(invoice_record.get("amount"), 0)
+        if invoice_amount <= 0:
             await safe_edit(query,
                 await _trans('invoice_failed', lang, "❌"),
                 bot=context.bot); return
@@ -2487,7 +2515,7 @@ class CallbackHandlers:
                                     'invoice': invoice_number,
                                     'type': 'subscription'}),
                 provider_token="", currency="XTR",
-                prices=[LabeledPrice(name, price)])
+                prices=[LabeledPrice(name, invoice_amount)])
             await safe_delete_message(query)
         except Exception as e:
             # The request may have reached Telegram even if the response was
@@ -2520,11 +2548,39 @@ class CallbackHandlers:
         price = _coerce_int(plan_d.get('price'), 0)
         name = plan_d.get('name') or 'Gift'
         description = plan_d.get('description') or "Gift code"
-        request_id = f"telegram:{int(update.update_id)}"
+        source_message = getattr(query, "message", None)
+        source_chat_id = getattr(source_message, "chat_id", None)
+        source_message_id = getattr(source_message, "message_id", None)
+        if source_chat_id is not None and source_message_id is not None:
+            request_id = (
+                f"tgcb:{user_id}:{source_chat_id}:{source_message_id}:{data}"
+            )
+        else:
+            request_id = f"telegram:{int(update.update_id)}"
         invoice_number = await DB.create_invoice(
             user_id, plan_id, price, request_id=request_id
         )
         if not invoice_number:
+            await safe_edit(query,
+                await _trans('invoice_failed', lang, "❌"),
+                bot=context.bot); return
+        invoice_record = await DB.get_invoice(invoice_number)
+        if (not invoice_record
+                or invoice_record.get("user_id") != user_id
+                or invoice_record.get("plan_id") != plan_id):
+            await safe_edit(query,
+                await _trans('invoice_failed', lang, "❌"),
+                bot=context.bot); return
+        if invoice_record.get("status") != "pending":
+            await safe_edit(
+                query, "✅ تمت معالجة هذه الفاتورة مسبقاً.",
+                bot=context.bot,
+            )
+            return
+        # Replays must use the original amount stored with the invoice,
+        # not a possibly changed current plan price.
+        invoice_amount = _coerce_int(invoice_record.get("amount"), 0)
+        if invoice_amount <= 0:
             await safe_edit(query,
                 await _trans('invoice_failed', lang, "❌"),
                 bot=context.bot); return
@@ -2536,7 +2592,7 @@ class CallbackHandlers:
                                     'invoice': invoice_number,
                                     'type': 'gift'}),
                 provider_token="", currency="XTR",
-                prices=[LabeledPrice(name, price)])
+                prices=[LabeledPrice(name, invoice_amount)])
             await safe_delete_message(query)
         except Exception as e:
             # Keep the same safety rule for gifts: a lost Telegram response
