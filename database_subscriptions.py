@@ -1299,6 +1299,83 @@ class SubscriptionMixin:
         )
         return number if result > 0 else ""
 
+    async def claim_invoice_pre_checkout(
+        self, invoice_number: str, query_id: str, ttl_seconds: int = 600,
+    ) -> bool:
+        """Allow one active Telegram pre-checkout per invoice.
+
+        Re-delivery of the same query id is idempotent. A different query may
+        claim the invoice only after the previous short checkout lease expires.
+        """
+        query_id = str(query_id or "").strip()
+        if not query_id or len(query_id) > 255:
+            return False
+        now = TimeUtils.utc_now()
+        cutoff = now - timedelta(seconds=max(60, int(ttl_seconds)))
+        claimed_at = now if USE_POSTGRES else TimeUtils.sql_iso()
+        expired_before = cutoff if USE_POSTGRES else cutoff.strftime("%Y-%m-%d %H:%M:%S")
+        try:
+            async with self.transaction() as conn:
+                lock_suffix = " FOR UPDATE" if (USE_POSTGRES or USE_MYSQL) else ""
+                invoice = await self._fetchone_with_conn(
+                    conn,
+                    "SELECT status FROM invoices WHERE number = {}".format(_ph(1))
+                    + lock_suffix,
+                    invoice_number,
+                )
+                if not invoice or invoice.get("status") != "pending":
+                    return False
+
+                existing = await self._fetchone_with_conn(
+                    conn,
+                    "SELECT query_id FROM invoice_checkout_claims "
+                    f"WHERE invoice_number = {_ph(1)}",
+                    invoice_number,
+                )
+                if existing:
+                    if str(existing.get("query_id")) == query_id:
+                        return True
+                    changed = await self._execute_with_conn(
+                        conn,
+                        "UPDATE invoice_checkout_claims SET query_id = {}, "
+                        "claimed_at = {} WHERE invoice_number = {} "
+                        "AND claimed_at <= {}".format(
+                            _ph(1), _ph(2), _ph(3), _ph(4)
+                        ),
+                        query_id, claimed_at, invoice_number, expired_before,
+                    )
+                    return changed == 1
+
+                await self._execute_with_conn(
+                    conn,
+                    "INSERT INTO invoice_checkout_claims "
+                    "(invoice_number, query_id, claimed_at) VALUES ({})"
+                    .format(_phs(3)),
+                    invoice_number, query_id, claimed_at,
+                )
+                return True
+        except Exception as e:
+            # Concurrent first claims may race on the invoice_number PK.
+            # Recover only when this exact Telegram query already owns it.
+            try:
+                existing = await self.fetchone(
+                    "SELECT query_id FROM invoice_checkout_claims "
+                    f"WHERE invoice_number = {_ph(1)}",
+                    (invoice_number,),
+                )
+                if existing and str(existing.get("query_id")) == query_id:
+                    return True
+            except Exception:
+                logger.exception(
+                    "Could not recover pre-checkout claim invoice=%s",
+                    invoice_number,
+                )
+            logger.warning(
+                "Could not claim pre-checkout invoice=%s query=%s: %s",
+                invoice_number, query_id, e,
+            )
+            return False
+
     async def mark_invoice_paid(
         self, invoice_number: str, payment_id: str
     ) -> bool:
