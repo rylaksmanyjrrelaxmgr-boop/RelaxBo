@@ -3,8 +3,10 @@
 """Durable delivery worker for payment confirmation notifications."""
 
 import asyncio
+import html
 import logging
 
+from config import CONFIG
 from database import DB
 from utils import safe_send
 
@@ -13,6 +15,59 @@ logger = logging.getLogger(__name__)
 _BATCH_SIZE = 10
 _IDLE_SLEEP_SECONDS = 5
 _MAX_ATTEMPTS = 20
+
+
+def _payment_notification_admin_ids():
+    """Return configured owner/developer IDs without duplicates."""
+    ids = set()
+    for value in (
+        getattr(CONFIG, "PRIMARY_OWNER_ID", 0),
+        *(getattr(CONFIG, "DEVELOPER_IDS", ()) or ()),
+    ):
+        try:
+            user_id = int(value or 0)
+        except (TypeError, ValueError):
+            continue
+        if user_id > 0:
+            ids.add(user_id)
+    return sorted(ids)
+
+
+async def _alert_payment_notification_dead_letter(
+    bot, row_id: int, user_id: int, attempt: int, error: str,
+) -> None:
+    """Notify configured operators once when a row permanently enters dead."""
+    admin_ids = _payment_notification_admin_ids()
+    if not admin_ids:
+        logger.critical(
+            "payment notification dead-letter has no configured alert recipients: row=%s",
+            row_id,
+        )
+        return
+
+    message = (
+        "🚨 <b>تعذّر تسليم إشعار دفع نهائياً</b>\n"
+        f"رقم السجل: <code>{row_id}</code>\n"
+        f"معرّف المستخدم: <code>{user_id}</code>\n"
+        f"عدد المحاولات: <code>{attempt}</code>\n"
+        f"الخطأ: <code>{html.escape(str(error)[:500])}</code>\n"
+        "يرجى مراجعة السجل ومعالجة الإشعار يدوياً عند الحاجة."
+    )
+    for admin_id in admin_ids:
+        try:
+            sent = await safe_send(bot, admin_id, message, parse_mode="HTML")
+            if sent is None:
+                logger.warning(
+                    "payment dead-letter alert was not delivered to admin=%s row=%s",
+                    admin_id, row_id,
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception(
+                "payment dead-letter alert failed admin=%s row=%s",
+                admin_id, row_id,
+            )
 
 
 async def payment_notification_outbox_loop(bot) -> None:
@@ -56,10 +111,14 @@ async def payment_notification_outbox_loop(bot) -> None:
             except Exception as exc:
                 attempt = int(item.get("attempts") or 0) + 1
                 try:
-                    await DB.retry_payment_notification(
+                    retry_scheduled = await DB.retry_payment_notification(
                         row_id, claim_token, attempt, str(exc),
                         max_attempts=_MAX_ATTEMPTS,
                     )
+                    if retry_scheduled and attempt >= _MAX_ATTEMPTS:
+                        await _alert_payment_notification_dead_letter(
+                            bot, row_id, user_id, attempt, str(exc),
+                        )
                 except asyncio.CancelledError:
                     raise
                 except Exception:
