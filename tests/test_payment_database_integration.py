@@ -18,9 +18,23 @@ class SQLiteSubscriptionHarness(SubscriptionMixin):
                 number TEXT PRIMARY KEY,
                 user_id INTEGER NOT NULL,
                 plan_id INTEGER NOT NULL,
+                amount INTEGER,
+                currency TEXT DEFAULT 'XTR',
                 status TEXT NOT NULL,
+                provider TEXT DEFAULT 'xtr',
                 provider_payment_id TEXT,
-                paid_at TEXT
+                paid_at TEXT,
+                created_at TEXT
+            );
+            CREATE TABLE invoice_requests (
+                request_id TEXT PRIMARY KEY,
+                invoice_number TEXT NOT NULL UNIQUE,
+                created_at TEXT
+            );
+            CREATE TABLE invoice_checkout_claims (
+                invoice_number TEXT PRIMARY KEY,
+                query_id TEXT NOT NULL,
+                claimed_at TEXT NOT NULL
             );
             CREATE TABLE gift_codes (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -109,6 +123,93 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.cache_patch.start()
         self.addCleanup(self.cache_patch.stop)
+
+    async def test_create_invoice_reuses_same_invoice_for_retried_request(self):
+        first = await self.db.create_invoice(
+            user_id=21, plan_id=3, amount=100,
+            request_id="telegram:90001",
+        )
+        second = await self.db.create_invoice(
+            user_id=21, plan_id=3, amount=100,
+            request_id="telegram:90001",
+        )
+
+        self.assertTrue(first)
+        self.assertEqual(second, first)
+        self.assertEqual(
+            self.db.conn.execute(
+                "SELECT COUNT(*) FROM invoices WHERE user_id=21"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            self.db.conn.execute(
+                "SELECT COUNT(*) FROM invoice_requests "
+                "WHERE request_id='telegram:90001'"
+            ).fetchone()[0],
+            1,
+        )
+
+    async def test_create_invoice_database_error_is_propagated_for_durable_retry(self):
+        class FailingInvoiceInsertDB(SQLiteSubscriptionHarness):
+            async def _execute_with_conn(self, conn, query, *params):
+                if query.startswith("INSERT INTO invoices"):
+                    raise RuntimeError("temporary invoice database outage")
+                return await super()._execute_with_conn(conn, query, *params)
+
+        db = FailingInvoiceInsertDB()
+        self.addCleanup(db.close)
+
+        with self.assertRaisesRegex(
+            RuntimeError, "temporary invoice database outage"
+        ):
+            await db.create_invoice(
+                user_id=22, plan_id=3, amount=100,
+                request_id="telegram:invoice-db-outage",
+            )
+
+        self.assertEqual(
+            db.conn.execute("SELECT COUNT(*) FROM invoices").fetchone()[0], 0
+        )
+        self.assertEqual(
+            db.conn.execute("SELECT COUNT(*) FROM invoice_requests").fetchone()[0], 0
+        )
+
+    async def test_pre_checkout_claim_is_idempotent_and_expires_automatically(self):
+        self.db.conn.execute(
+            """
+            INSERT INTO invoices(number, user_id, plan_id, status)
+            VALUES ('PRE-1', 31, 3, 'pending')
+            """
+        )
+        self.db.conn.commit()
+
+        self.assertTrue(
+            await self.db.claim_invoice_pre_checkout("PRE-1", "query-1")
+        )
+        self.assertTrue(
+            await self.db.claim_invoice_pre_checkout("PRE-1", "query-1")
+        )
+        self.assertFalse(
+            await self.db.claim_invoice_pre_checkout("PRE-1", "query-2")
+        )
+
+        self.db.conn.execute(
+            "UPDATE invoice_checkout_claims "
+            "SET claimed_at='2000-01-01 00:00:00' WHERE invoice_number='PRE-1'"
+        )
+        self.db.conn.commit()
+        self.assertTrue(
+            await self.db.claim_invoice_pre_checkout("PRE-1", "query-2")
+        )
+
+        self.db.conn.execute(
+            "UPDATE invoices SET status='paid' WHERE number='PRE-1'"
+        )
+        self.db.conn.commit()
+        self.assertFalse(
+            await self.db.claim_invoice_pre_checkout("PRE-1", "query-3")
+        )
 
     async def test_real_gift_method_claims_invoice_once_and_recovers_code(self):
         self.db.conn.execute(

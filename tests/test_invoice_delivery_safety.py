@@ -20,6 +20,9 @@ class FakeDB:
         self.invoice_status = {}
         self.cancel_attempts = []
         self.gift = gift
+        self.invoice_requests = {}
+        self.invoice_create_calls = 0
+        self.invoice_insert_calls = 0
 
     async def fetchone(self, *_args):
         return {
@@ -40,10 +43,28 @@ class FakeDB:
     async def get_plan_by_name(self, _name):
         return None
 
-    async def create_invoice(self, _user_id, _plan_id, _price):
+    async def create_invoice(self, _user_id, plan_id, price, request_id=None):
+        self.invoice_create_calls += 1
+        if request_id in self.invoice_requests:
+            return self.invoice_requests[request_id]
         number = "INV-TEST-1"
+        self.invoice_insert_calls += 1
         self.invoice_status[number] = "pending"
+        self.invoice_request_id = request_id
+        self.invoice_requests[request_id] = number
+        self.invoice_record = {
+            "number": number,
+            "user_id": _user_id,
+            "plan_id": plan_id,
+            "amount": price,
+            "status": "pending",
+        }
         return number
+
+    async def get_invoice(self, number):
+        if number != "INV-TEST-1":
+            return None
+        return {**self.invoice_record, "status": self.invoice_status.get(number)}
 
     async def execute(self, _query, params):
         self.cancel_attempts.append(params)
@@ -69,6 +90,11 @@ class FakeContext:
 
 class FakeQuery:
     pass
+
+
+class FakeUpdate:
+    def __init__(self, update_id):
+        self.update_id = update_id
 
 
 class InvoiceDeliverySafetyTests(unittest.IsolatedAsyncioTestCase):
@@ -97,8 +123,11 @@ class InvoiceDeliverySafetyTests(unittest.IsolatedAsyncioTestCase):
         if set(cls.methods) != {"_handle_buy_subscription", "_handle_buy_gift"}:
             raise AssertionError("Could not extract both invoice handler methods")
 
-    async def _run_handler(self, method_name, data, *, error):
-        db = FakeDB()
+    async def _run_handler(
+        self, method_name, data, *, error, db=None, update_id=987654321,
+        expect_error=False,
+    ):
+        db = db or FakeDB()
         bot = FakeBot(error=error)
         edits = []
         deleted = []
@@ -137,16 +166,27 @@ class InvoiceDeliverySafetyTests(unittest.IsolatedAsyncioTestCase):
         ast.fix_missing_locations(module)
         exec(compile(module, str(HANDLERS_PATH), "exec"), namespace)
 
-        await namespace[method_name](
-            None, FakeContext(bot), FakeQuery(), 12345, data, "ar"
-        )
-        return db, bot, edits, deleted
+        caught_error = None
+        try:
+            await namespace[method_name](
+                FakeUpdate(update_id), FakeContext(bot), FakeQuery(),
+                12345, data, "ar"
+            )
+        except Exception as exc:
+            caught_error = exc
+            if not expect_error:
+                raise
+        if expect_error and caught_error is None:
+            raise AssertionError("invoice delivery error was swallowed")
+        return db, bot, edits, deleted, caught_error
 
     async def test_subscription_remains_pending_if_telegram_accepted_but_response_was_lost(self):
-        db, bot, edits, deleted = await self._run_handler(
+        db, bot, edits, deleted, caught = await self._run_handler(
             "_handle_buy_subscription", "buy_sub_30",
             error=TimeoutError("response timed out after delivery"),
+            expect_error=True,
         )
+        self.assertIsInstance(caught, TimeoutError)
 
         self.assertEqual(len(bot.delivered_invoices), 1)
         self.assertEqual(db.invoice_status["INV-TEST-1"], "pending")
@@ -155,10 +195,12 @@ class InvoiceDeliverySafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(deleted, [])
 
     async def test_gift_remains_pending_if_telegram_accepted_but_response_was_lost(self):
-        db, bot, edits, deleted = await self._run_handler(
+        db, bot, edits, deleted, caught = await self._run_handler(
             "_handle_buy_gift", "buy_gift:22",
             error=TimeoutError("response timed out after delivery"),
+            expect_error=True,
         )
+        self.assertIsInstance(caught, TimeoutError)
 
         self.assertEqual(len(bot.delivered_invoices), 1)
         self.assertEqual(db.invoice_status["INV-TEST-1"], "pending")
@@ -166,8 +208,23 @@ class InvoiceDeliverySafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("INV-TEST-1" in message for message in edits))
         self.assertEqual(deleted, [])
 
+    async def test_subscription_plan_database_error_is_propagated_for_durable_retry(self):
+        class BrokenPlanDB(FakeDB):
+            async def fetchone(self, *_args):
+                raise RuntimeError("temporary database outage")
+
+        db, _bot, edits, _deleted, caught = await self._run_handler(
+            "_handle_buy_subscription", "buy_sub_30",
+            error=None, db=BrokenPlanDB(), expect_error=True,
+        )
+
+        self.assertIsInstance(caught, RuntimeError)
+        self.assertIn("Could not load subscription plan", str(caught))
+        self.assertEqual(db.invoice_create_calls, 0)
+        self.assertEqual(edits, [])
+
     async def test_successful_subscription_delivery_deletes_original_message(self):
-        db, bot, edits, deleted = await self._run_handler(
+        db, bot, edits, deleted, _ = await self._run_handler(
             "_handle_buy_subscription", "buy_sub_30", error=None
         )
 
@@ -177,7 +234,7 @@ class InvoiceDeliverySafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(deleted, [True])
 
     async def test_successful_gift_delivery_deletes_original_message(self):
-        db, bot, edits, deleted = await self._run_handler(
+        db, bot, edits, deleted, _ = await self._run_handler(
             "_handle_buy_gift", "buy_gift:22", error=None
         )
 
@@ -185,6 +242,56 @@ class InvoiceDeliverySafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(db.invoice_status["INV-TEST-1"], "pending")
         self.assertEqual(edits, [])
         self.assertEqual(deleted, [True])
+
+
+    async def test_subscription_retry_reuses_invoice_after_ambiguous_delivery(self):
+        db = FakeDB()
+        _, first_bot, first_edits, first_deleted, _ = await self._run_handler(
+            "_handle_buy_subscription", "buy_sub_30",
+            error=TimeoutError("Telegram accepted request; response was lost"),
+            db=db, update_id=424242, expect_error=True,
+        )
+        _, second_bot, second_edits, second_deleted, _ = await self._run_handler(
+            "_handle_buy_subscription", "buy_sub_30",
+            error=None, db=db, update_id=424242,
+        )
+
+        self.assertEqual(db.invoice_requests["telegram:424242"], "INV-TEST-1")
+        self.assertEqual(db.invoice_create_calls, 2)
+        self.assertEqual(db.invoice_insert_calls, 1)
+        self.assertEqual(first_bot.delivered_invoices[0]["payload"],
+                         second_bot.delivered_invoices[0]["payload"])
+        self.assertEqual(
+            json.loads(second_bot.delivered_invoices[0]["payload"])["invoice"],
+            "INV-TEST-1",
+        )
+        self.assertEqual(db.invoice_status["INV-TEST-1"], "pending")
+        self.assertTrue(any("INV-TEST-1" in m for m in first_edits))
+        self.assertEqual(first_deleted, [])
+        self.assertEqual(second_edits, [])
+        self.assertEqual(second_deleted, [True])
+
+    async def test_gift_retry_reuses_invoice_after_ambiguous_delivery(self):
+        db = FakeDB()
+        _, first_bot, _, _, _ = await self._run_handler(
+            "_handle_buy_gift", "buy_gift:22",
+            error=TimeoutError("Telegram accepted request; response was lost"),
+            db=db, update_id=515151, expect_error=True,
+        )
+        _, second_bot, _, second_deleted, _ = await self._run_handler(
+            "_handle_buy_gift", "buy_gift:22",
+            error=None, db=db, update_id=515151,
+        )
+
+        self.assertEqual(db.invoice_requests["telegram:515151"], "INV-TEST-1")
+        self.assertEqual(db.invoice_create_calls, 2)
+        self.assertEqual(first_bot.delivered_invoices[0]["payload"],
+                         second_bot.delivered_invoices[0]["payload"])
+        self.assertEqual(
+            json.loads(second_bot.delivered_invoices[0]["payload"])["invoice"],
+            "INV-TEST-1",
+        )
+        self.assertEqual(second_deleted, [True])
 
 
 if __name__ == "__main__":

@@ -75,6 +75,11 @@ jobs:
         env:
           RELAXBO_TEST_DATABASE_URL: postgresql://relaxbo_test:relaxbo_test_only@localhost:5432/relaxbo_test
         run: python -m unittest discover -s tests -p "test_pg_restore_live_integration.py" -v
+      - name: Test durable webhook inbox on PostgreSQL and MySQL
+        env:
+          RELAXBO_TEST_DATABASE_URL: postgresql://relaxbo_test:relaxbo_test_only@localhost:5432/relaxbo_test
+          RELAXBO_TEST_MYSQL_URL: mysql://relaxbo_test:relaxbo_test_only@127.0.0.1:3306/relaxbo_test
+        run: python -m unittest discover -s tests -p "test_webhook_inbox_db_integration.py" -v
       - name: Test atomic SQLite restore
         run: python -m unittest discover -s tests -p "test_sqlite_atomic_restore.py" -v
       - name: Test restore safety guards

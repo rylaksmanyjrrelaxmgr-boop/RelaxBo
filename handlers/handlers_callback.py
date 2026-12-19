@@ -2445,6 +2445,7 @@ class CallbackHandlers:
                 bot=context.bot); return
         
         plan_d = None
+        plan_lookup_error = None
         try:
             # FIX: إضافة AND price > 0 لتجاهل باقة "التجربة" المجانية
             plan = await DB.fetchone(
@@ -2452,7 +2453,10 @@ class CallbackHandlers:
                 "AND is_active = 1 AND is_gift = 0 AND price > 0 "
                 "ORDER BY id ASC LIMIT 1", (days,))
             plan_d = _row_to_dict(plan)
-        except Exception: plan_d = None
+        except Exception as exc:
+            # A database outage is not the same as a plan that does not exist.
+            # Preserve the error so a durable webhook retry can recover it.
+            plan_lookup_error = exc
 
         if not plan_d:
             plan_names = {1: "يوم", 7: "أسبوع", 30: "شهر",
@@ -2462,8 +2466,14 @@ class CallbackHandlers:
                 try:
                     plan = await DB.get_plan_by_name(plan_name)
                     plan_d = _row_to_dict(plan)
-                except Exception: plan_d = None
+                except Exception as exc:
+                    if plan_lookup_error is None:
+                        plan_lookup_error = exc
         if not plan_d:
+            if plan_lookup_error is not None:
+                raise RuntimeError(
+                    "Could not load subscription plan; retry purchase callback"
+                ) from plan_lookup_error
             await safe_edit(query,
                 await _trans('plan_not_found', lang, "❌"),
                 bot=context.bot); return
@@ -2471,8 +2481,39 @@ class CallbackHandlers:
         price = _coerce_int(plan_d.get('price'), 0)
         name = plan_d.get('name') or f"{days} days"
         description = plan_d.get('description') or name
-        invoice_number = await DB.create_invoice(user_id, plan_id, price)
+        source_message = getattr(query, "message", None)
+        source_chat_id = getattr(source_message, "chat_id", None)
+        source_message_id = getattr(source_message, "message_id", None)
+        if source_chat_id is not None and source_message_id is not None:
+            request_id = (
+                f"tgcb:{user_id}:{source_chat_id}:{source_message_id}:{data}"
+            )
+        else:
+            request_id = f"telegram:{getattr(update, 'update_id', None) or getattr(query, 'id', None) or f'fallback:{user_id}:{data}'}"
+        invoice_number = await DB.create_invoice(
+            user_id, plan_id, price, request_id=request_id
+        )
         if not invoice_number:
+            await safe_edit(query,
+                await _trans('invoice_failed', lang, "❌"),
+                bot=context.bot); return
+        invoice_record = await DB.get_invoice(invoice_number)
+        if (not invoice_record
+                or invoice_record.get("user_id") != user_id
+                or invoice_record.get("plan_id") != plan_id):
+            await safe_edit(query,
+                await _trans('invoice_failed', lang, "❌"),
+                bot=context.bot); return
+        if invoice_record.get("status") != "pending":
+            await safe_edit(
+                query, "✅ تمت معالجة هذه الفاتورة مسبقاً.",
+                bot=context.bot,
+            )
+            return
+        # Replays must use the original amount stored with the invoice,
+        # not a possibly changed current plan price.
+        invoice_amount = _coerce_int(invoice_record.get("amount"), 0)
+        if invoice_amount <= 0:
             await safe_edit(query,
                 await _trans('invoice_failed', lang, "❌"),
                 bot=context.bot); return
@@ -2484,7 +2525,7 @@ class CallbackHandlers:
                                     'invoice': invoice_number,
                                     'type': 'subscription'}),
                 provider_token="", currency="XTR",
-                prices=[LabeledPrice(name, price)])
+                prices=[LabeledPrice(name, invoice_amount)])
             await safe_delete_message(query)
         except Exception as e:
             # The request may have reached Telegram even if the response was
@@ -2495,10 +2536,15 @@ class CallbackHandlers:
                 "keeping status=pending to avoid rejecting a real payment",
                 invoice_number, e, exc_info=True,
             )
-            await safe_edit(query, f"❌ تعذر تأكيد إرسال الفاتورة. "
-                            f"إذا ظهرت لك الفاتورة فلا تدفع مرة أخرى؛ "
-                            f"تواصل مع الدعم برقمها: {invoice_number}",
-                            bot=context.bot)
+            await safe_edit(
+                query,
+                "⚠️ تعذر تأكيد إرسال الفاتورة؛ ستتم إعادة المحاولة تلقائياً "
+                f"باستخدام الفاتورة نفسها ({invoice_number}).",
+                bot=context.bot,
+            )
+            # Propagate to the durable webhook worker. It must not mark this
+            # callback complete while Telegram's delivery result is unknown.
+            raise
 
     @staticmethod
     async def _handle_buy_gift(update, context, query, user_id, data, lang):
@@ -2517,8 +2563,39 @@ class CallbackHandlers:
         price = _coerce_int(plan_d.get('price'), 0)
         name = plan_d.get('name') or 'Gift'
         description = plan_d.get('description') or "Gift code"
-        invoice_number = await DB.create_invoice(user_id, plan_id, price)
+        source_message = getattr(query, "message", None)
+        source_chat_id = getattr(source_message, "chat_id", None)
+        source_message_id = getattr(source_message, "message_id", None)
+        if source_chat_id is not None and source_message_id is not None:
+            request_id = (
+                f"tgcb:{user_id}:{source_chat_id}:{source_message_id}:{data}"
+            )
+        else:
+            request_id = f"telegram:{getattr(update, 'update_id', None) or getattr(query, 'id', None) or f'fallback:{user_id}:{data}'}"
+        invoice_number = await DB.create_invoice(
+            user_id, plan_id, price, request_id=request_id
+        )
         if not invoice_number:
+            await safe_edit(query,
+                await _trans('invoice_failed', lang, "❌"),
+                bot=context.bot); return
+        invoice_record = await DB.get_invoice(invoice_number)
+        if (not invoice_record
+                or invoice_record.get("user_id") != user_id
+                or invoice_record.get("plan_id") != plan_id):
+            await safe_edit(query,
+                await _trans('invoice_failed', lang, "❌"),
+                bot=context.bot); return
+        if invoice_record.get("status") != "pending":
+            await safe_edit(
+                query, "✅ تمت معالجة هذه الفاتورة مسبقاً.",
+                bot=context.bot,
+            )
+            return
+        # Replays must use the original amount stored with the invoice,
+        # not a possibly changed current plan price.
+        invoice_amount = _coerce_int(invoice_record.get("amount"), 0)
+        if invoice_amount <= 0:
             await safe_edit(query,
                 await _trans('invoice_failed', lang, "❌"),
                 bot=context.bot); return
@@ -2530,7 +2607,7 @@ class CallbackHandlers:
                                     'invoice': invoice_number,
                                     'type': 'gift'}),
                 provider_token="", currency="XTR",
-                prices=[LabeledPrice(name, price)])
+                prices=[LabeledPrice(name, invoice_amount)])
             await safe_delete_message(query)
         except Exception as e:
             # Keep the same safety rule for gifts: a lost Telegram response
@@ -2540,10 +2617,15 @@ class CallbackHandlers:
                 "keeping status=pending to avoid rejecting a real payment",
                 invoice_number, e, exc_info=True,
             )
-            await safe_edit(query, f"❌ تعذر تأكيد إرسال فاتورة الهدية. "
-                            f"إذا ظهرت لك الفاتورة فلا تدفع مرة أخرى؛ "
-                            f"تواصل مع الدعم برقمها: {invoice_number}",
-                            bot=context.bot)
+            await safe_edit(
+                query,
+                "⚠️ تعذر تأكيد إرسال فاتورة الهدية؛ ستتم إعادة المحاولة "
+                f"تلقائياً باستخدام الفاتورة نفسها ({invoice_number}).",
+                bot=context.bot,
+            )
+            # Keep the durable update pending so the worker retries this
+            # exact invoice instead of completing the callback prematurely.
+            raise
 
     @staticmethod
     async def _handle_group_delete(update, context, query, user_id,
