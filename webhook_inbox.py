@@ -353,7 +353,10 @@ class WebhookInboxWorker:
                     "Could not renew webhook lease for update_id=%s",
                     claim["update_id"],
                 )
-                continue
+                # We cannot prove ownership after a renewal failure. Stop this
+                # attempt; the durable row becomes claimable after lease expiry.
+                lost_lease.set()
+                return
             if not renewed:
                 logger.error(
                     "Webhook lease lost for update_id=%s",
