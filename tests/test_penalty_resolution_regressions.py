@@ -12,7 +12,10 @@ _handlers_package = types.ModuleType("handlers")
 _handlers_package.__path__ = [
     str(Path(__file__).resolve().parents[1] / "handlers")
 ]
-_previous_handlers_package = sys.modules.get("handlers")
+_previous_handlers_modules = {
+    name: module for name, module in sys.modules.items()
+    if name == "handlers" or name.startswith("handlers.")
+}
 sys.modules["handlers"] = _handlers_package
 try:
     from handlers.handlers_message import MessageHandlers
@@ -20,12 +23,13 @@ try:
     _handlers_message_module = sys.modules["handlers.handlers_message"]
     _callback_security_module = sys.modules["handlers.callback_security"]
 finally:
-    # Do not leak the lightweight package stub into the rest of unittest
-    # discovery; other test modules must see the real handlers package.
-    if _previous_handlers_package is None:
-        sys.modules.pop("handlers", None)
-    else:
-        sys.modules["handlers"] = _previous_handlers_package
+    # Restore every handlers module so this isolated import cannot affect
+    # other test modules during unittest discovery.
+    for name in list(sys.modules):
+        if name == "handlers" or name.startswith("handlers."):
+            if name not in _previous_handlers_modules:
+                sys.modules.pop(name, None)
+    sys.modules.update(_previous_handlers_modules)
 
 
 class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
