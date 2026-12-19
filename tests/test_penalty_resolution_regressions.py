@@ -19,6 +19,16 @@ from handlers.callback_security import _persist_security_setting
 
 
 class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        # Keep these tests focused on group/violation settings. The global
+        # duration override is a separate database-backed feature.
+        patcher = patch(
+            "handlers.handlers_message._get_penalty_duration_override",
+            new=AsyncMock(return_value=None),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     async def test_missing_specific_rule_is_not_replaced_by_auto_penalty(self):
         with patch.object(database.DB, "fetchone", new=AsyncMock(return_value=None)), patch.object(
             database.DB,
