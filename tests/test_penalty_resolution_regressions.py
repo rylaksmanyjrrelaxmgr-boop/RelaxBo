@@ -191,5 +191,58 @@ class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, ("warn", 300))
 
 
+    async def test_real_filter_and_media_callsites_use_group_violation_setting(self):
+        # These are the violation_type values passed by the active
+        # _delete_and_warn callsites (including _MEDIA_SETTINGS_MAP).
+        violation_types = (
+            "button_link", "forwarded", "spam_score", "poll_link",
+            "link", "at_channel", "tg_scheme", "email", "mention",
+            "banned_word", "video", "audio", "voice", "animation",
+            "document", "sticker", "photo", "video_note",
+        )
+        for violation_type in violation_types:
+            with self.subTest(violation_type=violation_type):
+                self.assertTrue(
+                    MessageHandlers._uses_violation_penalty_setting(
+                        violation_type
+                    )
+                )
+
+    async def test_special_and_nonregistered_callsites_keep_their_own_settings(self):
+        # These callsites have dedicated settings or intentionally use the
+        # legacy auto-penalty path; they must not be captured by the general
+        # violation_penalty setting.
+        violation_types = (
+            "flood", "antiflood", "night", "night_mode",
+            "delete_penalty", "warn_penalty", "postbot_pattern",
+            "postbot_forward", "max_len",
+        )
+        for violation_type in violation_types:
+            with self.subTest(violation_type=violation_type):
+                self.assertFalse(
+                    MessageHandlers._uses_violation_penalty_setting(
+                        violation_type
+                    )
+                )
+
+    async def test_button_link_uses_group_violation_penalty_not_auto_penalty(self):
+        with patch(
+            "handlers.handlers_message.DB.get_violation_penalty",
+            new=AsyncMock(return_value=None),
+        ):
+            result = await MessageHandlers._resolve_penalty(
+                -100123,
+                "button_link",
+                {
+                    "violation_penalty": "warn",
+                    "auto_penalty": "ban",
+                    "violation_penalty_duration": 600,
+                    "auto_mute_duration": 7200,
+                },
+            )
+
+        self.assertEqual(result, ("warn", 600))
+
+
 if __name__ == "__main__":
     unittest.main()
