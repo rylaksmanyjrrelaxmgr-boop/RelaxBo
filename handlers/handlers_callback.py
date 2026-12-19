@@ -2445,6 +2445,7 @@ class CallbackHandlers:
                 bot=context.bot); return
         
         plan_d = None
+        plan_lookup_error = None
         try:
             # FIX: إضافة AND price > 0 لتجاهل باقة "التجربة" المجانية
             plan = await DB.fetchone(
@@ -2452,7 +2453,10 @@ class CallbackHandlers:
                 "AND is_active = 1 AND is_gift = 0 AND price > 0 "
                 "ORDER BY id ASC LIMIT 1", (days,))
             plan_d = _row_to_dict(plan)
-        except Exception: plan_d = None
+        except Exception as exc:
+            # A database outage is not the same as a plan that does not exist.
+            # Preserve the error so a durable webhook retry can recover it.
+            plan_lookup_error = exc
 
         if not plan_d:
             plan_names = {1: "يوم", 7: "أسبوع", 30: "شهر",
@@ -2462,8 +2466,14 @@ class CallbackHandlers:
                 try:
                     plan = await DB.get_plan_by_name(plan_name)
                     plan_d = _row_to_dict(plan)
-                except Exception: plan_d = None
+                except Exception as exc:
+                    if plan_lookup_error is None:
+                        plan_lookup_error = exc
         if not plan_d:
+            if plan_lookup_error is not None:
+                raise RuntimeError(
+                    "Could not load subscription plan; retry purchase callback"
+                ) from plan_lookup_error
             await safe_edit(query,
                 await _trans('plan_not_found', lang, "❌"),
                 bot=context.bot); return
