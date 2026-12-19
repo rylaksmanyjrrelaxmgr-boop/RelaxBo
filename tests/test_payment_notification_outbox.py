@@ -2,7 +2,8 @@ import asyncio
 import sqlite3
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
+import sys
+from types import ModuleType, SimpleNamespace
 from unittest import mock
 
 import payment_notification_outbox as outbox
@@ -13,6 +14,12 @@ DATABASE = (ROOT / "database.py").read_text(encoding="utf-8")
 SUBSCRIPTIONS = (ROOT / "database_subscriptions.py").read_text(encoding="utf-8")
 BOT = (ROOT / "bot.py").read_text(encoding="utf-8")
 WORKER = (ROOT / "payment_notification_outbox.py").read_text(encoding="utf-8")
+
+
+def _config_module(config):
+    module = ModuleType("config")
+    module.CONFIG = config
+    return module
 
 
 class PaymentNotificationOutboxTests(unittest.TestCase):
@@ -73,7 +80,7 @@ class PaymentNotificationOutboxTests(unittest.TestCase):
             DEVELOPER_IDS=(202, "101", 303, 0, "invalid", -5),
         )
         safe_send = mock.AsyncMock(return_value=object())
-        with mock.patch.object(outbox, "CONFIG", config), \
+        with mock.patch.dict(sys.modules, {"config": _config_module(config)}), \
              mock.patch.object(outbox, "safe_send", safe_send):
             asyncio.run(
                 outbox._alert_payment_notification_dead_letter(
@@ -98,7 +105,7 @@ class PaymentNotificationOutboxTests(unittest.TestCase):
         safe_send = mock.AsyncMock(
             side_effect=[RuntimeError("blocked"), None, object()]
         )
-        with mock.patch.object(outbox, "CONFIG", config), \
+        with mock.patch.dict(sys.modules, {"config": _config_module(config)}), \
              mock.patch.object(outbox, "safe_send", safe_send):
             asyncio.run(
                 outbox._alert_payment_notification_dead_letter(
@@ -112,7 +119,7 @@ class PaymentNotificationOutboxTests(unittest.TestCase):
             DEVELOPER_IDS=(),
         )
         safe_send.reset_mock()
-        with mock.patch.object(outbox, "CONFIG", empty_config), \
+        with mock.patch.dict(sys.modules, {"config": _config_module(empty_config)}), \
              mock.patch.object(outbox, "safe_send", safe_send):
             asyncio.run(
                 outbox._alert_payment_notification_dead_letter(
