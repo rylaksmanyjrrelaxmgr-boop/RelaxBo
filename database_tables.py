@@ -4182,6 +4182,13 @@ async def create_tables_sqlite(conn, logger, TimeUtils):
             created_at TEXT
         )
     """)
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS invoice_checkout_claims (
+            invoice_number TEXT PRIMARY KEY,
+            query_id TEXT NOT NULL,
+            claimed_at TEXT NOT NULL
+        )
+    """)
     current = await _get_current_schema_version_sqlite(conn)
     if current >= CURRENT_SCHEMA_VERSION:
         _warn_if_schema_ahead(current, logger)
@@ -4894,6 +4901,13 @@ async def create_tables_postgres(
             request_id VARCHAR(128) PRIMARY KEY,
             invoice_number TEXT NOT NULL UNIQUE,
             created_at TIMESTAMP
+        )
+    """)
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS invoice_checkout_claims (
+            invoice_number VARCHAR(128) PRIMARY KEY,
+            query_id VARCHAR(255) NOT NULL,
+            claimed_at TIMESTAMP NOT NULL
         )
     """)
     # 🆕 v7.9.15 FIX-BROKEN-HYPERTABLES: إصلاح الجداول المشوّهة أولاً
@@ -5656,6 +5670,13 @@ async def create_tables_mysql(conn, logger, TimeUtils):
             request_id VARCHAR(128) PRIMARY KEY,
             invoice_number VARCHAR(50) NOT NULL UNIQUE,
             created_at DATETIME
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    """)
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS invoice_checkout_claims (
+            invoice_number VARCHAR(50) PRIMARY KEY,
+            query_id VARCHAR(255) NOT NULL,
+            claimed_at DATETIME NOT NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     """)
     current = await _get_current_schema_version_mysql(conn)
