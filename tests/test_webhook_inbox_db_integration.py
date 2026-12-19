@@ -141,7 +141,9 @@ class WebhookInboxDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     db, retry_id, {"update_id": retry_id, "message": {"text": "retry"}}
                 )
             )
-            retry_first = await webhook_inbox.claim_next_update(db, lease_seconds=30)
+            retry_first = await webhook_inbox.claim_next_update(
+                db, now=900.0, lease_seconds=30
+            )
             self.assertIsNotNone(retry_first)
             self.assertEqual(retry_first["update_id"], retry_id)
             self.assertTrue(
