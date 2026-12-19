@@ -5240,9 +5240,15 @@ class MessageHandlers:
         update, context, chat_id, user_id,
         violation_type, settings, is_anonymous=False,
     ):
+        _mod_total_t0 = time.monotonic()
         lang = await _ensure_lang(update, context)
         message = update.effective_message
         if message is None:
+            _mod_total_ms = (time.monotonic() - _mod_total_t0) * 1000
+            if _mod_total_ms >= 500:
+                logger.warning(
+                    "⏱️ MODERATION-ACTION total=%.0fms | violation=%s",
+                    _mod_total_ms, violation_type)
             return
         message_preview = None
         try:
@@ -5267,7 +5273,13 @@ class MessageHandlers:
         delete_ok = False
         delete_attempted = False
 
+        _mod_stage_t0 = time.monotonic()
         _can_delete = await _check_bot_can_delete(context.bot, chat_id)
+        _mod_stage_ms = (time.monotonic() - _mod_stage_t0) * 1000
+        if _mod_stage_ms >= 300:
+            logger.warning(
+                "⏱️ MODERATION-ACTION delete_permission=%.0fms | violation=%s",
+                _mod_stage_ms, violation_type)
 
         if not _can_delete:
             logger.warning(
@@ -5278,6 +5290,7 @@ class MessageHandlers:
             delete_attempted = False
         else:
             delete_attempted = True
+            _mod_stage_t0 = time.monotonic()
             try:
                 if message.message_id:
                     delete_ok = await _safe_delete_message(
@@ -5286,6 +5299,11 @@ class MessageHandlers:
             except Exception as e:
                 logger.error("delete exception: %s", e)
                 delete_ok = False
+            _mod_stage_ms = (time.monotonic() - _mod_stage_t0) * 1000
+            if _mod_stage_ms >= 300:
+                logger.warning(
+                    "⏱️ MODERATION-ACTION delete_api=%.0fms | violation=%s",
+                    _mod_stage_ms, violation_type)
 
         if delete_attempted and not delete_ok:
             logger.error(
@@ -5377,8 +5395,16 @@ class MessageHandlers:
             except Exception as e:
                 logger.debug("forward notify spawn: %s", e)
         if is_anonymous:
+            _mod_stage_t0 = time.monotonic()
             await MessageHandlers._send_anonymous_warning(
                 context, chat_id, violation_type, lang)
+            _mod_stage_ms = (time.monotonic() - _mod_stage_t0) * 1000
+            _mod_total_ms = (time.monotonic() - _mod_total_t0) * 1000
+            if _mod_stage_ms >= 300 or _mod_total_ms >= 500:
+                logger.warning(
+                    "⏱️ MODERATION-ACTION anonymous_warning=%.0fms "
+                    "total=%.0fms | violation=%s",
+                    _mod_stage_ms, _mod_total_ms, violation_type)
             return
         eff_user = update.effective_user
         first_name = (
@@ -5387,6 +5413,7 @@ class MessageHandlers:
 
         # 🆕 v5.7.50 FIX-VIOLATION-COUNT: اجلب violation_count من DB
         # قبل _warn_branch و _penalty_branch. كان مفقوداً → NameError.
+        _mod_stage_t0 = time.monotonic()
         try:
             violation_count = await DB.increment_violation_count(
                 user_id, chat_id)
@@ -5396,16 +5423,29 @@ class MessageHandlers:
             logger.warning(
                 "⚠️ increment_violation_count failed: %s", _vc_err)
             violation_count = 1
+        finally:
+            _mod_stage_ms = (time.monotonic() - _mod_stage_t0) * 1000
+            if _mod_stage_ms >= 300:
+                logger.warning(
+                    "⏱️ MODERATION-ACTION violation_count_db=%.0fms "
+                    "| violation=%s", _mod_stage_ms, violation_type)
 
         # 🆕 v5.7.82 FIX: اجلب penalty_type و duration_seconds من DB
         # _resolve_penalty() لم يكن مستدعىً → penalty_type غير معرَّف
         # → NameError في _penalty_branch → العقوبة لا تُطبَّق أبداً
+        _mod_stage_t0 = time.monotonic()
         try:
             penalty_type, duration_seconds = await MessageHandlers._resolve_penalty(
                 chat_id, violation_type, settings)
         except Exception as _rp_err:
             logger.warning("⚠️ _resolve_penalty failed: %s", _rp_err)
             penalty_type, duration_seconds = None, 0
+        finally:
+            _mod_stage_ms = (time.monotonic() - _mod_stage_t0) * 1000
+            if _mod_stage_ms >= 300:
+                logger.warning(
+                    "⏱️ MODERATION-ACTION penalty_lookup=%.0fms "
+                    "| violation=%s", _mod_stage_ms, violation_type)
 
         # ═════════════════════════════════════════════════════════════
         # 🆕 v5.7.31 PERF-WARN-PARALLEL:
@@ -5514,6 +5554,7 @@ class MessageHandlers:
             except Exception as _pe:
                 logger.debug("penalty_branch: %s", _pe)
 
+        _mod_stage_t0 = time.monotonic()
         try:
             await asyncio.gather(
                 _warn_branch(),
@@ -5531,6 +5572,14 @@ class MessageHandlers:
                     violation_count)
             except Exception:
                 pass
+        finally:
+            _mod_stage_ms = (time.monotonic() - _mod_stage_t0) * 1000
+            _mod_total_ms = (time.monotonic() - _mod_total_t0) * 1000
+            if _mod_stage_ms >= 300 or _mod_total_ms >= 500:
+                logger.warning(
+                    "⏱️ MODERATION-ACTION warning_and_penalty=%.0fms "
+                    "total=%.0fms | violation=%s",
+                    _mod_stage_ms, _mod_total_ms, violation_type)
 
     @staticmethod
     async def _process_auto_reply(
