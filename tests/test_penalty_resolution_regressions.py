@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, patch
 
 import database
 from handlers.handlers_message import MessageHandlers
+from handlers.callback_security import _persist_security_setting
 
 
 class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
@@ -60,6 +61,28 @@ class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result, 0)
+
+    async def test_failed_setting_write_is_not_reported_as_success(self):
+        with patch(
+            "handlers.callback_security.DB.update_security_settings",
+            new=AsyncMock(return_value=False),
+        ):
+            saved = await _persist_security_setting(
+                -100123, violation_penalty="ban"
+            )
+
+        self.assertFalse(saved)
+
+    async def test_setting_write_exception_is_reported_as_failure(self):
+        with patch(
+            "handlers.callback_security.DB.update_security_settings",
+            new=AsyncMock(side_effect=RuntimeError("write failed")),
+        ):
+            saved = await _persist_security_setting(
+                -100123, violation_penalty="ban"
+            )
+
+        self.assertFalse(saved)
 
 
 if __name__ == "__main__":
