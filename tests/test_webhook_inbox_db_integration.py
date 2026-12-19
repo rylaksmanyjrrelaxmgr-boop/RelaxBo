@@ -138,7 +138,8 @@ class WebhookInboxDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
             # Exercise retry scheduling and terminal parking on this backend.
             self.assertTrue(
                 await webhook_inbox.enqueue_update(
-                    db, retry_id, {"update_id": retry_id, "message": {"text": "retry"}}
+                    db, retry_id, {"update_id": retry_id, "message": {"text": "retry"}},
+                    now=900.0,
                 )
             )
             retry_first = await webhook_inbox.claim_next_update(
