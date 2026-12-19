@@ -18,9 +18,13 @@ class SQLiteSubscriptionHarness(SubscriptionMixin):
                 number TEXT PRIMARY KEY,
                 user_id INTEGER NOT NULL,
                 plan_id INTEGER NOT NULL,
+                amount INTEGER,
+                currency TEXT DEFAULT 'XTR',
                 status TEXT NOT NULL,
+                provider TEXT DEFAULT 'xtr',
                 provider_payment_id TEXT,
-                paid_at TEXT
+                paid_at TEXT,
+                created_at TEXT
             );
             CREATE TABLE invoice_requests (
                 request_id TEXT PRIMARY KEY,
