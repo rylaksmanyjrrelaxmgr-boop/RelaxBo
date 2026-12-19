@@ -1,0 +1,191 @@
+"""Behavioral regression tests for ambiguous Telegram invoice delivery.
+
+The handlers module has substantial application-level imports.  Extracting the
+two small async handler methods from its AST lets these tests execute the real
+method bodies with isolated async collaborators, without importing the bot.
+"""
+import ast
+import json
+import logging
+from pathlib import Path
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+HANDLERS_PATH = ROOT / "handlers" / "handlers_callback.py"
+
+
+class FakeDB:
+    def __init__(self, *, gift=False):
+        self.invoice_status = {}
+        self.cancel_attempts = []
+        self.gift = gift
+
+    async def fetchone(self, *_args):
+        return {
+            "id": 12,
+            "price": 50,
+            "name": "Monthly",
+            "description": "Monthly plan",
+        }
+
+    async def get_gift_plan(self, _plan_id):
+        return {
+            "id": 22,
+            "price": 25,
+            "name": "Gift",
+            "description": "Gift plan",
+        }
+
+    async def get_plan_by_name(self, _name):
+        return None
+
+    async def create_invoice(self, _user_id, _plan_id, _price):
+        number = "INV-TEST-1"
+        self.invoice_status[number] = "pending"
+        return number
+
+    async def execute(self, _query, params):
+        self.cancel_attempts.append(params)
+        self.invoice_status[params[0]] = "cancelled"
+
+
+class FakeBot:
+    def __init__(self, *, error=None):
+        self.error = error
+        self.delivered_invoices = []
+
+    async def send_invoice(self, **kwargs):
+        # Model Telegram accepting the invoice before the response is lost.
+        self.delivered_invoices.append(kwargs)
+        if self.error is not None:
+            raise self.error
+
+
+class FakeContext:
+    def __init__(self, bot):
+        self.bot = bot
+
+
+class FakeQuery:
+    pass
+
+
+class InvoiceDeliverySafetyTests(unittest.IsolatedAsyncioTestCase):
+    @classmethod
+    def setUpClass(cls):
+        source = HANDLERS_PATH.read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=str(HANDLERS_PATH))
+        cls.methods = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.AsyncFunctionDef) and node.name in {
+                "_handle_buy_subscription",
+                "_handle_buy_gift",
+            }:
+                # The extracted method is called as a plain async function.
+                node.decorator_list = []
+                module = ast.Module(body=[node], type_ignores=[])
+                ast.fix_missing_locations(module)
+                namespace = {
+                    "json": json,
+                    "LabeledPrice": lambda label, amount: (label, amount),
+                    "logger": logging.getLogger("invoice-delivery-tests"),
+                }
+                exec(compile(module, str(HANDLERS_PATH), "exec"), namespace)
+                cls.methods[node.name] = namespace[node.name]
+
+        if set(cls.methods) != {"_handle_buy_subscription", "_handle_buy_gift"}:
+            raise AssertionError("Could not extract both invoice handler methods")
+
+    async def _run_handler(self, method_name, data, *, error):
+        db = FakeDB()
+        bot = FakeBot(error=error)
+        edits = []
+        deleted = []
+
+        async def safe_edit(_query, message, **_kwargs):
+            edits.append(message)
+
+        async def safe_delete_message(_query):
+            deleted.append(True)
+
+        async def translate(_key, _lang, fallback):
+            return fallback
+
+        namespace = {
+            "DB": db,
+            "_row_to_dict": lambda row: row,
+            "_coerce_int": lambda value, default=0: int(value or default),
+            "safe_edit": safe_edit,
+            "safe_delete_message": safe_delete_message,
+            "_trans": translate,
+            "LabeledPrice": lambda label, amount: (label, amount),
+            "json": json,
+            "logger": logging.getLogger("invoice-delivery-tests"),
+        }
+
+        # Recompile with the isolated collaborators so no application globals
+        # or live Telegram/database connections are touched.
+        source = HANDLERS_PATH.read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=str(HANDLERS_PATH))
+        node = next(
+            n for n in ast.walk(tree)
+            if isinstance(n, ast.AsyncFunctionDef) and n.name == method_name
+        )
+        node.decorator_list = []
+        module = ast.Module(body=[node], type_ignores=[])
+        ast.fix_missing_locations(module)
+        exec(compile(module, str(HANDLERS_PATH), "exec"), namespace)
+
+        await namespace[method_name](
+            None, FakeContext(bot), FakeQuery(), 12345, data, "ar"
+        )
+        return db, bot, edits, deleted
+
+    async def test_subscription_remains_pending_if_telegram_accepted_but_response_was_lost(self):
+        db, bot, edits, deleted = await self._run_handler(
+            "_handle_buy_subscription", "buy_sub_30",
+            error=TimeoutError("response timed out after delivery"),
+        )
+
+        self.assertEqual(len(bot.delivered_invoices), 1)
+        self.assertEqual(db.invoice_status["INV-TEST-1"], "pending")
+        self.assertEqual(db.cancel_attempts, [])
+        self.assertTrue(any("INV-TEST-1" in message for message in edits))
+        self.assertEqual(deleted, [])
+
+    async def test_gift_remains_pending_if_telegram_accepted_but_response_was_lost(self):
+        db, bot, edits, deleted = await self._run_handler(
+            "_handle_buy_gift", "buy_gift:22",
+            error=TimeoutError("response timed out after delivery"),
+        )
+
+        self.assertEqual(len(bot.delivered_invoices), 1)
+        self.assertEqual(db.invoice_status["INV-TEST-1"], "pending")
+        self.assertEqual(db.cancel_attempts, [])
+        self.assertTrue(any("INV-TEST-1" in message for message in edits))
+        self.assertEqual(deleted, [])
+
+    async def test_successful_subscription_delivery_deletes_original_message(self):
+        db, bot, edits, deleted = await self._run_handler(
+            "_handle_buy_subscription", "buy_sub_30", error=None
+        )
+
+        self.assertEqual(len(bot.delivered_invoices), 1)
+        self.assertEqual(db.invoice_status["INV-TEST-1"], "pending")
+        self.assertEqual(edits, [])
+        self.assertEqual(deleted, [True])
+
+    async def test_successful_gift_delivery_deletes_original_message(self):
+        db, bot, edits, deleted = await self._run_handler(
+            "_handle_buy_gift", "buy_gift:22", error=None
+        )
+
+        self.assertEqual(len(bot.delivered_invoices), 1)
+        self.assertEqual(db.invoice_status["INV-TEST-1"], "pending")
+        self.assertEqual(edits, [])
+        self.assertEqual(deleted, [True])
+
+
+if __name__ == "__main__":
+    unittest.main()

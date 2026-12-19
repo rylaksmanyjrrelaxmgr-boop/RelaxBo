@@ -2487,13 +2487,17 @@ class CallbackHandlers:
                 prices=[LabeledPrice(name, price)])
             await safe_delete_message(query)
         except Exception as e:
-            logger.error(f"❌ invoice: {e}")
-            try:
-                await DB.execute(
-                    "UPDATE invoices SET status='cancelled' "
-                    "WHERE number=?", (invoice_number,))
-            except Exception: pass
-            await safe_edit(query, f"❌ {str(e)[:50]}",
+            # The request may have reached Telegram even if the response was
+            # lost. Keep the invoice pending so a delivered invoice can still
+            # pass pre-checkout and successful-payment validation.
+            logger.error(
+                "❌ invoice delivery failed/unknown invoice=%s: %s; "
+                "keeping status=pending to avoid rejecting a real payment",
+                invoice_number, e, exc_info=True,
+            )
+            await safe_edit(query, f"❌ تعذر تأكيد إرسال الفاتورة. "
+                            f"إذا ظهرت لك الفاتورة فلا تدفع مرة أخرى؛ "
+                            f"تواصل مع الدعم برقمها: {invoice_number}",
                             bot=context.bot)
 
     @staticmethod
@@ -2529,13 +2533,16 @@ class CallbackHandlers:
                 prices=[LabeledPrice(name, price)])
             await safe_delete_message(query)
         except Exception as e:
-            logger.error(f"❌ gift invoice: {e}")
-            try:
-                await DB.execute(
-                    "UPDATE invoices SET status='cancelled' "
-                    "WHERE number=?", (invoice_number,))
-            except Exception: pass
-            await safe_edit(query, f"❌ {str(e)[:50]}",
+            # Keep the same safety rule for gifts: a lost Telegram response
+            # does not prove that the invoice was not delivered.
+            logger.error(
+                "❌ gift invoice delivery failed/unknown invoice=%s: %s; "
+                "keeping status=pending to avoid rejecting a real payment",
+                invoice_number, e, exc_info=True,
+            )
+            await safe_edit(query, f"❌ تعذر تأكيد إرسال فاتورة الهدية. "
+                            f"إذا ظهرت لك الفاتورة فلا تدفع مرة أخرى؛ "
+                            f"تواصل مع الدعم برقمها: {invoice_number}",
                             bot=context.bot)
 
     @staticmethod
