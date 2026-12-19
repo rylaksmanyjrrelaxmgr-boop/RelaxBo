@@ -1,6 +1,11 @@
+import asyncio
 import sqlite3
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+import payment_notification_outbox as outbox
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,6 +65,61 @@ class PaymentNotificationOutboxTests(unittest.TestCase):
             "await _alert_payment_notification_dead_letter(",
             WORKER,
         )
+
+
+    def test_dead_letter_alert_sends_escaped_message_to_unique_operators(self):
+        config = SimpleNamespace(
+            PRIMARY_OWNER_ID=101,
+            DEVELOPER_IDS=(202, "101", 303, 0, "invalid", -5),
+        )
+        safe_send = mock.AsyncMock(return_value=object())
+        with mock.patch.object(outbox, "CONFIG", config), \
+             mock.patch.object(outbox, "safe_send", safe_send):
+            asyncio.run(
+                outbox._alert_payment_notification_dead_letter(
+                    mock.sentinel.bot, 77, 909, 20, "<failure & details>",
+                )
+            )
+
+        self.assertEqual(
+            [call.args[1] for call in safe_send.await_args_list],
+            [101, 202, 303],
+        )
+        for call in safe_send.await_args_list:
+            self.assertEqual(call.args[0], mock.sentinel.bot)
+            self.assertEqual(call.kwargs, {"parse_mode": "HTML"})
+            self.assertIn("&lt;failure &amp; details&gt;", call.args[2])
+
+    def test_dead_letter_alert_continues_after_send_failure_and_handles_no_recipients(self):
+        config = SimpleNamespace(
+            PRIMARY_OWNER_ID=101,
+            DEVELOPER_IDS=(202, 303),
+        )
+        safe_send = mock.AsyncMock(
+            side_effect=[RuntimeError("blocked"), None, object()]
+        )
+        with mock.patch.object(outbox, "CONFIG", config), \
+             mock.patch.object(outbox, "safe_send", safe_send):
+            asyncio.run(
+                outbox._alert_payment_notification_dead_letter(
+                    mock.sentinel.bot, 78, 910, 20, "delivery failed",
+                )
+            )
+        self.assertEqual(safe_send.await_count, 3)
+
+        empty_config = SimpleNamespace(
+            PRIMARY_OWNER_ID=0,
+            DEVELOPER_IDS=(),
+        )
+        safe_send.reset_mock()
+        with mock.patch.object(outbox, "CONFIG", empty_config), \
+             mock.patch.object(outbox, "safe_send", safe_send):
+            asyncio.run(
+                outbox._alert_payment_notification_dead_letter(
+                    mock.sentinel.bot, 79, 911, 20, "delivery failed",
+                )
+            )
+        safe_send.assert_not_awaited()
 
     def test_payment_handler_no_longer_sends_success_inline(self):
         start = BOT.index("async def successful_payment")
