@@ -5062,6 +5062,20 @@ class MessageHandlers:
         if _stage_ms >= 500:
             logger.warning("⏱️ GROUP-STAGE auto_reply=%.0fms | chat=%s", _stage_ms, chat_id)
     @staticmethod
+    def _uses_violation_penalty_setting(violation_type):
+        """Return whether a violation uses the group's general violation rule."""
+        if violation_type in ('violation', 'violation_penalty'):
+            return True
+        special_types = {
+            'flood', 'antiflood', 'night', 'night_mode',
+            'delete_penalty', 'warn_penalty', 'postbot_pattern',
+        }
+        return (
+            violation_type in getattr(DB, 'VALID_VIOLATION_TYPES', ())
+            and violation_type not in special_types
+        )
+
+    @staticmethod
     def _get_penalty_duration(settings, violation_type):
         try:
             if violation_type in ('flood', 'antiflood'):
@@ -5075,6 +5089,14 @@ class MessageHandlers:
                 raw = settings.get(
                     'night_mode_action_duration', 3600)
                 return max(_FLOOD_MIN_DURATION_SEC, int(raw or 3600))
+            if MessageHandlers._uses_violation_penalty_setting(
+                violation_type
+            ):
+                raw = settings.get('violation_penalty_duration')
+                if raw is None:
+                    raw = settings.get('auto_mute_duration', 3600)
+                # Zero is the explicit permanent-duration setting.
+                return max(0, int(raw))
             raw = settings.get('auto_mute_duration', 3600)
             return max(_FLOOD_MIN_DURATION_SEC, int(raw or 3600))
         except (TypeError, ValueError):
@@ -5149,8 +5171,13 @@ class MessageHandlers:
         try:
             penalty_rule = await DB.get_violation_penalty(
                 chat_id, violation_type)
-        except Exception:
-            pass
+        except Exception as _penalty_db_error:
+            logger.warning(
+                "⚠️ penalty rule lookup failed | chat=%s violation=%s: %s",
+                chat_id, violation_type, _penalty_db_error)
+            # Distinguish an unavailable DB from a genuine missing rule.
+            # The caller must preserve strikes rather than reset them.
+            return None, None
         penalty_rule = _row_to_dict_local(penalty_rule)
         if penalty_rule:
             ptype = penalty_rule.get('penalty_type')
@@ -5168,7 +5195,9 @@ class MessageHandlers:
                 'antiflood_penalty', _FLOOD_DEFAULT_PENALTY)
         elif violation_type in ('night', 'night_mode'):
             ptype = settings.get('night_mode_action', 'mute')
-        elif violation_type in ('violation', 'violation_penalty'):
+        elif MessageHandlers._uses_violation_penalty_setting(
+            violation_type
+        ):
             ptype = settings.get(
                 'violation_penalty',
                 settings.get('auto_penalty', 'mute'))
@@ -5182,8 +5211,6 @@ class MessageHandlers:
                 settings.get('auto_penalty', 'mute'))
         else:
             ptype = settings.get('auto_penalty', 'mute')
-            if ptype == 'none':
-                ptype = 'mute'
         if ptype == 'none' or ptype is None:
             return None, 0
         if ptype not in ('mute', 'ban', 'restrict', 'kick', 'warn'):
@@ -5408,6 +5435,12 @@ class MessageHandlers:
 
         async def _penalty_branch():
             try:
+                if duration_seconds is None:
+                    logger.warning(
+                        "⚠️ penalty resolution unavailable; preserving strikes "
+                        "| chat=%s user=%s violation=%s",
+                        chat_id, user_id, violation_type)
+                    return
                 if not penalty_type:
                     try:
                         await DB.reset_violation_count(user_id, chat_id)
