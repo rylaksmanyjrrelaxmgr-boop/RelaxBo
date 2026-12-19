@@ -74,6 +74,14 @@ class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result, 0)
 
+    async def test_unset_violation_duration_keeps_legacy_fallback(self):
+        result = MessageHandlers._get_penalty_duration(
+            {"violation_penalty_duration": None, "auto_mute_duration": 7200},
+            "violation",
+        )
+
+        self.assertEqual(result, 7200)
+
     async def test_failed_setting_write_is_not_reported_as_success(self):
         with patch(
             "handlers.callback_security.DB.update_security_settings",
