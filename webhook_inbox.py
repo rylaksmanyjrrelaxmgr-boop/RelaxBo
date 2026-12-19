@@ -1,8 +1,7 @@
-"""Durable storage primitives for Telegram webhook updates.
+"""Durable storage and worker lifecycle for Telegram webhook updates.
 
-This module deliberately does not start a worker or alter webhook responses.
-It provides the schema and atomic queue operations that are tested before
-being connected to the live request path.
+Updates are persisted before Telegram is acknowledged, then processed by a
+lease-based worker with retry handling and database-backed deduplication.
 """
 from __future__ import annotations
 
