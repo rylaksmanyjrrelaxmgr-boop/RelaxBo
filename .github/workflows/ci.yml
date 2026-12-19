@@ -14,6 +14,10 @@ jobs:
   syntax-and-docker:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      BOT_TOKEN: "000000000:CI_TEST_ONLY_NOT_A_REAL_TELEGRAM_TOKEN"
+      MAIN_ADMIN_ID: "999999999"
+      ENABLE_2FA: "false"
     services:
       postgres:
         image: postgres:16
