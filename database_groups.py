@@ -2451,7 +2451,7 @@ class GroupsMixin:
 
     async def get_violation_penalty(
         self, chat_id: int, violation_type: str
-    ) -> Dict:
+    ) -> Optional[Dict]:
         result = await self.fetchone(
             self._prepare_query(
                 "SELECT penalty_type, duration_seconds "
@@ -2460,15 +2460,10 @@ class GroupsMixin:
             ),
             (chat_id, violation_type),
         )
-        if result:
-            return result
-        settings = await self.get_security_settings(chat_id)
-        return {
-            "penalty_type": settings.get("auto_penalty", "mute"),
-            "duration_seconds": settings.get(
-                "auto_mute_duration", 3600
-            ),
-        }
+        # None means there is no rule specific to this violation.
+        # The caller resolves the correct per-violation setting; returning
+        # auto_penalty here would mask violation_penalty and related options.
+        return result
 
     async def set_violation_penalty(
         self, chat_id: int, violation_type: str,
