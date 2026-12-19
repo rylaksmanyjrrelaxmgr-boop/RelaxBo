@@ -1289,6 +1289,155 @@ class SubscriptionMixin:
             sql, (payment_id, paid_at, invoice_number)
         ) == 1
 
+    async def _enqueue_payment_notification_with_conn(
+        self, conn, event_key: str, user_id: int,
+        message: str, parse_mode: Optional[str] = None,
+    ) -> bool:
+        """Insert a payment notification in the caller's transaction."""
+        created = TimeUtils.utc_now() if USE_POSTGRES else TimeUtils.sql_iso()
+        sql = (
+            "INSERT OR IGNORE INTO payment_notification_outbox "
+            "(event_key, user_id, message, parse_mode, status, "
+            "attempts, next_attempt_at, created_at) "
+            f"VALUES ({_phs(8)})"
+        )
+        inserted = await self._execute_with_conn(
+            conn, sql, event_key, user_id, message, parse_mode,
+            "pending", 0, created, created,
+        )
+        return inserted == 1
+
+    async def enqueue_payment_notification(
+        self, event_key: str, user_id: int,
+        message: str, parse_mode: Optional[str] = None,
+    ) -> bool:
+        """Idempotently recover/enqueue a notification for an already-paid invoice."""
+        try:
+            async with self.transaction() as conn:
+                return await self._enqueue_payment_notification_with_conn(
+                    conn, event_key, user_id, message, parse_mode
+                )
+        except Exception as e:
+            logger.error(
+                "payment notification enqueue failed event=%s: %s",
+                event_key, e, exc_info=True,
+            )
+            raise
+
+    async def claim_payment_notification(
+        self, lease_seconds: int = 120,
+    ) -> Optional[Dict]:
+        """Claim one due row with a conditional update, safe across workers."""
+        now_dt = TimeUtils.utc_now()
+        now = now_dt if (USE_POSTGRES or USE_MYSQL) else now_dt.strftime("%Y-%m-%d %H:%M:%S")
+        lease_dt = now_dt + timedelta(seconds=max(30, int(lease_seconds)))
+        lease_until = lease_dt if (USE_POSTGRES or USE_MYSQL) else lease_dt.strftime("%Y-%m-%d %H:%M:%S")
+        token = secrets.token_hex(16)
+        try:
+            async with self.transaction() as conn:
+                sql_pick = (
+                    "SELECT id FROM payment_notification_outbox "
+                    f"WHERE next_attempt_at <= {_ph(1)} "
+                    "AND (status = 'pending' OR "
+                    "(status = 'processing' AND "
+                    f"(locked_until IS NULL OR locked_until <= {_ph(2)}))) "
+                    "ORDER BY id ASC LIMIT 1"
+                )
+                row = await self._fetchone_with_conn(
+                    conn, sql_pick, now, now
+                )
+                if not row:
+                    return None
+                row_id = int(row["id"])
+                sql_claim = (
+                    "UPDATE payment_notification_outbox "
+                    "SET status = 'processing', claim_token = {}, locked_until = {} "
+                    "WHERE id = {} AND next_attempt_at <= {} "
+                    "AND (status = 'pending' OR "
+                    "(status = 'processing' AND "
+                    "(locked_until IS NULL OR locked_until <= {})))"
+                ).format(_ph(1), _ph(2), _ph(3), _ph(4), _ph(5))
+                changed = await self._execute_with_conn(
+                    conn, sql_claim, token, lease_until,
+                    row_id, now, now,
+                )
+                if changed != 1:
+                    return None
+                sql_read = (
+                    "SELECT * FROM payment_notification_outbox "
+                    f"WHERE id = {_ph(1)} AND claim_token = {_ph(2)}"
+                )
+                return await self._fetchone_with_conn(
+                    conn, sql_read, row_id, token
+                )
+        except Exception:
+            logger.exception("payment notification claim failed")
+            raise
+
+    async def renew_payment_notification_lease(
+        self, row_id: int, claim_token: str, lease_seconds: int = 120,
+    ) -> bool:
+        """Extend a still-live lease, fenced by its current claim token."""
+        now_dt = TimeUtils.utc_now()
+        now = (
+            now_dt if (USE_POSTGRES or USE_MYSQL)
+            else now_dt.strftime("%Y-%m-%d %H:%M:%S")
+        )
+        lease_dt = now_dt + timedelta(seconds=max(30, int(lease_seconds)))
+        lease_until = (
+            lease_dt if (USE_POSTGRES or USE_MYSQL)
+            else lease_dt.strftime("%Y-%m-%d %H:%M:%S")
+        )
+        sql = (
+            "UPDATE payment_notification_outbox SET locked_until = {} "
+            "WHERE id = {} AND claim_token = {} "
+            "AND status = 'processing' AND locked_until > {}"
+        ).format(_ph(1), _ph(2), _ph(3), _ph(4))
+        return await self.execute(
+            sql, (lease_until, row_id, claim_token, now)
+        ) == 1
+
+    async def mark_payment_notification_sent(
+        self, row_id: int, claim_token: str,
+    ) -> bool:
+        now = TimeUtils.utc_now() if (USE_POSTGRES or USE_MYSQL) else TimeUtils.sql_iso()
+        sql = (
+            "UPDATE payment_notification_outbox SET status = 'sent', "
+            "sent_at = {}, locked_until = NULL, claim_token = NULL, "
+            "last_error = NULL WHERE id = {} AND claim_token = {} "
+            "AND status = 'processing'"
+        ).format(_ph(1), _ph(2), _ph(3))
+        return await self.execute(sql, (now, row_id, claim_token)) == 1
+
+    async def retry_payment_notification(
+        self, row_id: int, claim_token: str, attempt_number: int,
+        error: str, max_attempts: int = 20,
+    ) -> bool:
+        attempt_number = max(1, int(attempt_number))
+        dead = attempt_number >= max(1, int(max_attempts))
+        delay = min(30 * (2 ** min(attempt_number - 1, 7)), 3600)
+        next_dt = TimeUtils.utc_now() + timedelta(seconds=delay)
+        next_at = (
+            next_dt if (USE_POSTGRES or USE_MYSQL)
+            else next_dt.strftime("%Y-%m-%d %H:%M:%S")
+        )
+        status = "dead" if dead else "pending"
+        sql = (
+            "UPDATE payment_notification_outbox SET "
+            "attempts = attempts + 1, status = {}, next_attempt_at = {}, "
+            "locked_until = NULL, claim_token = NULL, last_error = {} "
+            "WHERE id = {} AND claim_token = {} AND status = 'processing'"
+        ).format(_ph(1), _ph(2), _ph(3), _ph(4), _ph(5))
+        changed = await self.execute(
+            sql, (status, next_at, str(error)[:1000], row_id, claim_token)
+        )
+        if changed == 1 and dead:
+            logger.critical(
+                "PAYMENT NOTIFICATION DEAD: row=%s attempts=%s error=%s",
+                row_id, attempt_number, str(error)[:300],
+            )
+        return changed == 1
+
     async def mark_gift_invoice_paid_and_create_code(
         self, invoice_number: str, user_id: int,
         payment_id: str, plan_id: int,
@@ -1327,6 +1476,14 @@ class SubscriptionMixin:
                 await self._execute_with_conn(
                     conn, sql_gift, code, plan_id, user_id,
                     created, invoice_number,
+                )
+                # The gift code and its delivery intent commit atomically.
+                await self._enqueue_payment_notification_with_conn(
+                    conn,
+                    f"gift:{invoice_number}",
+                    user_id,
+                    f"🎉 كود الهدية: <code>{code}</code>",
+                    "HTML",
                 )
                 return code
         except Exception as e:
@@ -1450,6 +1607,16 @@ class SubscriptionMixin:
                     )
                     await self._refresh_user_subscription_end(conn, user_id)
                     await user_cache.invalidate(user_id)
+                    # Persist the confirmation with the paid invoice and
+                    # subscription entitlement in this same transaction.
+                    plan_name = str(plan.get("name") or "الخطة")
+                    await self._enqueue_payment_notification_with_conn(
+                        conn,
+                        f"subscription:{invoice_number}",
+                        user_id,
+                        f"✅ تم تفعيل اشتراك {plan_name}!",
+                        None,
+                    )
                     return True
         except Exception as e:
             logger.error(

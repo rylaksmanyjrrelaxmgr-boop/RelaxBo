@@ -80,6 +80,7 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.db._ensure_bigint_ids = skip_bigint_ids
         self.db._migrate_delete_penalty_type = skip_delete_penalty_type
 
+        await self._execute("DROP TABLE IF EXISTS payment_notification_outbox")
         await self._execute("DROP TABLE IF EXISTS migration_probe")
         await self._execute("DROP TABLE IF EXISTS gift_codes")
         await self._execute("DROP TABLE IF EXISTS invoices")
@@ -132,6 +133,7 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         if getattr(self, "conn", None) is not None:
             try:
+                await self._execute("DROP TABLE IF EXISTS payment_notification_outbox")
                 await self._execute("DROP TABLE IF EXISTS migration_probe")
                 await self._execute("DROP TABLE IF EXISTS gift_codes")
                 await self._execute("DROP TABLE IF EXISTS invoices")
@@ -184,6 +186,15 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 ("INV-MYSQL-OK",),
             )
             self.assertEqual(gift, (code, "INV-MYSQL-OK"))
+            notice = await self._fetchone(
+                "SELECT user_id, message, status FROM payment_notification_outbox "
+                "WHERE event_key = %s",
+                ("gift:INV-MYSQL-OK",),
+            )
+            self.assertEqual(
+                notice,
+                (7001, f"🎉 كود الهدية: <code>{code}</code>", "pending"),
+            )
 
             duplicate = await self.db.mark_gift_invoice_paid_and_create_code(
                 "INV-MYSQL-OK", 7001, "PAY-MYSQL-DUP", 12
@@ -194,6 +205,27 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 ("INV-MYSQL-OK",),
             )
             self.assertEqual(count[0], 1)
+            outbox_count = await self._fetchone(
+                "SELECT COUNT(*) FROM payment_notification_outbox "
+                "WHERE event_key = %s",
+                ("gift:INV-MYSQL-OK",),
+            )
+            self.assertEqual(outbox_count[0], 1)
+
+            # Exercise the real lease claim and retry path on MySQL.
+            claimed = await self.db.claim_payment_notification()
+            self.assertIsNotNone(claimed)
+            self.assertEqual(claimed["event_key"], "gift:INV-MYSQL-OK")
+            self.assertTrue(await self.db.retry_payment_notification(
+                claimed["id"], claimed["claim_token"], 1,
+                "simulated Telegram outage",
+            ))
+            retried = await self._fetchone(
+                "SELECT status, attempts, claim_token FROM payment_notification_outbox "
+                "WHERE event_key = %s",
+                ("gift:INV-MYSQL-OK",),
+            )
+            self.assertEqual(retried, ("pending", 1, None))
 
             await self._execute(
                 "INSERT INTO invoices "
@@ -223,6 +255,12 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 ("INV-MYSQL-ROLLBACK",),
             )
             self.assertEqual(gift_count[0], 0)
+            rollback_notice_count = await self._fetchone(
+                "SELECT COUNT(*) FROM payment_notification_outbox "
+                "WHERE event_key = %s",
+                ("gift:INV-MYSQL-ROLLBACK",),
+            )
+            self.assertEqual(rollback_notice_count[0], 0)
         finally:
             self.db._initialized = False
             self.db._pool = None
@@ -344,7 +382,7 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.db._create_tables(self.conn)
         await self.db._migrate_schema(self.conn)
 
-        for table in ("users", "plans", "subscriptions", "invoices", "gift_codes"):
+        for table in ("users", "plans", "subscriptions", "invoices", "gift_codes", "payment_notification_outbox"):
             row = await self._fetchone(
                 "SELECT COUNT(*) FROM information_schema.tables "
                 "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s",
