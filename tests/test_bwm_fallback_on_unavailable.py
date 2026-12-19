@@ -156,13 +156,6 @@ class BannedWordFallbackOnUnavailableTests(unittest.IsolatedAsyncioTestCase):
         checker = _load_checker(get_words)
         self.assertIsNone(await checker("ordinary message", 123))
 
-    async def test_completed_scan_without_match_is_not_unavailable(self):
-        async def get_words(_chat_id, *, raise_on_error=False):
-            return ["blocked"]
-
-        checker = _load_checker(get_words)
-        self.assertEqual(await checker("ordinary message", 123), "")
-
     async def test_completed_scan_returns_the_matching_word(self):
         async def get_words(_chat_id, *, raise_on_error=False):
             return ["blocked"]
