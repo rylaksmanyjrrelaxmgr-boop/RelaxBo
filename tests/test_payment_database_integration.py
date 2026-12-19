@@ -27,6 +27,11 @@ class SQLiteSubscriptionHarness(SubscriptionMixin):
                 invoice_number TEXT NOT NULL UNIQUE,
                 created_at TEXT
             );
+            CREATE TABLE invoice_checkout_claims (
+                invoice_number TEXT PRIMARY KEY,
+                query_id TEXT NOT NULL,
+                claimed_at TEXT NOT NULL
+            );
             CREATE TABLE gift_codes (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 code TEXT UNIQUE NOT NULL,
@@ -139,6 +144,42 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 "WHERE request_id='telegram:90001'"
             ).fetchone()[0],
             1,
+        )
+
+    async def test_pre_checkout_claim_is_idempotent_and_expires_automatically(self):
+        self.db.conn.execute(
+            """
+            INSERT INTO invoices(number, user_id, plan_id, status)
+            VALUES ('PRE-1', 31, 3, 'pending')
+            """
+        )
+        self.db.conn.commit()
+
+        self.assertTrue(
+            await self.db.claim_invoice_pre_checkout("PRE-1", "query-1")
+        )
+        self.assertTrue(
+            await self.db.claim_invoice_pre_checkout("PRE-1", "query-1")
+        )
+        self.assertFalse(
+            await self.db.claim_invoice_pre_checkout("PRE-1", "query-2")
+        )
+
+        self.db.conn.execute(
+            "UPDATE invoice_checkout_claims "
+            "SET claimed_at='2000-01-01 00:00:00' WHERE invoice_number='PRE-1'"
+        )
+        self.db.conn.commit()
+        self.assertTrue(
+            await self.db.claim_invoice_pre_checkout("PRE-1", "query-2")
+        )
+
+        self.db.conn.execute(
+            "UPDATE invoices SET status='paid' WHERE number='PRE-1'"
+        )
+        self.db.conn.commit()
+        self.assertFalse(
+            await self.db.claim_invoice_pre_checkout("PRE-1", "query-3")
         )
 
     async def test_real_gift_method_claims_invoice_once_and_recovers_code(self):
