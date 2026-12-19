@@ -81,6 +81,8 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.db._migrate_delete_penalty_type = skip_delete_penalty_type
 
         await self._execute("DROP TABLE IF EXISTS migration_probe")
+        await self._execute("DROP TABLE IF EXISTS invoice_checkout_claims")
+        await self._execute("DROP TABLE IF EXISTS invoice_requests")
         await self._execute("DROP TABLE IF EXISTS gift_codes")
         await self._execute("DROP TABLE IF EXISTS invoices")
         await self._execute(
@@ -133,6 +135,8 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         if getattr(self, "conn", None) is not None:
             try:
                 await self._execute("DROP TABLE IF EXISTS migration_probe")
+                await self._execute("DROP TABLE IF EXISTS invoice_checkout_claims")
+                await self._execute("DROP TABLE IF EXISTS invoice_requests")
                 await self._execute("DROP TABLE IF EXISTS gift_codes")
                 await self._execute("DROP TABLE IF EXISTS invoices")
             finally:
@@ -278,13 +282,15 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         # Exercise the real MySQL table factory, which historically called
         # conn.execute() even though asyncmy exposes execution through cursors.
         await self._execute("DROP TABLE IF EXISTS migration_probe")
+        await self._execute("DROP TABLE IF EXISTS invoice_checkout_claims")
+        await self._execute("DROP TABLE IF EXISTS invoice_requests")
         await self._execute("DROP TABLE IF EXISTS gift_codes")
         await self._execute("DROP TABLE IF EXISTS invoices")
 
         await self.db._create_tables(self.conn)
         await self.db._migrate_schema(self.conn)
 
-        for table in ("users", "plans", "subscriptions", "invoices", "gift_codes"):
+        for table in ("users", "plans", "subscriptions", "invoices", "gift_codes", "invoice_requests", "invoice_checkout_claims"):
             row = await self._fetchone(
                 "SELECT COUNT(*) FROM information_schema.tables "
                 "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s",
