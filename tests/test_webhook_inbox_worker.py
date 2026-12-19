@@ -255,6 +255,7 @@ class WebhookInboxWorkerTests(unittest.IsolatedAsyncioTestCase):
         active = 0
         max_active = 0
         processed = {}
+        both_processed = asyncio.Event()
 
         class ConcurrentApplication(_PTBLikeApplication):
             async def process_update(self, update):
@@ -266,6 +267,8 @@ class WebhookInboxWorkerTests(unittest.IsolatedAsyncioTestCase):
                 try:
                     await asyncio.wait_for(release.wait(), timeout=3.0)
                     processed[update.update_id] = processed.get(update.update_id, 0) + 1
+                    if len(processed) == 2:
+                        both_processed.set()
                 finally:
                     active -= 1
 
@@ -291,6 +294,16 @@ class WebhookInboxWorkerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(max_active, 2)
         finally:
             release.set()
+            await asyncio.wait_for(both_processed.wait(), timeout=3.0)
+            deadline = asyncio.get_running_loop().time() + 3.0
+            while asyncio.get_running_loop().time() < deadline:
+                completed = self.db.conn.execute(
+                    "SELECT COUNT(*) FROM telegram_update_inbox "
+                    "WHERE update_id IN (7010, 7011) AND status = 'completed'"
+                ).fetchone()[0]
+                if completed == 2:
+                    break
+                await asyncio.sleep(0.01)
             await asyncio.gather(*(worker.stop() for worker in workers))
 
         rows = self.db.conn.execute(
