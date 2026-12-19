@@ -868,7 +868,7 @@ async def _initialize_with_retry(
                 attempt, max_attempts, str(_e)[:120], delay,
             )
             try:
-                await app.bot.delete_webhook(drop_pending_updates=True)
+                await app.bot.delete_webhook()
             except Exception:
                 pass
         except _NetworkError as _e:
@@ -3648,10 +3648,9 @@ async def main():
             webhook_url = f"https://{hostname}/{bot_token}"
             logger.info("🔗 Webhook: %s", _safe_url(webhook_url))
 
-            await app.bot.delete_webhook(drop_pending_updates=True)
+            await app.bot.delete_webhook()
             await app.bot.set_webhook(
                 url=webhook_url,
-                drop_pending_updates=True,
                 allowed_updates=ALLOWED_UPDATES,
                 secret_token=(getattr(CONFIG, "WEBHOOK_SECRET", "") or None),
             )
@@ -3733,7 +3732,6 @@ async def main():
                     raise RuntimeError("app.running=False")
                 _polling_state["running"] = True
                 await app.updater.start_polling(
-                    drop_pending_updates=True,
                     allowed_updates=ALLOWED_UPDATES,
                 )
                 logger.warning("⚠️ POLLING STARTED")
