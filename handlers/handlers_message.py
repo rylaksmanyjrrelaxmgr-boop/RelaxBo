@@ -5065,9 +5065,9 @@ class MessageHandlers:
     def _get_penalty_duration(settings, violation_type):
         try:
             if violation_type in ('violation', 'violation_penalty'):
-                raw = settings.get(
-                    'violation_penalty_duration',
-                    settings.get('auto_mute_duration', 3600))
+                raw = settings.get('violation_penalty_duration')
+                if raw is None:
+                    raw = settings.get('auto_mute_duration', 3600)
                 # Zero is the explicit permanent-duration setting.
                 return max(0, int(raw))
             if violation_type in ('flood', 'antiflood'):
