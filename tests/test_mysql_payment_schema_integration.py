@@ -304,6 +304,50 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("invoice_number", columns.get("gift_codes", set()))
         self.assertIn("provider_payment_id", columns.get("invoices", set()))
 
+        # Exercise durable invoice reuse and atomic checkout claims on MySQL.
+        self.db._pool = _SingleConnectionPool(self.conn)
+        self.db._initialized = True
+        try:
+            await self._execute(
+                "INSERT INTO users(user_id) VALUES (%s) "
+                "ON DUPLICATE KEY UPDATE user_id = VALUES(user_id)",
+                (990001,),
+            )
+            await self._execute(
+                "INSERT INTO plans(id, name, price, duration_days) "
+                "VALUES (%s, %s, %s, %s) "
+                "ON DUPLICATE KEY UPDATE name = VALUES(name)",
+                (990001, "invoice-idempotency-ci", 100, 30),
+            )
+            first = await self.db.create_invoice(
+                990001, 990001, 100, request_id="mysql:telegram:990001"
+            )
+            second = await self.db.create_invoice(
+                990001, 990001, 100, request_id="mysql:telegram:990001"
+            )
+            self.assertTrue(first)
+            self.assertEqual(second, first)
+            self.assertTrue(
+                await self.db.claim_invoice_pre_checkout(first, "mysql-query-1")
+            )
+            self.assertTrue(
+                await self.db.claim_invoice_pre_checkout(first, "mysql-query-1")
+            )
+            self.assertFalse(
+                await self.db.claim_invoice_pre_checkout(first, "mysql-query-2")
+            )
+            await self._execute(
+                "UPDATE invoice_checkout_claims SET claimed_at = %s "
+                "WHERE invoice_number = %s",
+                ("2000-01-01 00:00:00", first),
+            )
+            self.assertTrue(
+                await self.db.claim_invoice_pre_checkout(first, "mysql-query-2")
+            )
+        finally:
+            self.db._initialized = False
+            self.db._pool = None
+
     async def test_mysql_transaction_commits_and_rolls_back(self):
         # Ensure the payment column exists before testing transaction control.
         await self.db._migrate_schema(self.conn)
