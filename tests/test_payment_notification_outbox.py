@@ -209,17 +209,19 @@ class PaymentNotificationOutboxTests(unittest.TestCase):
             )
             alert = mock.AsyncMock(side_effect=RuntimeError("config unavailable"))
             sleep = mock.AsyncMock(side_effect=asyncio.CancelledError)
-            with mock.patch.object(outbox, "DB", database), \\
-                 mock.patch.object(outbox, "safe_send", mock.AsyncMock(return_value=None)), \\
-                 mock.patch.object(outbox, "_alert_payment_notification_dead_letter", alert), \\
-                 mock.patch.object(outbox.asyncio, "sleep", sleep), \\
-                 self.assertLogs(outbox.logger, level="ERROR") as captured:
+            with (
+                mock.patch.object(outbox, "DB", database),
+                mock.patch.object(outbox, "safe_send", mock.AsyncMock(return_value=None)),
+                mock.patch.object(outbox, "_alert_payment_notification_dead_letter", alert),
+                mock.patch.object(outbox.asyncio, "sleep", sleep),
+                self.assertLogs(outbox.logger, level="ERROR") as captured,
+            ):
                 with self.assertRaises(asyncio.CancelledError):
                     await outbox.payment_notification_outbox_loop(mock.sentinel.bot)
 
             database.retry_payment_notification.assert_awaited_once()
             alert.assert_awaited_once()
-            logs = "\\n".join(captured.output)
+            logs = "\n".join(captured.output)
             self.assertIn("Could not alert operators for payment notification dead-letter", logs)
             self.assertNotIn("Could not schedule payment notification retry", logs)
 
