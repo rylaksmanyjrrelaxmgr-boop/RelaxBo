@@ -87,6 +87,45 @@ class WebhookInboxWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["status"], "completed")
         self.assertEqual(row["attempts"], 1)
 
+    async def test_failed_update_is_retried_then_completed_on_second_attempt(self):
+        claim = await self._claim(7004)
+        app = _PTBLikeApplication(fail=True)
+        worker = webhook_inbox.WebhookInboxWorker(
+            app,
+            self.db,
+            "sqlite",
+            update_factory=lambda payload, bot: SimpleNamespace(
+                update_id=payload["update_id"]
+            ),
+        )
+
+        await worker._process_claim(claim)
+        first_row = self.db.conn.execute(
+            "SELECT status, attempts FROM telegram_update_inbox "
+            "WHERE update_id = ?",
+            (7004,),
+        ).fetchone()
+        self.assertEqual(first_row["status"], "pending")
+        self.assertEqual(first_row["attempts"], 1)
+
+        # The worker schedules the first retry with a one-second backoff.
+        await asyncio.sleep(1.1)
+        retry_claim = await webhook_inbox.claim_next_update(self.db)
+        self.assertIsNotNone(retry_claim)
+        self.assertEqual(retry_claim["update_id"], 7004)
+        self.assertEqual(retry_claim["attempts"], 2)
+
+        app.fail = False
+        await worker._process_claim(retry_claim)
+        final_row = self.db.conn.execute(
+            "SELECT status, attempts, last_error FROM telegram_update_inbox "
+            "WHERE update_id = ?",
+            (7004,),
+        ).fetchone()
+        self.assertEqual(final_row["status"], "completed")
+        self.assertEqual(final_row["attempts"], 2)
+        self.assertIsNone(final_row["last_error"])
+
     async def test_raised_processing_exception_is_retried(self):
         claim = await self._claim(7003)
 
