@@ -22,6 +22,11 @@ class SQLiteSubscriptionHarness(SubscriptionMixin):
                 provider_payment_id TEXT,
                 paid_at TEXT
             );
+            CREATE TABLE invoice_requests (
+                request_id TEXT PRIMARY KEY,
+                invoice_number TEXT NOT NULL UNIQUE,
+                created_at TEXT
+            );
             CREATE TABLE gift_codes (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 code TEXT UNIQUE NOT NULL,
@@ -109,6 +114,32 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.cache_patch.start()
         self.addCleanup(self.cache_patch.stop)
+
+    async def test_create_invoice_reuses_same_invoice_for_retried_request(self):
+        first = await self.db.create_invoice(
+            user_id=21, plan_id=3, amount=100,
+            request_id="telegram:90001",
+        )
+        second = await self.db.create_invoice(
+            user_id=21, plan_id=3, amount=100,
+            request_id="telegram:90001",
+        )
+
+        self.assertTrue(first)
+        self.assertEqual(second, first)
+        self.assertEqual(
+            self.db.conn.execute(
+                "SELECT COUNT(*) FROM invoices WHERE user_id=21"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            self.db.conn.execute(
+                "SELECT COUNT(*) FROM invoice_requests "
+                "WHERE request_id='telegram:90001'"
+            ).fetchone()[0],
+            1,
+        )
 
     async def test_real_gift_method_claims_invoice_once_and_recovers_code(self):
         self.db.conn.execute(
