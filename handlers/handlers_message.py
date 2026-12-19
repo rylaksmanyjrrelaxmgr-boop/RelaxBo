@@ -3774,14 +3774,14 @@ def _contains_banned_word(text, banned_word) -> bool:
         if pattern is not None and pattern.search(normalized_text):
             return True
         if ANTIEVASION_COMPACT_WORDS and len(normalized_word) >= 3:
-            compact_text = re.sub(_WORD_SEP_CLASS, '', normalized_text)
-            compact_word = re.sub(_WORD_SEP_CLASS, '', normalized_word)
-            if compact_word and compact_word in compact_text:
-                return True
-            spaced_pattern = _get_spaced_banned_pattern(normalized_word)
-            if spaced_pattern is not None:
-                if spaced_pattern.search(normalized_text):
+            if len(normalized_word) >= 5:
+                compact_text = re.sub(_WORD_SEP_CLASS, '', normalized_text)
+                compact_word = re.sub(_WORD_SEP_CLASS, '', normalized_word)
+                if compact_word and compact_word in compact_text:
                     return True
+            spaced_pattern = _get_spaced_banned_pattern(normalized_word)
+            if spaced_pattern is not None and spaced_pattern.search(normalized_text):
+                return True
         return False
     except Exception:
         try:
@@ -3916,8 +3916,10 @@ async def _bwm_check_nonblocking(
             type(e).__name__, str(e)[:100])
         return None
 
+    # An empty list is a successful check with no match. None is
+    # reserved for an unavailable/failed check so the caller can fall back.
     if not banned_words:
-        return None
+        return ""
 
     # Phase 2: substring matching في executor (سريع جداً)
     loop = asyncio.get_running_loop()
@@ -4005,9 +4007,11 @@ async def _bwm_check_nonblocking(
                             return bw
                         idx = pos + 1
 
-            return None
+            # Completed the full scan without a match.
+            return ""
         except Exception as e:
             logger.debug("BWM match error: %s", e)
+            # None means the scan did not complete reliably.
             return None
 
     try:
@@ -4964,9 +4968,12 @@ class MessageHandlers:
 
             if _HAS_BWM and BannedWordsManager is not None:
                 try:
-                    matched = await _bwm_check_nonblocking(
+                    bwm_result = await _bwm_check_nonblocking(
                         ctx.analysis_text, chat_id)
-                    bwm_handled = True
+                    # Empty string = completed scan/no match; None = failure
+                    # or timeout, so allow the legacy fallback to retry.
+                    bwm_handled = bwm_result is not None
+                    matched = bwm_result or None
                 except asyncio.CancelledError:
                     raise
                 except Exception as _e_bwm:
