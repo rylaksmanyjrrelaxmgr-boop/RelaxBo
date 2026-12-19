@@ -1838,6 +1838,29 @@ async def pre_checkout(update, context):
             except Exception:
                 pass
             return
+    # A durable short lease prevents two copies of the same invoice from
+    # being approved for payment concurrently. Telegram retries of the same
+    # pre-checkout query remain idempotent.
+    try:
+        checkout_claimed = await DB.claim_invoice_pre_checkout(
+            invoice["number"], query.id, ttl_seconds=600
+        )
+    except Exception:
+        logger.exception(
+            "pre_checkout: failed to claim invoice=%s",
+            invoice.get("number"),
+        )
+        checkout_claimed = False
+    if not checkout_claimed:
+        try:
+            await query.answer(
+                ok=False,
+                error_message="الفاتورة قيد الدفع بالفعل أو انتهت صلاحيتها. حاول بعد قليل.",
+            )
+        except Exception:
+            pass
+        return
+
     try:
         await query.answer(ok=True)
     except Exception:
