@@ -1902,7 +1902,7 @@ async def _get_or_create_banned_words_lock(chat_id: int) -> asyncio.Lock:
         return lock
 
 
-async def _get_global_words_cached() -> List[str]:
+async def _get_global_words_cached(*, raise_on_error: bool = False) -> List[str]:
     global _global_words_cache, _global_words_loaded_at
     now = time.time()
     if _global_words_loaded_at > 0 and now - _global_words_loaded_at < _GLOBAL_WORDS_TTL:
@@ -1923,10 +1923,14 @@ async def _get_global_words_cached() -> List[str]:
             return _global_words_cache
         except Exception as e:
             logger.error(f"❌ فشل جلب الكلمات العامة: {e}")
+            if raise_on_error:
+                raise
             return _global_words_cache or []
 
 
-async def get_banned_words_cached(chat_id: int) -> List[str]:
+async def get_banned_words_cached(
+    chat_id: int, *, raise_on_error: bool = False
+) -> List[str]:
     if _ENABLE_BANNED_WORDS_CACHE:
         lock = await _get_or_create_banned_words_lock(chat_id)
         async with lock:
@@ -1937,7 +1941,7 @@ async def get_banned_words_cached(chat_id: int) -> List[str]:
             try:
                 local_words = await DB.get_banned_words(chat_id) or []
                 if chat_id != -1:
-                    global_words = await _get_global_words_cached()
+                    global_words = await _get_global_words_cached(raise_on_error=raise_on_error)
                     combined = local_words + global_words
                 else:
                     combined = local_words
@@ -1952,12 +1956,14 @@ async def get_banned_words_cached(chat_id: int) -> List[str]:
                 return words
             except Exception as e:
                 logger.error(f"❌ فشل جلب الكلمات المحظورة: {e}")
+                if raise_on_error:
+                    raise
                 return _banned_words_cache.get(chat_id, [])
     else:
         try:
             local_words = await DB.get_banned_words(chat_id) or []
             if chat_id != -1:
-                global_words = await _get_global_words_cached()
+                global_words = await _get_global_words_cached(raise_on_error=raise_on_error)
                 combined = local_words + global_words
             else:
                 combined = local_words
@@ -1969,6 +1975,8 @@ async def get_banned_words_cached(chat_id: int) -> List[str]:
             return list(normalized_set)
         except Exception as e:
             logger.error(f"❌ فشل جلب الكلمات المحظورة: {e}")
+            if raise_on_error:
+                raise
             return []
 
 
