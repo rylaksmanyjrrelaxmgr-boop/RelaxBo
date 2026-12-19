@@ -7,6 +7,7 @@ processing.
 """
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from telegram.ext import Application, TypeHandler
 
@@ -35,9 +36,15 @@ class ProcessUpdateErrorSemanticsTests(unittest.IsolatedAsyncioTestCase):
             effective_user=None,
         )
 
-        # PTB handles the callback exception internally and invokes the
-        # registered error handler. It does not re-raise in this path.
-        await application.process_update(update)
+        # Mark the lightweight test application initialized without starting
+        # network clients or contacting Telegram. This test exercises only
+        # process_update's handler/error-handler control flow.
+        application._initialized = True
+        try:
+            await application.process_update(update)
+        finally:
+            application._initialized = False
+            await application.bot.shutdown()
 
         self.assertEqual(len(seen_errors), 1)
         self.assertIsInstance(seen_errors[0], RuntimeError)
