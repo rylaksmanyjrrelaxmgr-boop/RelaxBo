@@ -33,6 +33,19 @@ finally:
 
 
 class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        # _resolve_penalty may consult the global duration override setting.
+        # Keep this unit suite isolated from a live/uninitialized database.
+        self._duration_override_patch = patch.object(
+            _handlers_message_module,
+            "_get_penalty_duration_override",
+            new=AsyncMock(return_value=None),
+        )
+        self._duration_override_patch.start()
+
+    def tearDown(self):
+        self._duration_override_patch.stop()
+
     async def test_missing_specific_rule_is_not_replaced_by_auto_penalty(self):
         with patch.object(database.DB, "fetchone", new=AsyncMock(return_value=None)), patch.object(
             database.DB,
