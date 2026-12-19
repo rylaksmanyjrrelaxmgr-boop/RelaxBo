@@ -1,7 +1,19 @@
+import sys
+import types
 import unittest
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import database
+
+# Load only the two target modules. Importing the handlers package normally
+# eagerly imports every command/callback handler, which is unrelated here.
+_handlers_package = types.ModuleType("handlers")
+_handlers_package.__path__ = [
+    str(Path(__file__).resolve().parents[1] / "handlers")
+]
+sys.modules["handlers"] = _handlers_package
+
 from handlers.handlers_message import MessageHandlers
 from handlers.callback_security import _persist_security_setting
 
