@@ -3937,7 +3937,7 @@ async def _bwm_check_nonblocking(
                 normalized_text = _text.lower()
 
             if not normalized_text:
-                return None
+                return ""
 
             # v7.18.63 ANTIEVASION: توحيد الحروف العربية + إزالة
             # التطويل من النص، ثم نسخة compact بلا فواصل (س ب ا م)
@@ -4007,7 +4007,9 @@ async def _bwm_check_nonblocking(
                             return bw
                         idx = pos + 1
 
-            return None
+            # A completed full scan with no hit is distinct from a
+            # matcher exception (which remains None and triggers fallback).
+            return ""
         except Exception as e:
             logger.debug("BWM match error: %s", e)
             return None
