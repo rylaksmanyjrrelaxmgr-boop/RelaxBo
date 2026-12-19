@@ -52,8 +52,9 @@ class _PostgresInboxDB:
 
 
 class _MySQLInboxDB:
-    def __init__(self, pool):
+    def __init__(self, pool, cursor_class):
         self.pool = pool
+        self.cursor_class = cursor_class
 
     @asynccontextmanager
     async def connection(self):
@@ -74,7 +75,7 @@ class _MySQLInboxDB:
     async def _execute_with_conn(self, conn, query, *params):
         query = query.replace("INSERT OR IGNORE", "INSERT IGNORE", 1)
         query = query.replace("?", "%s")
-        async with conn.cursor() as cursor:
+        async with conn.cursor(self.cursor_class) as cursor:
             await cursor.execute(query, params)
             return cursor.rowcount
 
@@ -146,7 +147,7 @@ class WebhookInboxDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.skipTest("RELAXBO_TEST_DATABASE_URL is not configured")
         import asyncpg
 
-        pool = await asyncpg.create_pool(url=url, min_size=1, max_size=4)
+        pool = await asyncpg.create_pool(dsn=url, min_size=1, max_size=4)
         try:
             await self._exercise_backend(_PostgresInboxDB(pool), "postgres")
         finally:
@@ -169,10 +170,9 @@ class WebhookInboxDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
             minsize=1,
             maxsize=4,
             autocommit=True,
-            cursorclass=DictCursor,
         )
         try:
-            await self._exercise_backend(_MySQLInboxDB(pool), "mysql")
+            await self._exercise_backend(_MySQLInboxDB(pool, DictCursor), "mysql")
         finally:
             pool.close()
             await pool.wait_closed()
