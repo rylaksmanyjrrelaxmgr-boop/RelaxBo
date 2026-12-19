@@ -47,6 +47,20 @@ class PaymentNotificationOutboxTests(unittest.TestCase):
         self.assertIn("retry_payment_notification(", WORKER)
         self.assertIn("mark_payment_notification_sent(", WORKER)
 
+    def test_dead_letters_alert_configured_operators_only_after_terminal_transition(self):
+        self.assertIn("def _payment_notification_admin_ids():", WORKER)
+        self.assertIn('getattr(CONFIG, "PRIMARY_OWNER_ID", 0)', WORKER)
+        self.assertIn('getattr(CONFIG, "DEVELOPER_IDS", ())', WORKER)
+        self.assertIn("html.escape(str(error)[:500])", WORKER)
+        self.assertIn(
+            "if retry_scheduled and attempt >= _MAX_ATTEMPTS:",
+            WORKER,
+        )
+        self.assertIn(
+            "await _alert_payment_notification_dead_letter(",
+            WORKER,
+        )
+
     def test_payment_handler_no_longer_sends_success_inline(self):
         start = BOT.index("async def successful_payment")
         end = BOT.index("async def keep_alive", start)
