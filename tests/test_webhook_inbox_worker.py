@@ -315,5 +315,60 @@ class WebhookInboxWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(processed, {7010: 1, 7011: 1})
 
 
+    async def test_persistent_payment_retry_sends_throttled_developer_alert(self):
+        claim = await self._claim(7012)
+        self.db.conn.execute(
+            "UPDATE telegram_update_inbox SET attempts = 5 WHERE update_id = ?",
+            (7012,),
+        )
+        self.db.conn.commit()
+        claim["attempts"] = 5
+        claim["payload"] = json.dumps({
+            "update_id": 7012,
+            "message": {"successful_payment": {"invoice_payload": "test"}},
+        })
+
+        class _AlertBot:
+            def __init__(self):
+                self.messages = []
+
+            async def send_message(self, *, chat_id, text):
+                self.messages.append((chat_id, text))
+
+        app = _PTBLikeApplication(fail=True)
+        app.bot = _AlertBot()
+        worker = webhook_inbox.WebhookInboxWorker(
+            app, self.db, "sqlite",
+            update_factory=lambda payload, bot: SimpleNamespace(
+                update_id=payload["update_id"]
+            ),
+        )
+        original_resolver = webhook_inbox._retry_alert_chat_ids
+        webhook_inbox._retry_alert_chat_ids = lambda: {12345, 67890}
+        try:
+            await worker._process_claim(claim)
+        finally:
+            webhook_inbox._retry_alert_chat_ids = original_resolver
+
+        row = self.db.conn.execute(
+            "SELECT status, attempts FROM telegram_update_inbox WHERE update_id = ?",
+            (7012,),
+        ).fetchone()
+        self.assertEqual(row["status"], "pending")
+        self.assertEqual(row["attempts"], 5)
+        self.assertEqual([item[0] for item in app.bot.messages], [12345, 67890])
+        self.assertTrue(all("retry automatically" in item[1] for item in app.bot.messages))
+        self.assertTrue(all("Update ID: 7012" in item[1] for item in app.bot.messages))
+
+    async def test_retry_alert_milestones_are_sparse(self):
+        self.assertFalse(webhook_inbox._retry_alert_milestone(4))
+        self.assertTrue(webhook_inbox._retry_alert_milestone(5))
+        self.assertTrue(webhook_inbox._retry_alert_milestone(10))
+        self.assertTrue(webhook_inbox._retry_alert_milestone(25))
+        self.assertTrue(webhook_inbox._retry_alert_milestone(50))
+        self.assertFalse(webhook_inbox._retry_alert_milestone(99))
+        self.assertTrue(webhook_inbox._retry_alert_milestone(100))
+        self.assertFalse(webhook_inbox._retry_alert_milestone(101))
+
 if __name__ == "__main__":
     unittest.main()
