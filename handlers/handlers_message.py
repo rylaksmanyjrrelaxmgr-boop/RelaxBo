@@ -3900,7 +3900,7 @@ async def _bwm_check_nonblocking(
     banned_words: Optional[List[str]] = None
     try:
         banned_words = await asyncio.wait_for(
-            get_banned_words_cached(chat_id),
+            get_banned_words_cached(chat_id, raise_on_error=True),
             timeout=1.5,
         )
     except asyncio.TimeoutError:
@@ -3916,8 +3916,10 @@ async def _bwm_check_nonblocking(
             type(e).__name__, str(e)[:100])
         return None
 
+    # An empty list is a successful check with no match. None is
+    # reserved for an unavailable/failed check so the caller can fall back.
     if not banned_words:
-        return None
+        return ""
 
     # Phase 2: substring matching في executor (سريع جداً)
     loop = asyncio.get_running_loop()
@@ -4964,9 +4966,12 @@ class MessageHandlers:
 
             if _HAS_BWM and BannedWordsManager is not None:
                 try:
-                    matched = await _bwm_check_nonblocking(
+                    bwm_result = await _bwm_check_nonblocking(
                         ctx.analysis_text, chat_id)
-                    bwm_handled = True
+                    # Empty string = completed scan/no match; None = failure
+                    # or timeout, so allow the legacy fallback to retry.
+                    bwm_handled = bwm_result is not None
+                    matched = bwm_result or None
                 except asyncio.CancelledError:
                     raise
                 except Exception as _e_bwm:
