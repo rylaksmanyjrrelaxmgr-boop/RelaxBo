@@ -40,20 +40,23 @@ class FakeDB:
     async def get_plan_by_name(self, _name):
         return None
 
-    async def create_invoice(self, _user_id, _plan_id, _price, request_id=None):
+    async def create_invoice(self, _user_id, plan_id, price, request_id=None):
         number = "INV-TEST-1"
         self.invoice_status[number] = "pending"
         self.invoice_request_id = request_id
+        self.invoice_record = {
+            "number": number,
+            "user_id": _user_id,
+            "plan_id": plan_id,
+            "amount": price,
+            "status": "pending",
+        }
         return number
 
     async def get_invoice(self, number):
-        return {
-            "number": number,
-            "user_id": 12345,
-            "plan_id": 12 if number == "INV-TEST-1" else 22,
-            "amount": 50 if number == "INV-TEST-1" else 25,
-            "status": self.invoice_status.get(number),
-        }
+        if number != "INV-TEST-1":
+            return None
+        return {**self.invoice_record, "status": self.invoice_status.get(number)}
 
     async def execute(self, _query, params):
         self.cancel_attempts.append(params)
