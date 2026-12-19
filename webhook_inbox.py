@@ -225,3 +225,27 @@ async def retry_update(
             status, available_at, error_text, update_id, lock_token,
         )
     return changed == 1
+
+
+async def renew_update_lease(
+    db: Any,
+    update_id: int,
+    lock_token: str,
+    *,
+    now: Optional[float] = None,
+    lease_seconds: float = DEFAULT_LEASE_SECONDS,
+) -> bool:
+    """Extend only the lease still owned by this worker token."""
+    current = time.time() if now is None else float(now)
+    lease = float(lease_seconds)
+    if lease <= 0:
+        raise ValueError("lease_seconds must be positive")
+    async with db.transaction() as conn:
+        changed = await db._execute_with_conn(
+            conn,
+            f"UPDATE {TABLE_NAME} SET locked_until = ? "
+            "WHERE update_id = ? AND status = 'processing' "
+            "AND lock_token = ?",
+            current + lease, update_id, lock_token,
+        )
+    return changed == 1
