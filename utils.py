@@ -4479,16 +4479,12 @@ _NON_RETRYABLE_WEBHOOK_ERRORS = frozenset({
 })
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# 🆕 v7.10.29 FIX-WEBHOOK-DEDUP: dedup + fire-and-forget
-# ═══════════════════════════════════════════════════════════════════════════
-# المشكلة: webhook_handler كان ينفّذ process_update() بشكل متزامن (await)
-# ثم يرد 200 بعد اكتماله. مع handler ثقيل (/audit_full = 30-60s):
-#   - Telegram يرى timeout (>60s) → يُعيد إرسال نفس update_id
-#   - webhook ينفّذ مرة أخرى → حلقة مفرغة → عدة تقارير + GIL blocked
-#
-# الحل: ثلاث طبقات دفاع
-#   1) async def webhook_handler(request):
+# Durable webhook inbox:
+# - Persist the raw Telegram update before returning HTTP 200.
+# - A unique update_id makes Telegram retries idempotent.
+# - A background worker claims and processes committed rows.
+# - Handler failures are tracked by ErrorHandler and rescheduled for retry.
+async def webhook_handler(request):
     """Persist Telegram updates before acknowledging them to Telegram."""
     expected_secret = getattr(CONFIG, 'WEBHOOK_SECRET', None)
     if expected_secret:
@@ -4501,6 +4497,7 @@ _NON_RETRYABLE_WEBHOOK_ERRORS = frozenset({
     if _telegram_app is None or not hasattr(_telegram_app, 'bot'):
         logger.error("❌ Telegram app not initialized")
         return web.Response(status=503, text="Service Unavailable")
+    persistence_started = False
     try:
         raw_ct = request.content_type or ''
         ct = raw_ct.split(';')[0].strip().lower()
@@ -4522,6 +4519,7 @@ _NON_RETRYABLE_WEBHOOK_ERRORS = frozenset({
 
         # Acknowledge only after the durable insert commits. Duplicate IDs are
         # idempotent, including updates already completed or awaiting retry.
+        persistence_started = True
         inserted = await webhook_inbox.enqueue_update(DB, update_id, data)
         if not inserted:
             logger.debug("Webhook duplicate safely acknowledged: %s", update_id)
@@ -4529,7 +4527,8 @@ _NON_RETRYABLE_WEBHOOK_ERRORS = frozenset({
     except Exception as e:
         err_type = type(e).__name__.lower()
         err_msg = str(e)[:200]
-        if any(k in err_type for k in _NON_RETRYABLE_WEBHOOK_ERRORS):
+        if (not persistence_started
+                and any(k in err_type for k in _NON_RETRYABLE_WEBHOOK_ERRORS)):
             logger.warning(
                 "⚠️ Webhook non-retryable [%s]: %s", err_type, err_msg)
             return web.Response(status=200, text="OK")
