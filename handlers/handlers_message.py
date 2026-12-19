@@ -4985,7 +4985,10 @@ class MessageHandlers:
 
             if matched is None and not bwm_handled:
                 try:
-                    banned_words = await get_banned_words_cached(chat_id)
+                    banned_words = await asyncio.wait_for(
+                        get_banned_words_cached(chat_id),
+                        timeout=1.5,
+                    )
                 except Exception:
                     banned_words = None
                 if banned_words:
