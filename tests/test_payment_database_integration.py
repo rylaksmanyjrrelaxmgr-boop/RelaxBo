@@ -150,6 +150,31 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
             1,
         )
 
+    async def test_create_invoice_database_error_is_propagated_for_durable_retry(self):
+        class FailingInvoiceInsertDB(SQLiteSubscriptionHarness):
+            async def _execute_with_conn(self, conn, query, *params):
+                if query.startswith("INSERT INTO invoices"):
+                    raise RuntimeError("temporary invoice database outage")
+                return await super()._execute_with_conn(conn, query, *params)
+
+        db = FailingInvoiceInsertDB()
+        self.addCleanup(db.close)
+
+        with self.assertRaisesRegex(
+            RuntimeError, "temporary invoice database outage"
+        ):
+            await db.create_invoice(
+                user_id=22, plan_id=3, amount=100,
+                request_id="telegram:invoice-db-outage",
+            )
+
+        self.assertEqual(
+            db.conn.execute("SELECT COUNT(*) FROM invoices").fetchone()[0], 0
+        )
+        self.assertEqual(
+            db.conn.execute("SELECT COUNT(*) FROM invoice_requests").fetchone()[0], 0
+        )
+
     async def test_pre_checkout_claim_is_idempotent_and_expires_automatically(self):
         self.db.conn.execute(
             """
