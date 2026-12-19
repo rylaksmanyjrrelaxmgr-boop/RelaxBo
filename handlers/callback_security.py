@@ -108,6 +108,17 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 
+async def _persist_security_setting(chat_id: int, **values) -> bool:
+    """Persist a security setting and report failure without false success."""
+    try:
+        return bool(await DB.update_security_settings(chat_id, **values))
+    except Exception as exc:
+        logger.error(
+            "Failed to save security setting for chat=%s: %s",
+            chat_id, exc, exc_info=True)
+        return False
+
+
 # ═══════════════════════════════════════════════════════════════════
 # v9.7.21-PACKAGE-IMPORT-FIX: مساعد الاستيراد الآمن
 # ═══════════════════════════════════════════════════════════════════
@@ -1870,7 +1881,7 @@ class SecurityCallbacks:
                     await _trans('invalid_penalty_type', lang, "❌"),
                     bot=context.bot)
                 return True
-            saved = await DB.update_security_settings(
+            saved = await _persist_security_setting(
                 chat_id, **{col: duration})
             if not saved:
                 await _safe_answer(
@@ -2307,14 +2318,8 @@ class SecurityCallbacks:
                 return True
             penalty_type = parts[2]
             if penalty_type in _get_valid_penalty_types():
-                try:
-                    saved = await DB.update_security_settings(
-                        chat_id, violation_penalty=penalty_type)
-                except Exception as _save_error:
-                    logger.error(
-                        "Failed to save violation penalty for chat=%s: %s",
-                        chat_id, _save_error, exc_info=True)
-                    saved = False
+                saved = await _persist_security_setting(
+                    chat_id, violation_penalty=penalty_type)
                 if not saved:
                     await _safe_answer(
                         query,
