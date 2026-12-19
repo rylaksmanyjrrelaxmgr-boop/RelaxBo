@@ -22,6 +22,7 @@ class FakeDB:
         self.gift = gift
         self.invoice_requests = {}
         self.invoice_create_calls = 0
+        self.invoice_insert_calls = 0
 
     async def fetchone(self, *_args):
         return {
@@ -47,6 +48,7 @@ class FakeDB:
         if request_id in self.invoice_requests:
             return self.invoice_requests[request_id]
         number = "INV-TEST-1"
+        self.invoice_insert_calls += 1
         self.invoice_status[number] = "pending"
         self.invoice_request_id = request_id
         self.invoice_requests[request_id] = number
@@ -228,6 +230,7 @@ class InvoiceDeliverySafetyTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(db.invoice_requests["telegram:424242"], "INV-TEST-1")
         self.assertEqual(db.invoice_create_calls, 2)
+        self.assertEqual(db.invoice_insert_calls, 1)
         self.assertEqual(first_bot.delivered_invoices[0]["payload"],
                          second_bot.delivered_invoices[0]["payload"])
         self.assertEqual(
