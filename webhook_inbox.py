@@ -344,8 +344,11 @@ class WebhookInboxWorker:
             try:
                 monotonic_now = time.monotonic()
                 if monotonic_now - self._last_cleanup_at >= 3600.0:
-                    await prune_completed_updates(self.db)
                     self._last_cleanup_at = monotonic_now
+                    try:
+                        await prune_completed_updates(self.db)
+                    except Exception:
+                        logger.exception("Webhook inbox retention cleanup failed")
                 claim = await claim_next_update(
                     self.db, lease_seconds=self.lease_seconds
                 )
