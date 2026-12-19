@@ -1848,6 +1848,17 @@ async def pre_checkout(update, context):
         pass
 
 async def successful_payment(update, context):
+    async def _enqueue_payment_notification_retryable(*args, **kwargs):
+        try:
+            return await DB.enqueue_payment_notification(*args, **kwargs)
+        except Exception as _enqueue_error:
+            logger.exception(
+                "Payment notification outbox enqueue failed; requesting webhook retry"
+            )
+            raise _utils_module.WebhookRetryableError(
+                "Temporary database failure while enqueueing payment notification"
+            ) from _enqueue_error
+
     user_id = update.effective_user.id
     payment = update.message.successful_payment
     invoice, plan, data, err = await _validate_invoice_for_payment(user_id, payment.invoice_payload)
@@ -1927,14 +1938,14 @@ async def successful_payment(update, context):
                             "Temporary database failure while recovering already-issued gift"
                         ) from _gift_recovery_error
                     if _gift_code:
-                        await DB.enqueue_payment_notification(
+                        await _enqueue_payment_notification_retryable(
                             f"gift:{_pd['invoice']}", user_id,
                             "🎉 كود الهدية: "
                             f"<code>{_html_escape(str(_gift_code))}</code>",
                             "HTML",
                         )
                     else:
-                        await DB.enqueue_payment_notification(
+                        await _enqueue_payment_notification_retryable(
                             f"gift-missing:{_pd['invoice']}", user_id,
                             "⚠️ الفاتورة مدفوعة لكن لم يُعثر على كود الهدية. "
                             "تواصل مع الدعم مع رقم الفاتورة: "
@@ -1942,7 +1953,7 @@ async def successful_payment(update, context):
                             "HTML",
                         )
                 else:
-                    await DB.enqueue_payment_notification(
+                    await _enqueue_payment_notification_retryable(
                         f"subscription:{_pd['invoice']}", user_id,
                         "✅ تم تأكيد معالجة فاتورتك بنجاح.",
                     )
@@ -2013,7 +2024,7 @@ async def successful_payment(update, context):
                     and current_invoice.get('status') == 'paid'
                     and current_invoice.get('provider_payment_id') == payment_id):
                 # Recovery for payments committed before the outbox was enabled.
-                await DB.enqueue_payment_notification(
+                await _enqueue_payment_notification_retryable(
                     f"subscription:{invoice['number']}", user_id,
                     f"✅ تم تفعيل اشتراك {plan_name}!",
                 )
@@ -2088,14 +2099,14 @@ async def successful_payment(update, context):
                         "Temporary database failure while recovering gift code"
                     ) from _gift_code_error
                 if recovered_code:
-                    await DB.enqueue_payment_notification(
+                    await _enqueue_payment_notification_retryable(
                         f"gift:{invoice['number']}", user_id,
                         "🎉 كود الهدية: "
                         f"<code>{_html_escape(str(recovered_code))}</code>",
                         "HTML",
                     )
                 else:
-                    await DB.enqueue_payment_notification(
+                    await _enqueue_payment_notification_retryable(
                         f"gift-missing:{invoice['number']}", user_id,
                         "⚠️ الفاتورة مدفوعة لكن لم يُعثر على كود الهدية. "
                         "تواصل مع الدعم مع رقم الفاتورة: "
@@ -2115,7 +2126,7 @@ async def successful_payment(update, context):
                     )
                 except Exception:
                     pass
-                await DB.enqueue_payment_notification(
+                await _enqueue_payment_notification_retryable(
                     f"gift-failed:{invoice['number']}", user_id,
                     "⚠️ تعذر إكمال إنشاء كود الهدية. "
                     "تواصل مع الدعم مع رقم الفاتورة: "
