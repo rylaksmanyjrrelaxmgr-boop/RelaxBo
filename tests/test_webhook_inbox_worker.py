@@ -172,7 +172,7 @@ class WebhookInboxWorkerTests(unittest.IsolatedAsyncioTestCase):
         claim = await self._claim(7009)
         # A claim at attempt 9 must already have its attempt counter persisted
         # by claim_update(); retry_update only changes status/lease metadata.
-        await self.db.execute(
+        self.db.conn.execute(
             "UPDATE telegram_update_inbox SET attempts = 9 WHERE update_id = ?",
             (7009,),
         )
