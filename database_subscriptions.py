@@ -1271,17 +1271,23 @@ class SubscriptionMixin:
                         f"WHERE request_id = {_ph(1)}",
                         (request_id,),
                     )
-                    if existing and existing.get("invoice_number"):
-                        return str(existing["invoice_number"])
                 except Exception:
                     logger.exception(
                         "Could not recover invoice request id=%s", request_id
                     )
+                    raise RuntimeError(
+                        "Invoice creation failed and its request could not be recovered"
+                    ) from e
+                if existing and existing.get("invoice_number"):
+                    return str(existing["invoice_number"])
                 logger.error(
                     "create_invoice failed for request_id=%s: %s",
                     request_id, e, exc_info=True,
                 )
-                return ""
+                # No invoice won the idempotency race. Propagate the original
+                # database error so the durable webhook worker retries instead
+                # of completing a purchase callback with an empty invoice.
+                raise
 
         number = (
             f"INV-{TimeUtils.utc_now().strftime('%Y%m')}-"
