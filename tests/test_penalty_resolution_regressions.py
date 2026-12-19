@@ -12,10 +12,20 @@ _handlers_package = types.ModuleType("handlers")
 _handlers_package.__path__ = [
     str(Path(__file__).resolve().parents[1] / "handlers")
 ]
+_previous_handlers_package = sys.modules.get("handlers")
 sys.modules["handlers"] = _handlers_package
-
-from handlers.handlers_message import MessageHandlers
-from handlers.callback_security import _persist_security_setting
+try:
+    from handlers.handlers_message import MessageHandlers
+    from handlers.callback_security import _persist_security_setting
+    _handlers_message_module = sys.modules["handlers.handlers_message"]
+    _callback_security_module = sys.modules["handlers.callback_security"]
+finally:
+    # Do not leak the lightweight package stub into the rest of unittest
+    # discovery; other test modules must see the real handlers package.
+    if _previous_handlers_package is None:
+        sys.modules.pop("handlers", None)
+    else:
+        sys.modules["handlers"] = _previous_handlers_package
 
 
 class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
@@ -30,7 +40,7 @@ class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result)
 
     async def test_explicit_none_in_violation_setting_disables_penalty(self):
-        with patch("handlers.handlers_message.DB.get_violation_penalty", new=AsyncMock(return_value=None)):
+        with patch.object(_handlers_message_module.DB, "get_violation_penalty", new=AsyncMock(return_value=None)):
             result = await MessageHandlers._resolve_penalty(
                 -100123,
                 "violation",
@@ -40,8 +50,8 @@ class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, (None, 0))
 
     async def test_database_error_is_distinguished_from_no_specific_rule(self):
-        with patch(
-            "handlers.handlers_message.DB.get_violation_penalty",
+        with patch.object(
+            _handlers_message_module.DB, "get_violation_penalty",
             new=AsyncMock(side_effect=RuntimeError("database unavailable")),
         ):
             result = await MessageHandlers._resolve_penalty(
@@ -53,7 +63,7 @@ class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, (None, None))
 
     async def test_violation_penalty_uses_its_configured_duration(self):
-        with patch("handlers.handlers_message.DB.get_violation_penalty", new=AsyncMock(return_value=None)):
+        with patch.object(_handlers_message_module.DB, "get_violation_penalty", new=AsyncMock(return_value=None)):
             result = await MessageHandlers._resolve_penalty(
                 -100123,
                 "violation",
@@ -83,8 +93,8 @@ class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, 7200)
 
     async def test_failed_setting_write_is_not_reported_as_success(self):
-        with patch(
-            "handlers.callback_security.DB.update_security_settings",
+        with patch.object(
+            _callback_security_module.DB, "update_security_settings",
             new=AsyncMock(return_value=False),
         ):
             saved = await _persist_security_setting(
@@ -94,8 +104,8 @@ class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(saved)
 
     async def test_setting_write_exception_is_reported_as_failure(self):
-        with patch(
-            "handlers.callback_security.DB.update_security_settings",
+        with patch.object(
+            _callback_security_module.DB, "update_security_settings",
             new=AsyncMock(side_effect=RuntimeError("write failed")),
         ):
             saved = await _persist_security_setting(
@@ -105,8 +115,8 @@ class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(saved)
 
     async def test_real_banned_word_violation_uses_group_penalty_setting(self):
-        with patch(
-            "handlers.handlers_message.DB.get_violation_penalty",
+        with patch.object(
+            _handlers_message_module.DB, "get_violation_penalty",
             new=AsyncMock(return_value=None),
         ):
             result = await MessageHandlers._resolve_penalty(
@@ -123,8 +133,8 @@ class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, ("warn", 1200))
 
     async def test_real_violation_none_does_not_fall_back_to_mute(self):
-        with patch(
-            "handlers.handlers_message.DB.get_violation_penalty",
+        with patch.object(
+            _handlers_message_module.DB, "get_violation_penalty",
             new=AsyncMock(return_value=None),
         ):
             result = await MessageHandlers._resolve_penalty(
@@ -147,8 +157,8 @@ class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(duration, 0)
 
     async def test_specific_banned_word_rule_has_priority(self):
-        with patch(
-            "handlers.handlers_message.DB.get_violation_penalty",
+        with patch.object(
+            _handlers_message_module.DB, "get_violation_penalty",
             new=AsyncMock(return_value={
                 "penalty_type": "warn",
                 "duration_seconds": 75,
@@ -163,8 +173,8 @@ class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, ("warn", 75))
 
     async def test_flood_keeps_antiflood_specific_setting(self):
-        with patch(
-            "handlers.handlers_message.DB.get_violation_penalty",
+        with patch.object(
+            _handlers_message_module.DB, "get_violation_penalty",
             new=AsyncMock(return_value=None),
         ):
             result = await MessageHandlers._resolve_penalty(
