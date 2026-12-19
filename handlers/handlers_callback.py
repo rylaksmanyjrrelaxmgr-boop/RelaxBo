@@ -2471,7 +2471,10 @@ class CallbackHandlers:
         price = _coerce_int(plan_d.get('price'), 0)
         name = plan_d.get('name') or f"{days} days"
         description = plan_d.get('description') or name
-        invoice_number = await DB.create_invoice(user_id, plan_id, price)
+        request_id = f"telegram:{int(update.update_id)}"
+        invoice_number = await DB.create_invoice(
+            user_id, plan_id, price, request_id=request_id
+        )
         if not invoice_number:
             await safe_edit(query,
                 await _trans('invoice_failed', lang, "❌"),
@@ -2517,7 +2520,10 @@ class CallbackHandlers:
         price = _coerce_int(plan_d.get('price'), 0)
         name = plan_d.get('name') or 'Gift'
         description = plan_d.get('description') or "Gift code"
-        invoice_number = await DB.create_invoice(user_id, plan_id, price)
+        request_id = f"telegram:{int(update.update_id)}"
+        invoice_number = await DB.create_invoice(
+            user_id, plan_id, price, request_id=request_id
+        )
         if not invoice_number:
             await safe_edit(query,
                 await _trans('invoice_failed', lang, "❌"),
