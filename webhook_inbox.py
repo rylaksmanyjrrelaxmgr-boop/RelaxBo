@@ -6,6 +6,8 @@ being connected to the live request path.
 """
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import json
 import logging
 import secrets
@@ -249,3 +251,210 @@ async def renew_update_lease(
             current + lease, update_id, lock_token,
         )
     return changed == 1
+
+
+# The PTB error handler marks failures in the context of the worker task.
+# ContextVar keeps concurrent webhook updates isolated from one another.
+_CURRENT_UPDATE_FAILURE = contextvars.ContextVar(
+    "relaxbo_webhook_update_failure", default=None
+)
+
+
+def mark_current_update_failed(update: Any, error: Any) -> bool:
+    """Record a PTB handler error for the update currently being processed."""
+    state = _CURRENT_UPDATE_FAILURE.get()
+    update_id = getattr(update, "update_id", None) if update is not None else None
+    if not isinstance(state, dict) or update_id != state.get("update_id"):
+        return False
+    if state.get("error") is None:
+        state["error"] = error or RuntimeError("Unknown Telegram handler error")
+    return True
+
+
+class WebhookInboxWorker:
+    """Single-task polling worker for durable Telegram webhook updates."""
+
+    def __init__(
+        self,
+        app: Any,
+        db: Any,
+        db_type: str,
+        *,
+        poll_interval: float = 0.5,
+        lease_seconds: float = DEFAULT_LEASE_SECONDS,
+        max_attempts: int = 8,
+        update_factory: Any = None,
+    ) -> None:
+        self.app = app
+        self.db = db
+        self.db_type = db_type
+        self.poll_interval = max(0.1, float(poll_interval))
+        self.lease_seconds = max(30.0, float(lease_seconds))
+        self.max_attempts = max(1, int(max_attempts))
+        self.update_factory = update_factory
+        self._task = None
+        self._stopping = False
+
+    async def start(self) -> None:
+        if self._task is not None and not self._task.done():
+            return
+        await ensure_webhook_inbox_table(self.db, self.db_type)
+        self._stopping = False
+        self._task = asyncio.create_task(
+            self._run(), name="relaxbo-webhook-inbox"
+        )
+        logger.info("Webhook inbox worker started")
+
+    async def stop(self, timeout: float = 10.0) -> None:
+        self._stopping = True
+        task = self._task
+        self._task = None
+        if task is None:
+            return
+        task.cancel()
+        try:
+            await asyncio.wait_for(task, timeout=max(0.1, float(timeout)))
+        except asyncio.CancelledError:
+            pass
+        except asyncio.TimeoutError:
+            logger.warning("Webhook inbox worker did not stop within %.1fs", timeout)
+
+    async def _run(self) -> None:
+        while not self._stopping:
+            try:
+                claim = await claim_next_update(
+                    self.db, lease_seconds=self.lease_seconds
+                )
+                if claim is None:
+                    await asyncio.sleep(self.poll_interval)
+                    continue
+                await self._process_claim(claim)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Webhook inbox worker iteration failed")
+                await asyncio.sleep(min(5.0, self.poll_interval * 4))
+
+    async def _renew_lease(self, claim: Dict[str, Any], lost_lease: asyncio.Event) -> None:
+        interval = max(5.0, self.lease_seconds / 3.0)
+        while not lost_lease.is_set():
+            await asyncio.sleep(interval)
+            try:
+                renewed = await renew_update_lease(
+                    self.db,
+                    claim["update_id"],
+                    claim["lock_token"],
+                    lease_seconds=self.lease_seconds,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception(
+                    "Could not renew webhook lease for update_id=%s",
+                    claim["update_id"],
+                )
+                continue
+            if not renewed:
+                logger.error(
+                    "Webhook lease lost for update_id=%s",
+                    claim["update_id"],
+                )
+                lost_lease.set()
+                return
+
+    async def _process_claim(self, claim: Dict[str, Any]) -> None:
+        update_id = claim["update_id"]
+        processing_task = None
+        heartbeat_task = None
+        lost_lease = asyncio.Event()
+        lost_waiter = asyncio.create_task(lost_lease.wait())
+        state = {"update_id": update_id, "error": None}
+        token = _CURRENT_UPDATE_FAILURE.set(state)
+        try:
+            payload = json.loads(claim["payload"])
+            if self.update_factory is None:
+                from telegram import Update
+                update = Update.de_json(payload, self.app.bot)
+            else:
+                update = self.update_factory(payload, self.app.bot)
+            if update is None:
+                raise ValueError("Stored Telegram update could not be decoded")
+
+            processing_task = asyncio.create_task(
+                self.app.process_update(update),
+                name=f"wh-inbox-{update_id}",
+            )
+            heartbeat_task = asyncio.create_task(
+                self._renew_lease(claim, lost_lease),
+                name=f"wh-lease-{update_id}",
+            )
+            done, _ = await asyncio.wait(
+                (processing_task, lost_waiter),
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if lost_waiter in done and lost_lease.is_set():
+                processing_task.cancel()
+                await asyncio.gather(processing_task, return_exceptions=True)
+                return
+
+            await processing_task
+            if state["error"] is not None:
+                raise RuntimeError(
+                    f"Telegram handler failed: {state['error']}"
+                ) from state["error"]
+
+            if not await complete_update(
+                self.db, update_id, claim["lock_token"]
+            ):
+                logger.warning(
+                    "Webhook update completion rejected (lease no longer owned): %s",
+                    update_id,
+                )
+        except asyncio.CancelledError:
+            if processing_task is not None and not processing_task.done():
+                processing_task.cancel()
+                await asyncio.gather(processing_task, return_exceptions=True)
+            raise
+        except Exception as error:
+            logger.exception("Webhook update %s failed", update_id)
+            try:
+                await retry_update(
+                    self.db,
+                    update_id,
+                    claim["lock_token"],
+                    error,
+                    attempts=claim["attempts"],
+                    max_attempts=self.max_attempts,
+                    delay_seconds=min(60.0, 2.0 ** max(0, claim["attempts"] - 1)),
+                )
+            except Exception:
+                logger.exception("Could not schedule retry for update_id=%s", update_id)
+        finally:
+            _CURRENT_UPDATE_FAILURE.reset(token)
+            lost_waiter.cancel()
+            if heartbeat_task is not None:
+                heartbeat_task.cancel()
+                await asyncio.gather(heartbeat_task, return_exceptions=True)
+            await asyncio.gather(lost_waiter, return_exceptions=True)
+
+
+_WEBHOOK_INBOX_WORKER = None
+
+
+async def start_webhook_inbox_worker(app: Any, db: Any, db_type: str) -> None:
+    """Create/verify inbox storage and start the durable update worker."""
+    global _WEBHOOK_INBOX_WORKER
+    if _WEBHOOK_INBOX_WORKER is not None:
+        await _WEBHOOK_INBOX_WORKER.stop()
+    worker = WebhookInboxWorker(app, db, db_type)
+    await worker.start()
+    _WEBHOOK_INBOX_WORKER = worker
+
+
+async def stop_webhook_inbox_worker(timeout: float = 10.0) -> None:
+    """Stop the worker before the application database pool is closed."""
+    global _WEBHOOK_INBOX_WORKER
+    worker = _WEBHOOK_INBOX_WORKER
+    _WEBHOOK_INBOX_WORKER = None
+    if worker is not None:
+        await worker.stop(timeout=timeout)
