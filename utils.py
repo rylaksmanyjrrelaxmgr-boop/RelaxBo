@@ -4578,6 +4578,12 @@ class ErrorHandler:
     @staticmethod
     async def handle_error(update: Update,
                            context: ContextTypes.DEFAULT_TYPE) -> None:
+        # PTB routes handler exceptions here and may then return normally from
+        # Application.process_update(); mark the current durable update first.
+        try:
+            webhook_inbox.mark_current_update_failed(update, context.error)
+        except Exception:
+            logger.exception("Could not mark webhook update handler failure")
         try:
             error_msg = str(context.error)
             try:
