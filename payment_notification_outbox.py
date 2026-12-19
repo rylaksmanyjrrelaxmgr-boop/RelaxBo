@@ -6,7 +6,6 @@ import asyncio
 import html
 import logging
 
-from config import CONFIG
 from database import DB
 from utils import safe_send
 
@@ -19,6 +18,10 @@ _MAX_ATTEMPTS = 20
 
 def _payment_notification_admin_ids():
     """Return configured owner/developer IDs without duplicates."""
+    # Keep the worker importable in lightweight test/tools contexts where the
+    # optional environment loader used by config.py is not installed.
+    from config import CONFIG
+
     ids = set()
     for value in (
         getattr(CONFIG, "PRIMARY_OWNER_ID", 0),
