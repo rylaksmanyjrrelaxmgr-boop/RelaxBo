@@ -6,7 +6,21 @@ import sys
 from types import ModuleType, SimpleNamespace
 from unittest import mock
 
-import payment_notification_outbox as outbox
+def _utils_module():
+    module = ModuleType("utils")
+
+    async def safe_send(*args, **kwargs):
+        return None
+
+    module.safe_send = safe_send
+    return module
+
+
+# The CI test job intentionally installs only database drivers. Keep this
+# worker-focused suite independent from the full Telegram runtime dependency
+# graph imported by utils.py.
+with mock.patch.dict(sys.modules, {"utils": _utils_module()}):
+    import payment_notification_outbox as outbox
 
 
 ROOT = Path(__file__).resolve().parents[1]
