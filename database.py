@@ -7887,8 +7887,9 @@ class Database(
             return total_expired
         except Exception as e:
             logger.error(
-                f"❌ expire_penalties: {e}", exc_info=True)
-            return total_expired
+                "❌ expire_penalties failed "
+                f"({type(e).__name__}): {e}", exc_info=True)
+            raise
 
     async def get_user_penalty_count(
         self, user_id: int, chat_id: int,
