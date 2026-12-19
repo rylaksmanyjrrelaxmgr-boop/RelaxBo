@@ -168,6 +168,52 @@ class WebhookInboxWorkerTests(unittest.IsolatedAsyncioTestCase):
             "edited_message": {"successful_payment": {"total_amount": 10}},
         }))
 
+    async def test_invoice_purchase_callback_retries_beyond_normal_limit(self):
+        claim = await self._claim(7009)
+        claim["attempts"] = 8
+        claim["payload"] = json.dumps({
+            "update_id": 7009,
+            "callback_query": {
+                "id": "callback-7009",
+                "data": "buy_sub_30",
+                "from": {"id": 12345},
+            },
+        })
+        app = _PTBLikeApplication(fail=True)
+        worker = webhook_inbox.WebhookInboxWorker(
+            app,
+            self.db,
+            "sqlite",
+            update_factory=lambda payload, bot: SimpleNamespace(
+                update_id=payload["update_id"]
+            ),
+        )
+
+        await worker._process_claim(claim)
+
+        row = self.db.conn.execute(
+            "SELECT status, attempts, last_error FROM telegram_update_inbox "
+            "WHERE update_id = ?",
+            (7009,),
+        ).fetchone()
+        self.assertEqual(row["status"], "pending")
+        self.assertEqual(row["attempts"], 9)
+        self.assertIn("simulated handler failure", row["last_error"])
+
+    async def test_invoice_purchase_callback_detection_is_strict(self):
+        self.assertTrue(webhook_inbox._is_invoice_purchase_callback_update({
+            "callback_query": {"data": "buy_sub_30"},
+        }))
+        self.assertTrue(webhook_inbox._is_invoice_purchase_callback_update({
+            "callback_query": {"data": "buy_gift:22"},
+        }))
+        self.assertFalse(webhook_inbox._is_invoice_purchase_callback_update({
+            "callback_query": {"data": "buy_plan:30"},
+        }))
+        self.assertFalse(webhook_inbox._is_invoice_purchase_callback_update({
+            "message": {"text": "buy_sub_30"},
+        }))
+
     async def test_raised_processing_exception_is_retried(self):
         claim = await self._claim(7003)
 
