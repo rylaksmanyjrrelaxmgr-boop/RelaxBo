@@ -121,6 +121,52 @@ class PaymentNotificationOutboxTests(unittest.TestCase):
             )
         safe_send.assert_not_awaited()
 
+
+    def test_worker_alerts_only_after_database_confirms_dead_transition(self):
+        async def run_case(retry_scheduled):
+            database = SimpleNamespace(
+                claim_payment_notification=mock.AsyncMock(
+                    side_effect=[
+                        {
+                            "id": 88,
+                            "claim_token": "claim-88",
+                            "user_id": 912,
+                            "message": "payment confirmed",
+                            "parse_mode": None,
+                            "attempts": 19,
+                        },
+                        None,
+                    ]
+                ),
+                retry_payment_notification=mock.AsyncMock(
+                    return_value=retry_scheduled
+                ),
+                mark_payment_notification_sent=mock.AsyncMock(
+                    return_value=True
+                ),
+            )
+            alert = mock.AsyncMock()
+            sleep = mock.AsyncMock(side_effect=asyncio.CancelledError)
+            with mock.patch.object(outbox, "DB", database), \
+                 mock.patch.object(outbox, "safe_send", mock.AsyncMock(return_value=None)), \
+                 mock.patch.object(outbox, "_alert_payment_notification_dead_letter", alert), \
+                 mock.patch.object(outbox.asyncio, "sleep", sleep):
+                with self.assertRaises(asyncio.CancelledError):
+                    await outbox.payment_notification_outbox_loop(mock.sentinel.bot)
+            database.retry_payment_notification.assert_awaited_once_with(
+                88, "claim-88", 20, "safe_send returned None",
+                max_attempts=outbox._MAX_ATTEMPTS,
+            )
+            return alert
+
+        confirmed_alert = asyncio.run(run_case(True))
+        confirmed_alert.assert_awaited_once_with(
+            mock.sentinel.bot, 88, 912, 20, "safe_send returned None",
+        )
+
+        stale_claim_alert = asyncio.run(run_case(False))
+        stale_claim_alert.assert_not_awaited()
+
     def test_payment_handler_no_longer_sends_success_inline(self):
         start = BOT.index("async def successful_payment")
         end = BOT.index("async def keep_alive", start)
