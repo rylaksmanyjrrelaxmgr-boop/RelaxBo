@@ -5064,6 +5064,12 @@ class MessageHandlers:
     @staticmethod
     def _get_penalty_duration(settings, violation_type):
         try:
+            if violation_type in ('violation', 'violation_penalty'):
+                raw = settings.get(
+                    'violation_penalty_duration',
+                    settings.get('auto_mute_duration', 3600))
+                # Zero is the explicit permanent-duration setting.
+                return max(0, int(raw))
             if violation_type in ('flood', 'antiflood'):
                 raw = settings.get(
                     'antiflood_penalty_duration',
@@ -5149,8 +5155,13 @@ class MessageHandlers:
         try:
             penalty_rule = await DB.get_violation_penalty(
                 chat_id, violation_type)
-        except Exception:
-            pass
+        except Exception as _penalty_db_error:
+            logger.warning(
+                "⚠️ penalty rule lookup failed | chat=%s violation=%s: %s",
+                chat_id, violation_type, _penalty_db_error)
+            # Distinguish an unavailable DB from a genuine missing rule.
+            # The caller must preserve strikes rather than reset them.
+            return None, None
         penalty_rule = _row_to_dict_local(penalty_rule)
         if penalty_rule:
             ptype = penalty_rule.get('penalty_type')
@@ -5408,6 +5419,12 @@ class MessageHandlers:
 
         async def _penalty_branch():
             try:
+                if duration_seconds is None:
+                    logger.warning(
+                        "⚠️ penalty resolution unavailable; preserving strikes "
+                        "| chat=%s user=%s violation=%s",
+                        chat_id, user_id, violation_type)
+                    return
                 if not penalty_type:
                     try:
                         await DB.reset_violation_count(user_id, chat_id)
