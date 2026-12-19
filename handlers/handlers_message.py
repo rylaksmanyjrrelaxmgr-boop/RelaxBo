@@ -5062,14 +5062,22 @@ class MessageHandlers:
         if _stage_ms >= 500:
             logger.warning("⏱️ GROUP-STAGE auto_reply=%.0fms | chat=%s", _stage_ms, chat_id)
     @staticmethod
+    def _uses_violation_penalty_setting(violation_type):
+        """Return whether a violation uses the group's general violation rule."""
+        if violation_type in ('violation', 'violation_penalty'):
+            return True
+        special_types = {
+            'flood', 'antiflood', 'night', 'night_mode',
+            'delete_penalty', 'warn_penalty', 'postbot_pattern',
+        }
+        return (
+            violation_type in getattr(DB, 'VALID_VIOLATION_TYPES', ())
+            and violation_type not in special_types
+        )
+
+    @staticmethod
     def _get_penalty_duration(settings, violation_type):
         try:
-            if violation_type in ('violation', 'violation_penalty'):
-                raw = settings.get('violation_penalty_duration')
-                if raw is None:
-                    raw = settings.get('auto_mute_duration', 3600)
-                # Zero is the explicit permanent-duration setting.
-                return max(0, int(raw))
             if violation_type in ('flood', 'antiflood'):
                 raw = settings.get(
                     'antiflood_penalty_duration',
@@ -5081,6 +5089,14 @@ class MessageHandlers:
                 raw = settings.get(
                     'night_mode_action_duration', 3600)
                 return max(_FLOOD_MIN_DURATION_SEC, int(raw or 3600))
+            if MessageHandlers._uses_violation_penalty_setting(
+                violation_type
+            ):
+                raw = settings.get('violation_penalty_duration')
+                if raw is None:
+                    raw = settings.get('auto_mute_duration', 3600)
+                # Zero is the explicit permanent-duration setting.
+                return max(0, int(raw))
             raw = settings.get('auto_mute_duration', 3600)
             return max(_FLOOD_MIN_DURATION_SEC, int(raw or 3600))
         except (TypeError, ValueError):
@@ -5179,7 +5195,9 @@ class MessageHandlers:
                 'antiflood_penalty', _FLOOD_DEFAULT_PENALTY)
         elif violation_type in ('night', 'night_mode'):
             ptype = settings.get('night_mode_action', 'mute')
-        elif violation_type in ('violation', 'violation_penalty'):
+        elif MessageHandlers._uses_violation_penalty_setting(
+            violation_type
+        ):
             ptype = settings.get(
                 'violation_penalty',
                 settings.get('auto_penalty', 'mute'))
@@ -5193,8 +5211,6 @@ class MessageHandlers:
                 settings.get('auto_penalty', 'mute'))
         else:
             ptype = settings.get('auto_penalty', 'mute')
-            if ptype == 'none':
-                ptype = 'mute'
         if ptype == 'none' or ptype is None:
             return None, 0
         if ptype not in ('mute', 'ban', 'restrict', 'kick', 'warn'):
