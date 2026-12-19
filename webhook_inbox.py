@@ -353,12 +353,12 @@ async def _notify_retry_escalation(app: Any, update_id: int, attempts: int, erro
         update_kind = "invoice purchase callback"
     else:
         update_kind = "webhook update"
-    error_text = str(error).replace("\\n", " ")[:300]
+    error_text = str(error).replace("\n", " ")[:300]
     message = (
-        "⚠️ RelaxBo webhook update still failing and will retry automatically.\\n"
-        f"Update ID: {update_id}\\n"
-        f"Type: {update_kind}\\n"
-        f"Attempts: {attempts}\\n"
+        "⚠️ RelaxBo webhook update still failing and will retry automatically.\n"
+        f"Update ID: {update_id}\n"
+        f"Type: {update_kind}\n"
+        f"Attempts: {attempts}\n"
         f"Last error: {error_text}"
     )
     for chat_id in sorted(recipients):
