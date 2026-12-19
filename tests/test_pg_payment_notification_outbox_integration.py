@@ -203,6 +203,15 @@ class PostgreSQLPaymentOutboxIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await self.db.renew_payment_notification_lease(
             claimed["id"], claimed["claim_token"], lease_seconds=300
         ))
+        # An expired claim must not acknowledge or reschedule the row,
+        # even if no replacement worker has claimed it yet.
+        self.assertFalse(await self.db.mark_payment_notification_sent(
+            claimed["id"], claimed["claim_token"]
+        ))
+        self.assertFalse(await self.db.retry_payment_notification(
+            claimed["id"], claimed["claim_token"], 1,
+            "stale worker must not retry", max_attempts=20,
+        ))
         reclaimed = await self.db.claim_payment_notification()
         self.assertIsNotNone(reclaimed)
         self.assertNotEqual(reclaimed["claim_token"], claimed["claim_token"])
