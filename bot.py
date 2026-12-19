@@ -868,7 +868,7 @@ async def _initialize_with_retry(
                 attempt, max_attempts, str(_e)[:120], delay,
             )
             try:
-                await app.bot.delete_webhook(drop_pending_updates=True)
+                await app.bot.delete_webhook(drop_pending_updates=False)
             except Exception:
                 pass
         except _NetworkError as _e:
@@ -1749,10 +1749,13 @@ async def _validate_invoice_for_payment(user_id: int, payload: str):
     if not plan_id:
         return None, None, None, "plan_missing"
     try:
-        plan = (await DB.get_plan(plan_id) if payment_type == 'subscription'
-                else await DB.get_gift_plan(plan_id))
+        plan = (
+            await DB.get_plan_for_payment(plan_id)
+            if payment_type == 'subscription'
+            else await DB.get_gift_plan_for_payment(plan_id)
+        )
     except Exception as _e:
-        logger.error("DB.get_plan(%s) failed: %s", plan_id, _e)
+        logger.error("DB payment-plan lookup(%s) failed: %s", plan_id, _e)
         return None, None, None, "db_error"
     if not plan:
         return None, None, None, "plan_missing"
@@ -1869,52 +1872,77 @@ async def successful_payment(update, context):
             )
         except Exception:
             logger.exception("Could not notify developers about unverified payment")
-        if _invoice_ref:
-            await safe_send(
-                context.bot, user_id,
-                "⚠️ استلمنا إشعار الدفع لكن تعذر التحقق منه بسبب عطل مؤقت. "
-                "لا تعاود الدفع الآن؛ تواصل مع الدعم وأرسل رقم الفاتورة: "
-                f"<code>{_html_escape(str(_invoice_ref))}</code>",
-                parse_mode='HTML',
+        try:
+            if _invoice_ref:
+                await safe_send(
+                    context.bot, user_id,
+                    "⚠️ استلمنا إشعار الدفع لكن تعذر التحقق منه بسبب عطل مؤقت. "
+                    "لا تعاود الدفع الآن؛ تواصل مع الدعم وأرسل رقم الفاتورة: "
+                    f"<code>{_html_escape(str(_invoice_ref))}</code>",
+                    parse_mode='HTML',
+                )
+            else:
+                await safe_send(
+                    context.bot, user_id,
+                    "⚠️ استلمنا إشعار الدفع لكن تعذر التحقق منه حالياً. "
+                    "لا تعاود الدفع؛ تواصل مع الدعم وأرسل تفاصيل العملية.",
+                )
+        except Exception:
+            logger.exception(
+                "Could not notify user about temporary payment verification failure"
             )
-        else:
-            await safe_send(
-                context.bot, user_id,
-                "⚠️ استلمنا إشعار الدفع لكن تعذر التحقق منه حالياً. "
-                "لا تعاود الدفع؛ تواصل مع الدعم وأرسل تفاصيل العملية.",
-            )
-        return
+        raise _utils_module.WebhookRetryableError(
+            "Temporary database failure while validating successful payment"
+        )
     if invoice is None or plan is None:
         try:
             _pd = json.loads(payment.invoice_payload)
-            if _pd.get('invoice'):
+        except (TypeError, ValueError):
+            _pd = {}
+        if isinstance(_pd, dict) and _pd.get('invoice'):
+            try:
                 _existing = await DB.get_invoice(_pd['invoice'])
-                if (_existing and _existing.get('user_id') == user_id
-                        and _existing.get('status') == 'paid'):
-                    if _pd.get('type') == 'gift':
+            except Exception as _invoice_recovery_error:
+                logger.exception(
+                    "Could not recover previously paid invoice=%s",
+                    _pd['invoice'],
+                )
+                raise _utils_module.WebhookRetryableError(
+                    "Temporary database failure while recovering paid invoice"
+                ) from _invoice_recovery_error
+            if (_existing and _existing.get('user_id') == user_id
+                    and _existing.get('status') == 'paid'):
+                if _pd.get('type') == 'gift':
+                    try:
                         _gift_code = await DB.get_gift_code_for_invoice(
                             _pd['invoice']
                         )
-                        if _gift_code:
-                            await safe_send(
-                                context.bot, user_id,
-                                "🎉 كود الهدية: "
-                                f"<code>{_html_escape(str(_gift_code))}</code>",
-                                parse_mode='HTML',
-                            )
-                        else:
-                            await safe_send(
-                                context.bot, user_id,
-                                "⚠️ الفاتورة مدفوعة لكن لم يُعثر على كود الهدية. "
-                                "تواصل مع الدعم مع رقم الفاتورة: "
-                                f"<code>{_html_escape(str(_pd['invoice']))}</code>",
-                                parse_mode='HTML',
-                            )
+                    except Exception as _gift_recovery_error:
+                        logger.exception(
+                            "Could not recover already-issued gift code invoice=%s",
+                            _pd['invoice'],
+                        )
+                        raise _utils_module.WebhookRetryableError(
+                            "Temporary database failure while recovering already-issued gift"
+                        ) from _gift_recovery_error
+                    if _gift_code:
+                        await safe_send(
+                            context.bot, user_id,
+                            "🎉 كود الهدية: "
+                            f"<code>{_html_escape(str(_gift_code))}</code>",
+                            parse_mode='HTML',
+                        )
                     else:
-                        await safe_send(context.bot, user_id, "✅ الفاتورة معالجة مسبقاً.")
-                    return
-        except Exception:
-            pass
+                        await safe_send(
+                            context.bot, user_id,
+                            "⚠️ الفاتورة مدفوعة لكن لم يُعثر على كود الهدية. "
+                            "تواصل مع الدعم مع رقم الفاتورة: "
+                            f"<code>{_html_escape(str(_pd['invoice']))}</code>",
+                            parse_mode='HTML',
+                        )
+                else:
+                    await safe_send(context.bot, user_id, "✅ الفاتورة معالجة مسبقاً.")
+                return
         await safe_send(context.bot, user_id, "❌ خطأ في معالجة الدفع.")
         return
     if not isinstance(data, dict):
@@ -1953,7 +1981,11 @@ async def successful_payment(update, context):
                 user_id=user_id, invoice_number=invoice['number'],
                 payment_id=payment_id, plan_id=plan['id'],
             )
-        except Exception:
+        except Exception as _activation_error:
+            logger.exception(
+                "Subscription activation failed invoice=%s",
+                invoice['number'],
+            )
             success = False
         if success:
             await safe_send(context.bot, user_id, f"✅ تم تفعيل اشتراك {plan_name}!")
@@ -1991,12 +2023,22 @@ async def successful_payment(update, context):
                     logger.exception(
                         "Could not notify developers about failed subscription activation"
                     )
-                await safe_send(
-                    context.bot, user_id,
-                    "⚠️ استلمنا إشعار الدفع لكن تعذر تأكيد تفعيل الاشتراك. "
-                    "لا تعاود الدفع؛ تواصل مع الدعم وأرسل رقم الفاتورة: "
-                    f"<code>{_html_escape(str(invoice['number']))}</code>",
-                    parse_mode='HTML',
+                try:
+                    await safe_send(
+                        context.bot, user_id,
+                        "⚠️ استلمنا إشعار الدفع لكن تعذر تأكيد تفعيل الاشتراك. "
+                        "لا تعاود الدفع؛ تواصل مع الدعم وأرسل رقم الفاتورة: "
+                        f"<code>{_html_escape(str(invoice['number']))}</code>",
+                        parse_mode='HTML',
+                    )
+                except Exception:
+                    logger.exception(
+                        "Could not notify user about failed subscription activation"
+                    )
+                if current_invoice and current_invoice.get('status') == 'paid':
+                    return
+                raise _utils_module.WebhookRetryableError(
+                    "Subscription payment was not committed"
                 )
     elif data.get('type') == 'gift':
         try:
@@ -2023,16 +2065,28 @@ async def successful_payment(update, context):
             current = None
             try:
                 current = await DB.get_invoice(invoice['number'])
-            except Exception:
-                pass
+            except Exception as _invoice_check_error:
+                logger.exception(
+                    "Could not confirm gift payment state invoice=%s",
+                    invoice['number'],
+                )
+                raise _utils_module.WebhookRetryableError(
+                    "Temporary database failure while confirming gift payment"
+                ) from _invoice_check_error
             if current and current.get('status') == 'paid':
                 recovered_code = None
                 try:
                     recovered_code = await DB.get_gift_code_for_invoice(
                         invoice['number']
                     )
-                except Exception:
-                    pass
+                except Exception as _gift_code_error:
+                    logger.exception(
+                        "Could not recover gift code invoice=%s",
+                        invoice['number'],
+                    )
+                    raise _utils_module.WebhookRetryableError(
+                        "Temporary database failure while recovering gift code"
+                    ) from _gift_code_error
                 if recovered_code:
                     await safe_send(
                         context.bot, user_id,
@@ -2049,6 +2103,10 @@ async def successful_payment(update, context):
                         parse_mode='HTML',
                     )
             else:
+                if current and current.get('status') == 'pending':
+                    raise _utils_module.WebhookRetryableError(
+                        "Gift invoice remains pending after successful payment"
+                    )
                 try:
                     await _notify_dev_log(
                         context,
@@ -3648,10 +3706,10 @@ async def main():
             webhook_url = f"https://{hostname}/{bot_token}"
             logger.info("🔗 Webhook: %s", _safe_url(webhook_url))
 
-            await app.bot.delete_webhook(drop_pending_updates=True)
+            await app.bot.delete_webhook(drop_pending_updates=False)
             await app.bot.set_webhook(
                 url=webhook_url,
-                drop_pending_updates=True,
+                drop_pending_updates=False,
                 allowed_updates=ALLOWED_UPDATES,
                 secret_token=(getattr(CONFIG, "WEBHOOK_SECRET", "") or None),
             )
@@ -3733,7 +3791,7 @@ async def main():
                     raise RuntimeError("app.running=False")
                 _polling_state["running"] = True
                 await app.updater.start_polling(
-                    drop_pending_updates=True,
+                    drop_pending_updates=False,
                     allowed_updates=ALLOWED_UPDATES,
                 )
                 logger.warning("⚠️ POLLING STARTED")

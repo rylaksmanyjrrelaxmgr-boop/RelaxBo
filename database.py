@@ -4966,6 +4966,28 @@ class Database(
             # Re-read exact column names after the batch migration. Avoid
             # SHOW COLUMNS ... LIKE on MySQL here because underscores in a
             # LIKE pattern are wildcards and could produce a false positive.
+            invoice_columns = await self._fetch_all_columns_map(
+                conn, ["invoices"]
+            )
+            if "duration_days_snapshot" not in invoice_columns.get("invoices", set()):
+                raise RuntimeError(
+                    "Required migration missing: invoices.duration_days_snapshot"
+                )
+
+            # Existing invoices have no historical duration snapshot. Freeze
+            # their current plan duration once so later plan edits cannot
+            # change outstanding invoices or already-issued gift codes.
+            if await _table_exists(conn, "plans"):
+                await self._execute_with_conn(
+                    conn,
+                    "UPDATE invoices SET duration_days_snapshot = ("
+                    "SELECT p.duration_days FROM plans p "
+                    "WHERE p.id = invoices.plan_id) "
+                    "WHERE duration_days_snapshot IS NULL AND EXISTS ("
+                    "SELECT 1 FROM plans p WHERE p.id = invoices.plan_id "
+                    "AND p.duration_days IS NOT NULL AND p.duration_days > 0)",
+                )
+
             gift_columns = await self._fetch_all_columns_map(
                 conn, ["gift_codes"]
             )

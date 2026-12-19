@@ -4742,6 +4742,7 @@ async def create_tables_sqlite(conn, logger, TimeUtils):
             provider_payment_id TEXT,
             paid_at TEXT,
             created_at TEXT,
+            duration_days_snapshot INTEGER,
             FOREIGN KEY (user_id) REFERENCES users(user_id)
                 ON DELETE CASCADE,
             FOREIGN KEY (plan_id) REFERENCES plans(id)

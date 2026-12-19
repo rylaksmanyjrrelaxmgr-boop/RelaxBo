@@ -49,6 +49,7 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.database_module = database_module
         self.original_migrations = database_module._MIGRATIONS_TYPES
         database_module._MIGRATIONS_TYPES = {
+            "invoices": [("duration_days_snapshot", "INTEGER")],
             "gift_codes": [("invoice_number", "VARCHAR(128)")],
         }
 
@@ -73,9 +74,8 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         async def skip_delete_penalty_type(conn):
             return False
 
-        # Keep this test focused on the gift schema migration. These unrelated
-        # migrations require their own production tables and are not part of
-        # the isolated schema under test.
+        # Keep this test focused on payment invoice/gift schema migrations.
+        # Other migrations require unrelated production tables.
         self.db._ensure_text_hash_column = skip_text_hash
         self.db._ensure_bigint_ids = skip_bigint_ids
         self.db._migrate_delete_penalty_type = skip_delete_penalty_type
@@ -227,6 +227,66 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.db._initialized = False
             self.db._pool = None
 
+    async def test_mysql_create_invoice_captures_duration_snapshot(self):
+        await self._execute("DROP TABLE IF EXISTS plans")
+        await self._execute(
+            """
+            CREATE TABLE plans (
+                id BIGINT PRIMARY KEY,
+                duration_days INT NULL,
+                is_active TINYINT NOT NULL DEFAULT 1
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """
+        )
+        await self._execute(
+            "INSERT INTO plans(id, duration_days, is_active) "
+            "VALUES (1, 30, 1), (2, 14, 0), (3, NULL, 1), (4, 0, 1)"
+        )
+        await self._execute(
+            "INSERT INTO invoices "
+            "(number, user_id, plan_id, amount, currency, status) "
+            "VALUES ('INV-LEGACY-SNAPSHOT', 7101, 1, 500, 'XTR', 'pending')"
+        )
+        await self.db._migrate_schema(self.conn)
+        legacy_snapshot = await self._fetchone(
+            "SELECT duration_days_snapshot FROM invoices "
+            "WHERE number = %s",
+            ("INV-LEGACY-SNAPSHOT",),
+        )
+        self.assertEqual(legacy_snapshot, (30,))
+        self.db._pool = _SingleConnectionPool(self.conn)
+        self.db._initialized = True
+        try:
+            invoice_number = await self.db.create_invoice(
+                7101, 1, 500, currency="XTR", provider="xtr"
+            )
+            self.assertTrue(invoice_number)
+            snapshot = await self._fetchone(
+                "SELECT plan_id, amount, status, duration_days_snapshot "
+                "FROM invoices WHERE number = %s",
+                (invoice_number,),
+            )
+            self.assertEqual(snapshot, (1, 500, "pending", 30))
+
+            await self._execute(
+                "UPDATE plans SET duration_days = 7 WHERE id = 1"
+            )
+            unchanged = await self._fetchone(
+                "SELECT duration_days_snapshot FROM invoices WHERE number = %s",
+                (invoice_number,),
+            )
+            self.assertEqual(unchanged, (30,))
+
+            for invalid_plan_id in (2, 3, 4):
+                rejected = await self.db.create_invoice(
+                    7101, invalid_plan_id, 100
+                )
+                self.assertEqual(rejected, "")
+        finally:
+            self.db._initialized = False
+            self.db._pool = None
+            await self._execute("DROP TABLE IF EXISTS plans")
+
     async def test_mysql_concurrent_gift_claim_creates_exactly_one_code(self):
         await self.db._migrate_schema(self.conn)
         parsed = urlparse(os.getenv("RELAXBO_TEST_MYSQL_URL"))
@@ -369,6 +429,11 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(
             await self.db._column_exists(
                 self.conn, "gift_codes", "invoice_number"
+            )
+        )
+        self.assertTrue(
+            await self.db._column_exists(
+                self.conn, "invoices", "duration_days_snapshot"
             )
         )
         self.assertTrue(
