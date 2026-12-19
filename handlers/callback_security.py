@@ -1870,7 +1870,12 @@ class SecurityCallbacks:
                     await _trans('invalid_penalty_type', lang, "❌"),
                     bot=context.bot)
                 return True
-            await DB.update_security_settings(chat_id, **{col: duration})
+            saved = await DB.update_security_settings(
+                chat_id, **{col: duration})
+            if not saved:
+                await _safe_answer(
+                    query, "❌ تعذّر حفظ مدة العقوبة. حاول مرة أخرى.")
+                return True
             await SecurityCallbacks._invalidate_security_settings_cache(
                 chat_id)
             # v5.7.72 set_duration_feedback_fixed: toast + return to hub
@@ -2302,8 +2307,19 @@ class SecurityCallbacks:
                 return True
             penalty_type = parts[2]
             if penalty_type in _get_valid_penalty_types():
-                await DB.update_security_settings(chat_id,
-                    violation_penalty=penalty_type)
+                try:
+                    saved = await DB.update_security_settings(
+                        chat_id, violation_penalty=penalty_type)
+                except Exception as _save_error:
+                    logger.error(
+                        "Failed to save violation penalty for chat=%s: %s",
+                        chat_id, _save_error, exc_info=True)
+                    saved = False
+                if not saved:
+                    await _safe_answer(
+                        query,
+                        "❌ تعذّر حفظ إعداد العقوبة. حاول مرة أخرى.")
+                    return True
                 await SecurityCallbacks._invalidate_security_settings_cache(
                     chat_id
                 )
