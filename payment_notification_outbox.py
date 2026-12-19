@@ -119,9 +119,19 @@ async def payment_notification_outbox_loop(bot) -> None:
                         max_attempts=_MAX_ATTEMPTS,
                     )
                     if retry_scheduled and attempt >= _MAX_ATTEMPTS:
-                        await _alert_payment_notification_dead_letter(
-                            bot, row_id, user_id, attempt, str(exc),
-                        )
+                        try:
+                            await _alert_payment_notification_dead_letter(
+                                bot, row_id, user_id, attempt, str(exc),
+                            )
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception:
+                            # The database transition already succeeded. Keep
+                            # alert failures distinct from retry scheduling.
+                            logger.exception(
+                                "Could not alert operators for payment notification dead-letter row=%s",
+                                row_id,
+                            )
                 except asyncio.CancelledError:
                     raise
                 except Exception:
