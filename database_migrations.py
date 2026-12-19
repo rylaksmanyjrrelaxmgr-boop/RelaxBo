@@ -307,6 +307,10 @@ _MIGRATIONS_TYPES: Dict[str, List[Tuple[str, str]]] = {
     "users": [
         ("active_channel", "INTEGER DEFAULT NULL")
     ],
+    "gift_codes": [
+        # Unique invoice reference allows safe recovery after a lost reply.
+        ("invoice_number", "VARCHAR(128)"),
+    ],
     "bot_groups": [
         ("log_channel_id", "BIGINT DEFAULT NULL"),
     ],
@@ -465,14 +469,17 @@ class MigrationsMixin:
                 cursor = await conn.cursor()
                 try:
                     await cursor.execute(
-                        f"SHOW COLUMNS FROM `{table}` LIKE %s",
-                        (col_name,),
+                        "SELECT 1 FROM information_schema.columns "
+                        "WHERE table_schema = DATABASE() "
+                        "AND table_name = %s AND column_name = %s",
+                        (table, col_name),
                     )
                     exists = await cursor.fetchone()
                 finally:
                     await cursor.close()
                 if not exists:
-                    await conn.execute(
+                    await self._execute_with_conn(
+                        conn,
                         f"ALTER TABLE `{table}` "
                         f"ADD COLUMN `{col_name}` {col_def}"
                     )
@@ -545,8 +552,8 @@ class MigrationsMixin:
                 alters = ", ".join([
                     f"ADD COLUMN `{c}` {t}" for c, t in safe_cols
                 ])
-                await conn.execute(
-                    f"ALTER TABLE `{table}` {alters}"
+                await self._execute_with_conn(
+                    conn, f"ALTER TABLE `{table}` {alters}"
                 )
                 return len(safe_cols)
             else:
@@ -584,7 +591,8 @@ class MigrationsMixin:
                                 "VARCHAR(255) DEFAULT",
                                 safe_def, flags=re.IGNORECASE,
                             )
-                        await conn.execute(
+                        await self._execute_with_conn(
+                            conn,
                             f"ALTER TABLE `{table}` "
                             f"ADD COLUMN `{col_name}` {safe_def}"
                         )
@@ -620,8 +628,10 @@ class MigrationsMixin:
                 cursor = await conn.cursor()
                 try:
                     await cursor.execute(
-                        f"SHOW COLUMNS FROM `{table}` LIKE %s",
-                        (column,),
+                        "SELECT 1 FROM information_schema.columns "
+                        "WHERE table_schema = DATABASE() "
+                        "AND table_name = %s AND column_name = %s",
+                        (table, column),
                     )
                     row = await cursor.fetchone()
                     return row is not None
@@ -815,7 +825,8 @@ class MigrationsMixin:
                             "text_hash TEXT DEFAULT ''"
                         )
                     elif USE_MYSQL:
-                        await conn.execute(
+                        await self._execute_with_conn(
+                            conn,
                             "ALTER TABLE posts ADD COLUMN "
                             "text_hash CHAR(64) DEFAULT ''"
                         )

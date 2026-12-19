@@ -752,6 +752,81 @@ class _FactoryFailed(Exception):
         self.pool = pool
 
 
+class _MySQLCommandResult:
+    """Small result for MySQL statements that do not return rows."""
+
+    def __init__(self, rowcount: int, lastrowid: Any):
+        self.rowcount = rowcount
+        self.lastrowid = lastrowid
+
+    async def close(self):
+        return None
+
+    async def fetchone(self):
+        return None
+
+    async def fetchall(self):
+        return []
+
+
+class _MySQLConnectionAdapter:
+    """Provide the execute() convenience used by the database mixins.
+
+    asyncmy exposes SQL execution through cursors, unlike asyncpg and
+    aiosqlite. Keep cursor() and connection lifecycle methods delegated to the
+    original connection, while adapting execute()/executemany().
+    """
+
+    def __init__(self, connection):
+        self._connection = connection
+
+    def __getattr__(self, name):
+        return getattr(self._connection, name)
+
+    @staticmethod
+    def _normalize_execute_params(params, extra):
+        if extra:
+            return ((params,) + extra) if params is not None else extra
+        if params is None:
+            return ()
+        return params
+
+    async def execute(self, query, params=None, *extra):
+        args = self._normalize_execute_params(params, extra)
+        cursor = await self._connection.cursor()
+        try:
+            await cursor.execute(query, args)
+            if cursor.description is None:
+                result = _MySQLCommandResult(
+                    cursor.rowcount, cursor.lastrowid
+                )
+                await cursor.close()
+                return result
+            return cursor
+        except BaseException:
+            try:
+                await cursor.close()
+            except Exception:
+                pass
+            raise
+
+    async def executemany(self, query, params_list):
+        cursor = await self._connection.cursor()
+        try:
+            await cursor.executemany(query, params_list)
+            result = _MySQLCommandResult(
+                cursor.rowcount, cursor.lastrowid
+            )
+            await cursor.close()
+            return result
+        except BaseException:
+            try:
+                await cursor.close()
+            except Exception:
+                pass
+            raise
+
+
 async def _create_pool_with_retry(
     pool_factory: Callable[[], Awaitable[Any]],
     name: str,
@@ -3677,8 +3752,9 @@ class Database(
                     timeout=self._connection_timeout)
                 if USE_MYSQL:
                     try:
-                        await conn.execute(
-                            "SET SESSION FOREIGN_KEY_CHECKS=1")
+                        await self._execute_with_conn(
+                            conn, "SET SESSION FOREIGN_KEY_CHECKS=1"
+                        )
                     except Exception:
                         pass
                 elif USE_POSTGRES:
@@ -4016,7 +4092,9 @@ class Database(
                 tx = conn.transaction()
                 await tx.start()
             elif USE_MYSQL:
-                await conn.execute("START TRANSACTION")
+                await self._execute_with_conn(
+                    conn, "START TRANSACTION"
+                )
             else:
                 await conn.execute("BEGIN TRANSACTION")
             yield conn
@@ -4037,6 +4115,10 @@ class Database(
                             f"❌ rollback tx داخلية فشل: "
                             f"{inner_tx_e} — destroy")
                         destroy = True
+                elif USE_MYSQL:
+                    await asyncio.wait_for(
+                        self._execute_with_conn(conn, "COMMIT"),
+                        timeout=self._commit_timeout)
                 else:
                     await asyncio.wait_for(
                         conn.execute("COMMIT"),
@@ -4049,6 +4131,10 @@ class Database(
                 if USE_POSTGRES and tx is not None:
                     await asyncio.wait_for(
                         tx.rollback(), timeout=self._commit_timeout)
+                elif USE_MYSQL:
+                    await asyncio.wait_for(
+                        self._execute_with_conn(conn, "ROLLBACK"),
+                        timeout=self._commit_timeout)
                 else:
                     await asyncio.wait_for(
                         conn.execute("ROLLBACK"),
@@ -4814,21 +4900,24 @@ class Database(
             raise RuntimeError("❌ database_tables.py غير متاح")
 
         async def _do_all(c):
+            target_conn = (
+                _MySQLConnectionAdapter(c) if USE_MYSQL else c
+            )
             if USE_POSTGRES:
-                await create_tables_postgres(c, logger, TimeUtils)
+                await create_tables_postgres(target_conn, logger, TimeUtils)
                 logger.info("✅ جداول PG")
             elif USE_MYSQL:
-                await create_tables_mysql(c, logger, TimeUtils)
+                await create_tables_mysql(target_conn, logger, TimeUtils)
                 logger.info("✅ جداول MySQL")
             else:
-                await create_tables_sqlite(c, logger, TimeUtils)
+                await create_tables_sqlite(target_conn, logger, TimeUtils)
                 logger.info("✅ جداول SQLite")
             if hasattr(self, "ensure_settings_unique_constraint"):
                 try:
                     fn = self.ensure_settings_unique_constraint
                     sig = inspect.signature(fn)
                     if "conn" in sig.parameters:
-                        await fn(conn=c)
+                        await fn(conn=target_conn)
                     else:
                         await fn()
                     logger.info("✅ UNIQUE settings.key")
@@ -4844,7 +4933,9 @@ class Database(
     async def _migrate_schema(self, conn):
         if USE_MYSQL:
             try:
-                await conn.execute("SET SESSION FOREIGN_KEY_CHECKS=0")
+                await self._execute_with_conn(
+                    conn, "SET SESSION FOREIGN_KEY_CHECKS=0"
+                )
             except Exception:
                 pass
         try:
@@ -4870,6 +4961,42 @@ class Database(
                     tables_processed += 1
                 except Exception as e:
                     logger.warning(f"⚠️ {table}: {e}")
+            # The payment path requires this column. Verify it explicitly:
+            # the batch migration helper logs some DDL errors instead of raising.
+            # Re-read exact column names after the batch migration. Avoid
+            # SHOW COLUMNS ... LIKE on MySQL here because underscores in a
+            # LIKE pattern are wildcards and could produce a false positive.
+            gift_columns = await self._fetch_all_columns_map(
+                conn, ["gift_codes"]
+            )
+            if "invoice_number" not in gift_columns.get("gift_codes", set()):
+                raise RuntimeError(
+                    "Required migration missing: gift_codes.invoice_number"
+                )
+
+            # One gift code per paid invoice. The column is added by
+            # _MIGRATIONS_TYPES; this index is portable and idempotent.
+            try:
+                if USE_MYSQL:
+                    if not await self._index_exists(
+                        conn, "gift_codes", "idx_gift_codes_invoice_number"
+                    ):
+                        await self._execute_with_conn(
+                            conn,
+                            "CREATE UNIQUE INDEX idx_gift_codes_invoice_number "
+                            "ON gift_codes(invoice_number)"
+                        )
+                else:
+                    await conn.execute(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS "
+                        "idx_gift_codes_invoice_number "
+                        "ON gift_codes(invoice_number)"
+                    )
+            except Exception as index_e:
+                logger.warning(
+                    "⚠️ gift_codes invoice index migration: %s", index_e
+                )
+                raise
             if total_added > 0:
                 logger.info(
                     f"⚡ الترحيل: +{total_added} عمود "
@@ -4891,8 +5018,9 @@ class Database(
         finally:
             if USE_MYSQL:
                 try:
-                    await conn.execute(
-                        "SET SESSION FOREIGN_KEY_CHECKS=1")
+                    await self._execute_with_conn(
+                        conn, "SET SESSION FOREIGN_KEY_CHECKS=1"
+                    )
                 except Exception:
                     pass
 
@@ -6186,7 +6314,7 @@ class Database(
         else:
             t_mig = time.monotonic()
 
-            await self._run_with_savepoint(
+            migration_ok, migration_error = await self._run_with_savepoint(
                 conn, "sp_migrate_schema",
                 self._migrate_schema, conn,
                 on_fail="log",
@@ -6200,10 +6328,17 @@ class Database(
 
             elapsed = time.monotonic() - t_mig
 
-            ok = await self._upsert_setting(
-                conn, "bootstrap_hash", current_hash)
-            if not ok:
-                logger.error("❌ فشل حفظ bootstrap_hash")
+            if migration_ok:
+                ok = await self._upsert_setting(
+                    conn, "bootstrap_hash", current_hash)
+                if not ok:
+                    logger.error("❌ فشل حفظ bootstrap_hash")
+            else:
+                logger.error(
+                    "❌ schema migration failed; bootstrap_hash was not updated "
+                    "so the migration will be retried on next startup: %s",
+                    migration_error,
+                )
             logger.info(f"✅ ترحيل في {elapsed:.2f}s")
 
         try:
