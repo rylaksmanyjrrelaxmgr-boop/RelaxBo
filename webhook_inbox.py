@@ -204,15 +204,18 @@ async def retry_update(
     error: Any,
     *,
     attempts: int,
-    max_attempts: int = 8,
+    max_attempts: Optional[int] = 8,
     delay_seconds: float = 5.0,
     now: Optional[float] = None,
 ) -> bool:
     """Release a failed lease for retry, or park it as failed at the limit."""
-    if max_attempts < 1:
-        raise ValueError("max_attempts must be at least 1")
+    if max_attempts is not None and max_attempts < 1:
+        raise ValueError("max_attempts must be at least 1 when configured")
     current = time.time() if now is None else float(now)
-    terminal = int(attempts) >= int(max_attempts)
+    terminal = (
+        max_attempts is not None
+        and int(attempts) >= int(max_attempts)
+    )
     status = "failed" if terminal else "pending"
     available_at = current if terminal else current + max(0.0, float(delay_seconds))
     error_text = str(error)[:MAX_ERROR_LENGTH]
@@ -288,6 +291,17 @@ def mark_current_update_failed(update: Any, error: Any) -> bool:
     if state.get("error") is None:
         state["error"] = error or RuntimeError("Unknown Telegram handler error")
     return True
+
+
+def _is_successful_payment_update(payload: Any) -> bool:
+    """Return True for Telegram updates carrying a successful payment."""
+    if not isinstance(payload, dict):
+        return False
+    message = payload.get("message")
+    if not isinstance(message, dict):
+        return False
+    payment = message.get("successful_payment")
+    return isinstance(payment, dict) and bool(payment)
 
 
 class WebhookInboxWorker:
@@ -394,6 +408,7 @@ class WebhookInboxWorker:
 
     async def _process_claim(self, claim: Dict[str, Any]) -> None:
         update_id = claim["update_id"]
+        payload = None
         processing_task = None
         heartbeat_task = None
         lost_lease = asyncio.Event()
@@ -454,7 +469,14 @@ class WebhookInboxWorker:
                     claim["lock_token"],
                     error,
                     attempts=claim["attempts"],
-                    max_attempts=self.max_attempts,
+                    # A successful-payment update represents money already
+                    # charged. Never park it as terminally failed: keep
+                    # retrying until database state confirms fulfillment.
+                    max_attempts=(
+                        None
+                        if _is_successful_payment_update(payload)
+                        else self.max_attempts
+                    ),
                     delay_seconds=min(60.0, 2.0 ** max(0, claim["attempts"] - 1)),
                 )
             except Exception:
