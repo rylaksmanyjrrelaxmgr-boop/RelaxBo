@@ -3760,6 +3760,8 @@ async def main():
                         pass
     finally:
         _set_health_ready(False)
+        # Stop accepting new webhook updates before draining the worker.
+        _utils_module._telegram_app = None
         try:
             await _utils_module.webhook_inbox.stop_webhook_inbox_worker(
                 timeout=10.0
