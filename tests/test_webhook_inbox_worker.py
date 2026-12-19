@@ -170,7 +170,13 @@ class WebhookInboxWorkerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_invoice_purchase_callback_retries_beyond_normal_limit(self):
         claim = await self._claim(7009)
-        claim["attempts"] = 8
+        # A claim at attempt 9 must already have its attempt counter persisted
+        # by claim_update(); retry_update only changes status/lease metadata.
+        await self.db.execute(
+            "UPDATE telegram_update_inbox SET attempts = 9 WHERE update_id = ?",
+            (7009,),
+        )
+        claim["attempts"] = 9
         claim["payload"] = json.dumps({
             "update_id": 7009,
             "callback_query": {
