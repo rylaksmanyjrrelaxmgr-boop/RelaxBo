@@ -2491,7 +2491,8 @@ class CallbackHandlers:
         else:
             request_id = f"telegram:{getattr(update, 'update_id', None) or getattr(query, 'id', None) or f'fallback:{user_id}:{data}'}"
         invoice_number = await DB.create_invoice(
-            user_id, plan_id, price, request_id=request_id
+            user_id, plan_id, price, request_id=request_id,
+            duration_days=plan_d.get("duration_days"),
         )
         if not invoice_number:
             await safe_edit(query,
@@ -2573,7 +2574,8 @@ class CallbackHandlers:
         else:
             request_id = f"telegram:{getattr(update, 'update_id', None) or getattr(query, 'id', None) or f'fallback:{user_id}:{data}'}"
         invoice_number = await DB.create_invoice(
-            user_id, plan_id, price, request_id=request_id
+            user_id, plan_id, price, request_id=request_id,
+            duration_days=plan_d.get("days"),
         )
         if not invoice_number:
             await safe_edit(query,
