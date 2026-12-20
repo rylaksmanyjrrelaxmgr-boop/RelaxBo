@@ -4811,7 +4811,7 @@ async def create_tables_sqlite(conn, logger, TimeUtils):
             used_by INTEGER,
             used_at TEXT,
             created_at TEXT,
-            invoice_number TEXT,
+            invoice_number VARCHAR(128),
             duration_days INTEGER,
             FOREIGN KEY (plan_id) REFERENCES plans(id)
                 ON DELETE RESTRICT
