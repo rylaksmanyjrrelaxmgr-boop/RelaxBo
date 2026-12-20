@@ -49,7 +49,11 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.database_module = database_module
         self.original_migrations = database_module._MIGRATIONS_TYPES
         database_module._MIGRATIONS_TYPES = {
-            "gift_codes": [("invoice_number", "VARCHAR(128)")],
+            "invoices": [("duration_days", "INTEGER DEFAULT NULL")],
+            "gift_codes": [
+                ("invoice_number", "VARCHAR(128)"),
+                ("duration_days", "INTEGER DEFAULT NULL"),
+            ],
         }
 
         self.conn = await asyncmy.connect(
@@ -167,9 +171,9 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         try:
             await self._execute(
                 "INSERT INTO invoices "
-                "(number, user_id, plan_id, amount, currency, status) "
-                "VALUES (%s, %s, %s, %s, %s, 'pending')",
-                ("INV-MYSQL-OK", 7001, 12, 100, "XTR"),
+                "(number, user_id, plan_id, amount, currency, status, duration_days) "
+                "VALUES (%s, %s, %s, %s, %s, 'pending', %s)",
+                ("INV-MYSQL-OK", 7001, 12, 100, "XTR", 30),
             )
             code = await self.db.mark_gift_invoice_paid_and_create_code(
                 "INV-MYSQL-OK", 7001, "PAY-MYSQL-OK", 12
@@ -201,9 +205,9 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
             await self._execute(
                 "INSERT INTO invoices "
-                "(number, user_id, plan_id, amount, currency, status) "
-                "VALUES (%s, %s, %s, %s, %s, 'pending')",
-                ("INV-MYSQL-ROLLBACK", 7002, 12, 100, "XTR"),
+                "(number, user_id, plan_id, amount, currency, status, duration_days) "
+                "VALUES (%s, %s, %s, %s, %s, 'pending', %s)",
+                ("INV-MYSQL-ROLLBACK", 7002, 12, 100, "XTR", 30),
             )
             # The CHECK constraint rejects plan 999 without requiring
             # elevated MySQL privileges to create a trigger.
@@ -250,9 +254,9 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         try:
             await self._execute(
                 "INSERT INTO invoices "
-                "(number, user_id, plan_id, amount, currency, status) "
-                "VALUES (%s, %s, %s, %s, %s, 'pending')",
-                ("INV-MYSQL-RACE", 7010, 12, 100, "XTR"),
+                "(number, user_id, plan_id, amount, currency, status, duration_days) "
+                "VALUES (%s, %s, %s, %s, %s, 'pending', %s)",
+                ("INV-MYSQL-RACE", 7010, 12, 100, "XTR", 30),
             )
             results = await asyncio.gather(*[
                 self.db.mark_gift_invoice_paid_and_create_code(
@@ -302,6 +306,8 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.conn, ["gift_codes", "invoices"]
         )
         self.assertIn("invoice_number", columns.get("gift_codes", set()))
+        self.assertIn("duration_days", columns.get("gift_codes", set()))
+        self.assertIn("duration_days", columns.get("invoices", set()))
         self.assertIn("provider_payment_id", columns.get("invoices", set()))
 
         # Exercise durable invoice reuse and atomic checkout claims on MySQL.
@@ -320,10 +326,12 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 (990001, "invoice-idempotency-ci", 100, 30),
             )
             first = await self.db.create_invoice(
-                990001, 990001, 100, request_id="mysql:telegram:990001"
+                990001, 990001, 100, request_id="mysql:telegram:990001",
+                duration_days=30,
             )
             second = await self.db.create_invoice(
-                990001, 990001, 100, request_id="mysql:telegram:990001"
+                990001, 990001, 100, request_id="mysql:telegram:990001",
+                duration_days=30,
             )
             self.assertTrue(first)
             self.assertEqual(second, first)

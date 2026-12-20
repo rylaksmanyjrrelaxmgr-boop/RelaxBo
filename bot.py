@@ -1749,8 +1749,14 @@ async def _validate_invoice_for_payment(user_id: int, payload: str):
     if not plan_id:
         return None, None, None, "plan_missing"
     try:
-        plan = (await DB.get_plan(plan_id) if payment_type == 'subscription'
-                else await DB.get_gift_plan(plan_id))
+        # Existing invoices retain their purchased terms even if the plan is
+        # disabled after invoice issuance. New purchases still use active-only
+        # get_plan()/get_gift_plan() selectors in the purchase handlers.
+        plan = (
+            await DB.get_plan_for_invoice(plan_id)
+            if payment_type == 'subscription'
+            else await DB.get_gift_plan_for_invoice(plan_id)
+        )
     except Exception as _e:
         logger.error("DB.get_plan(%s) failed: %s", plan_id, _e)
         return None, None, None, "db_error"

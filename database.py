@@ -4983,17 +4983,48 @@ class Database(
                     tables_processed += 1
                 except Exception as e:
                     logger.warning(f"⚠️ {table}: {e}")
-            # The payment path requires this column. Verify it explicitly:
-            # the batch migration helper logs some DDL errors instead of raising.
-            # Re-read exact column names after the batch migration. Avoid
-            # SHOW COLUMNS ... LIKE on MySQL here because underscores in a
-            # LIKE pattern are wildcards and could produce a false positive.
-            gift_columns = await self._fetch_all_columns_map(
-                conn, ["gift_codes"]
+            # Verify payment-term snapshot columns after batch migrations.
+            # The batch helper can log DDL errors instead of raising.
+            required_payment_columns = {
+                "invoices": {"duration_days"},
+                "gift_codes": {"invoice_number", "duration_days"},
+            }
+            payment_columns = await self._fetch_all_columns_map(
+                conn, list(required_payment_columns)
             )
-            if "invoice_number" not in gift_columns.get("gift_codes", set()):
+            missing_payment_columns = {
+                table: sorted(columns - payment_columns.get(table, set()))
+                for table, columns in required_payment_columns.items()
+                if columns - payment_columns.get(table, set())
+            }
+            if missing_payment_columns:
                 raise RuntimeError(
-                    "Required migration missing: gift_codes.invoice_number"
+                    "Required payment snapshot migrations missing: "
+                    f"{missing_payment_columns}"
+                )
+
+            # Legacy rows did not store term snapshots. Preserve the best
+            # available terms at migration time; subsequent plan edits cannot
+            # change an existing invoice or gift code.
+            plan_columns = await self._fetch_all_columns_map(conn, ["plans"])
+            if plan_columns.get("plans"):
+                await self._execute_with_conn(
+                    conn,
+                    "UPDATE invoices SET duration_days = ("
+                    "SELECT duration_days FROM plans "
+                    "WHERE plans.id = invoices.plan_id"
+                    ") WHERE duration_days IS NULL AND EXISTS ("
+                    "SELECT 1 FROM plans WHERE plans.id = invoices.plan_id"
+                    ")"
+                )
+                await self._execute_with_conn(
+                    conn,
+                    "UPDATE gift_codes SET duration_days = ("
+                    "SELECT duration_days FROM plans "
+                    "WHERE plans.id = gift_codes.plan_id"
+                    ") WHERE duration_days IS NULL AND EXISTS ("
+                    "SELECT 1 FROM plans WHERE plans.id = gift_codes.plan_id"
+                    ")"
                 )
 
             # One gift code per paid invoice. The column is added by

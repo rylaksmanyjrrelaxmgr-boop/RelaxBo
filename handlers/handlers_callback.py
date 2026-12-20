@@ -2443,44 +2443,7 @@ class CallbackHandlers:
             await safe_edit(query,
                 await _trans('invalid_data', lang, "❌"),
                 bot=context.bot); return
-        
-        plan_d = None
-        plan_lookup_error = None
-        try:
-            # FIX: إضافة AND price > 0 لتجاهل باقة "التجربة" المجانية
-            plan = await DB.fetchone(
-                "SELECT * FROM plans WHERE duration_days = ? "
-                "AND is_active = 1 AND is_gift = 0 AND price > 0 "
-                "ORDER BY id ASC LIMIT 1", (days,))
-            plan_d = _row_to_dict(plan)
-        except Exception as exc:
-            # A database outage is not the same as a plan that does not exist.
-            # Preserve the error so a durable webhook retry can recover it.
-            plan_lookup_error = exc
 
-        if not plan_d:
-            plan_names = {1: "يوم", 7: "أسبوع", 30: "شهر",
-                          90: "3 أشهر", 365: "سنة"}
-            plan_name = plan_names.get(days)
-            if plan_name:
-                try:
-                    plan = await DB.get_plan_by_name(plan_name)
-                    plan_d = _row_to_dict(plan)
-                except Exception as exc:
-                    if plan_lookup_error is None:
-                        plan_lookup_error = exc
-        if not plan_d:
-            if plan_lookup_error is not None:
-                raise RuntimeError(
-                    "Could not load subscription plan; retry purchase callback"
-                ) from plan_lookup_error
-            await safe_edit(query,
-                await _trans('plan_not_found', lang, "❌"),
-                bot=context.bot); return
-        plan_id = plan_d.get('id', 0)
-        price = _coerce_int(plan_d.get('price'), 0)
-        name = plan_d.get('name') or f"{days} days"
-        description = plan_d.get('description') or name
         source_message = getattr(query, "message", None)
         source_chat_id = getattr(source_message, "chat_id", None)
         source_message_id = getattr(source_message, "message_id", None)
@@ -2490,14 +2453,74 @@ class CallbackHandlers:
             )
         else:
             request_id = f"telegram:{getattr(update, 'update_id', None) or getattr(query, 'id', None) or f'fallback:{user_id}:{data}'}"
-        invoice_number = await DB.create_invoice(
-            user_id, plan_id, price, request_id=request_id
+
+        # Recover the original invoice first. This allows a retry to resend
+        # the same amount and duration even if the plan was later disabled or
+        # edited while Telegram's invoice-delivery result was uncertain.
+        existing_invoice = await DB.get_invoice_by_request_id(
+            request_id, user_id
         )
-        if not invoice_number:
+        plan_lookup_error = None
+        if existing_invoice:
+            plan_id = existing_invoice.get("plan_id")
+            plan = await DB.get_plan_for_invoice(plan_id)
+            plan_d = _row_to_dict(plan)
+        else:
+            plan_d = None
+            try:
+                # Ignore the free trial plan when resolving paid purchases.
+                plan = await DB.fetchone(
+                    "SELECT * FROM plans WHERE duration_days = ? "
+                    "AND is_active = 1 AND is_gift = 0 AND price > 0 "
+                    "ORDER BY id ASC LIMIT 1", (days,))
+                plan_d = _row_to_dict(plan)
+            except Exception as exc:
+                plan_lookup_error = exc
+
+            if not plan_d:
+                plan_names = {1: "يوم", 7: "أسبوع", 30: "شهر",
+                              90: "3 أشهر", 365: "سنة"}
+                plan_name = plan_names.get(days)
+                if plan_name:
+                    try:
+                        plan = await DB.get_plan_by_name(plan_name)
+                        plan_d = _row_to_dict(plan)
+                    except Exception as exc:
+                        if plan_lookup_error is None:
+                            plan_lookup_error = exc
+
+        if not plan_d:
+            if plan_lookup_error is not None:
+                raise RuntimeError(
+                    "Could not load subscription plan; retry purchase callback"
+                ) from plan_lookup_error
             await safe_edit(query,
-                await _trans('invoice_failed', lang, "❌"),
+                await _trans('plan_not_found', lang, "❌"),
                 bot=context.bot); return
-        invoice_record = await DB.get_invoice(invoice_number)
+
+        if existing_invoice:
+            plan_id = existing_invoice.get("plan_id")
+            price = _coerce_int(existing_invoice.get("amount"), 0)
+        else:
+            plan_id = plan_d.get('id', 0)
+            price = _coerce_int(plan_d.get('price'), 0)
+        name = plan_d.get('name') or f"{days} days"
+        description = plan_d.get('description') or name
+
+        if existing_invoice:
+            invoice_number = existing_invoice.get("number")
+            invoice_record = existing_invoice
+        else:
+            invoice_number = await DB.create_invoice(
+                user_id, plan_id, price, request_id=request_id,
+                duration_days=plan_d.get("duration_days"),
+            )
+            if not invoice_number:
+                await safe_edit(query,
+                    await _trans('invoice_failed', lang, "❌"),
+                    bot=context.bot); return
+            invoice_record = await DB.get_invoice(invoice_number)
+
         if (not invoice_record
                 or invoice_record.get("user_id") != user_id
                 or invoice_record.get("plan_id") != plan_id):
@@ -2510,8 +2533,7 @@ class CallbackHandlers:
                 bot=context.bot,
             )
             return
-        # Replays must use the original amount stored with the invoice,
-        # not a possibly changed current plan price.
+        # Always use the persisted amount, not the mutable plan price.
         invoice_amount = _coerce_int(invoice_record.get("amount"), 0)
         if invoice_amount <= 0:
             await safe_edit(query,
@@ -2528,9 +2550,6 @@ class CallbackHandlers:
                 prices=[LabeledPrice(name, invoice_amount)])
             await safe_delete_message(query)
         except Exception as e:
-            # The request may have reached Telegram even if the response was
-            # lost. Keep the invoice pending so a delivered invoice can still
-            # pass pre-checkout and successful-payment validation.
             logger.error(
                 "❌ invoice delivery failed/unknown invoice=%s: %s; "
                 "keeping status=pending to avoid rejecting a real payment",
@@ -2542,27 +2561,17 @@ class CallbackHandlers:
                 f"باستخدام الفاتورة نفسها ({invoice_number}).",
                 bot=context.bot,
             )
-            # Propagate to the durable webhook worker. It must not mark this
-            # callback complete while Telegram's delivery result is unknown.
             raise
 
     @staticmethod
     async def _handle_buy_gift(update, context, query, user_id, data, lang):
-        try: gift_plan_id = int(data.split(":")[-1])
+        try:
+            gift_plan_id = int(data.split(":")[-1])
         except (ValueError, IndexError):
             await safe_edit(query,
                 await _trans('invalid_data', lang, "❌"),
                 bot=context.bot); return
-        plan = await DB.get_gift_plan(gift_plan_id)
-        plan_d = _row_to_dict(plan)
-        if not plan_d:
-            await safe_edit(query,
-                await _trans('plan_not_found', lang, "❌"),
-                bot=context.bot); return
-        plan_id = plan_d.get('id', 0)
-        price = _coerce_int(plan_d.get('price'), 0)
-        name = plan_d.get('name') or 'Gift'
-        description = plan_d.get('description') or "Gift code"
+
         source_message = getattr(query, "message", None)
         source_chat_id = getattr(source_message, "chat_id", None)
         source_message_id = getattr(source_message, "message_id", None)
@@ -2572,14 +2581,46 @@ class CallbackHandlers:
             )
         else:
             request_id = f"telegram:{getattr(update, 'update_id', None) or getattr(query, 'id', None) or f'fallback:{user_id}:{data}'}"
-        invoice_number = await DB.create_invoice(
-            user_id, plan_id, price, request_id=request_id
+
+        existing_invoice = await DB.get_invoice_by_request_id(
+            request_id, user_id
         )
-        if not invoice_number:
+        if existing_invoice:
+            plan_id = existing_invoice.get("plan_id")
+            plan = await DB.get_gift_plan_for_invoice(plan_id)
+            plan_d = _row_to_dict(plan)
+        else:
+            plan = await DB.get_gift_plan(gift_plan_id)
+            plan_d = _row_to_dict(plan)
+
+        if not plan_d:
             await safe_edit(query,
-                await _trans('invoice_failed', lang, "❌"),
+                await _trans('plan_not_found', lang, "❌"),
                 bot=context.bot); return
-        invoice_record = await DB.get_invoice(invoice_number)
+
+        if existing_invoice:
+            plan_id = existing_invoice.get("plan_id")
+            price = _coerce_int(existing_invoice.get("amount"), 0)
+        else:
+            plan_id = plan_d.get('id', 0)
+            price = _coerce_int(plan_d.get('price'), 0)
+        name = plan_d.get('name') or 'Gift'
+        description = plan_d.get('description') or "Gift code"
+
+        if existing_invoice:
+            invoice_number = existing_invoice.get("number")
+            invoice_record = existing_invoice
+        else:
+            invoice_number = await DB.create_invoice(
+                user_id, plan_id, price, request_id=request_id,
+                duration_days=plan_d.get("days"),
+            )
+            if not invoice_number:
+                await safe_edit(query,
+                    await _trans('invoice_failed', lang, "❌"),
+                    bot=context.bot); return
+            invoice_record = await DB.get_invoice(invoice_number)
+
         if (not invoice_record
                 or invoice_record.get("user_id") != user_id
                 or invoice_record.get("plan_id") != plan_id):
@@ -2592,8 +2633,6 @@ class CallbackHandlers:
                 bot=context.bot,
             )
             return
-        # Replays must use the original amount stored with the invoice,
-        # not a possibly changed current plan price.
         invoice_amount = _coerce_int(invoice_record.get("amount"), 0)
         if invoice_amount <= 0:
             await safe_edit(query,
@@ -2610,8 +2649,6 @@ class CallbackHandlers:
                 prices=[LabeledPrice(name, invoice_amount)])
             await safe_delete_message(query)
         except Exception as e:
-            # Keep the same safety rule for gifts: a lost Telegram response
-            # does not prove that the invoice was not delivered.
             logger.error(
                 "❌ gift invoice delivery failed/unknown invoice=%s: %s; "
                 "keeping status=pending to avoid rejecting a real payment",
@@ -2623,8 +2660,6 @@ class CallbackHandlers:
                 f"تلقائياً باستخدام الفاتورة نفسها ({invoice_number}).",
                 bot=context.bot,
             )
-            # Keep the durable update pending so the worker retries this
-            # exact invoice instead of completing the callback prematurely.
             raise
 
     @staticmethod

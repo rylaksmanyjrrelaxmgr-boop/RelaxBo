@@ -56,18 +56,13 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
             DATABASE.index("async def _migrate_schema"):
             DATABASE.index("def _get_secondary_indexes", DATABASE.index("async def _migrate_schema"))
         ]
-        self.assertIn(
-            'gift_columns = await self._fetch_all_columns_map(',
-            migration,
-        )
-        self.assertIn(
-            '"invoice_number" not in gift_columns.get("gift_codes", set())',
-            migration,
-        )
-        self.assertNotIn(
-            'self._column_exists(conn, "gift_codes", "invoice_number")',
-            migration,
-        )
+        self.assertIn("required_payment_columns", migration)
+        self.assertIn('"invoices": {"duration_days"}', migration)
+        self.assertIn('"gift_codes": {"invoice_number", "duration_days"}', migration)
+        self.assertIn("missing_payment_columns", migration)
+        self.assertIn("Required payment snapshot migrations missing", migration)
+        self.assertIn("UPDATE invoices SET duration_days", migration)
+        self.assertIn("UPDATE gift_codes SET duration_days", migration)
         self.assertIn("information_schema.columns", MIGRATIONS)
         self.assertIn("AND table_name = %s AND column_name = %s", MIGRATIONS)
         self.assertNotIn("SHOW COLUMNS FROM `{table}` LIKE %s", MIGRATIONS)
@@ -93,6 +88,19 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         end = SUBSCRIPTIONS.index("async def get_all_plans", start)
         method = SUBSCRIPTIONS[start:end]
         self.assertIn("AND is_active = 1 AND is_gift = 0", method)
+
+    def test_existing_subscription_survives_plan_deactivation(self):
+        start = SUBSCRIPTIONS.index("async def get_active_subscription")
+        end = SUBSCRIPTIONS.index("async def get_subscription_end", start)
+        method = SUBSCRIPTIONS[start:end]
+        self.assertIn("JOIN plans p ON s.plan_id = p.id", method)
+        self.assertNotIn("p.is_active = 1", method)
+        active_plan = SUBSCRIPTIONS[
+            SUBSCRIPTIONS.index("async def get_active_plan"):
+            SUBSCRIPTIONS.index("async def get_subscription_end")
+        ]
+        self.assertIn("SELECT * FROM plans WHERE id", active_plan)
+        self.assertNotIn("get_plan(sub['plan_id'])", active_plan)
 
     def test_invoice_validator_binds_payload_plan_to_invoice_and_record(self):
         start = BOT.index("async def _validate_invoice_for_payment")

@@ -23,27 +23,57 @@ class FakeDB:
         self.invoice_requests = {}
         self.invoice_create_calls = 0
         self.invoice_insert_calls = 0
+        self.plan_active = True
 
     async def fetchone(self, *_args):
+        if not self.plan_active:
+            return None
         return {
             "id": 12,
             "price": 50,
             "name": "Monthly",
             "description": "Monthly plan",
+            "duration_days": 30,
         }
 
     async def get_gift_plan(self, _plan_id):
+        if not self.plan_active:
+            return None
         return {
             "id": 22,
             "price": 25,
             "name": "Gift",
             "description": "Gift plan",
+            "days": 30,
         }
 
     async def get_plan_by_name(self, _name):
         return None
 
-    async def create_invoice(self, _user_id, plan_id, price, request_id=None):
+    async def get_invoice_by_request_id(self, request_id, user_id):
+        number = self.invoice_requests.get(request_id)
+        if not number or not hasattr(self, "invoice_record"):
+            return None
+        if self.invoice_record.get("user_id") != user_id:
+            return None
+        return await self.get_invoice(number)
+
+    async def get_plan_for_invoice(self, _plan_id):
+        return {
+            "id": 12, "price": 50, "name": "Monthly",
+            "description": "Monthly plan", "duration_days": 30,
+            "is_gift": 0,
+        }
+
+    async def get_gift_plan_for_invoice(self, _plan_id):
+        return {
+            "id": 22, "price": 25, "name": "Gift",
+            "description": "Gift plan", "days": 30,
+        }
+
+    async def create_invoice(
+        self, _user_id, plan_id, price, request_id=None, duration_days=None
+    ):
         self.invoice_create_calls += 1
         if request_id in self.invoice_requests:
             return self.invoice_requests[request_id]
@@ -57,6 +87,7 @@ class FakeDB:
             "user_id": _user_id,
             "plan_id": plan_id,
             "amount": price,
+            "duration_days": duration_days,
             "status": "pending",
         }
         return number
@@ -251,13 +282,14 @@ class InvoiceDeliverySafetyTests(unittest.IsolatedAsyncioTestCase):
             error=TimeoutError("Telegram accepted request; response was lost"),
             db=db, update_id=424242, expect_error=True,
         )
+        db.plan_active = False
         _, second_bot, second_edits, second_deleted, _ = await self._run_handler(
             "_handle_buy_subscription", "buy_sub_30",
             error=None, db=db, update_id=424242,
         )
 
         self.assertEqual(db.invoice_requests["telegram:424242"], "INV-TEST-1")
-        self.assertEqual(db.invoice_create_calls, 2)
+        self.assertEqual(db.invoice_create_calls, 1)
         self.assertEqual(db.invoice_insert_calls, 1)
         self.assertEqual(first_bot.delivered_invoices[0]["payload"],
                          second_bot.delivered_invoices[0]["payload"])
@@ -278,13 +310,14 @@ class InvoiceDeliverySafetyTests(unittest.IsolatedAsyncioTestCase):
             error=TimeoutError("Telegram accepted request; response was lost"),
             db=db, update_id=515151, expect_error=True,
         )
+        db.plan_active = False
         _, second_bot, _, second_deleted, _ = await self._run_handler(
             "_handle_buy_gift", "buy_gift:22",
             error=None, db=db, update_id=515151,
         )
 
         self.assertEqual(db.invoice_requests["telegram:515151"], "INV-TEST-1")
-        self.assertEqual(db.invoice_create_calls, 2)
+        self.assertEqual(db.invoice_create_calls, 1)
         self.assertEqual(first_bot.delivered_invoices[0]["payload"],
                          second_bot.delivered_invoices[0]["payload"])
         self.assertEqual(

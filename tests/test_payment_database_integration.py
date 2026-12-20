@@ -1,5 +1,6 @@
 import sqlite3
 import unittest
+from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, patch
 
@@ -24,7 +25,8 @@ class SQLiteSubscriptionHarness(SubscriptionMixin):
                 provider TEXT DEFAULT 'xtr',
                 provider_payment_id TEXT,
                 paid_at TEXT,
-                created_at TEXT
+                created_at TEXT,
+                duration_days INTEGER
             );
             CREATE TABLE invoice_requests (
                 request_id TEXT PRIMARY KEY,
@@ -41,13 +43,20 @@ class SQLiteSubscriptionHarness(SubscriptionMixin):
                 code TEXT UNIQUE NOT NULL,
                 plan_id INTEGER NOT NULL,
                 creator_id INTEGER NOT NULL,
+                used_by INTEGER,
+                used_at TEXT,
                 created_at TEXT NOT NULL,
-                invoice_number TEXT UNIQUE
+                invoice_number TEXT UNIQUE,
+                duration_days INTEGER
             );
             CREATE TABLE plans (
                 id INTEGER PRIMARY KEY,
+                name TEXT,
+                description TEXT,
+                price INTEGER,
                 is_active INTEGER NOT NULL,
-                duration_days INTEGER NOT NULL
+                duration_days INTEGER NOT NULL,
+                is_gift INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE subscriptions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -109,6 +118,16 @@ class SQLiteSubscriptionHarness(SubscriptionMixin):
             (user_id, plan_id, expires_at.isoformat(), provider, payment_id),
         )
 
+    async def _insert_subscription_simple(
+        self, conn, user_id, plan_id, expires_at, provider
+    ):
+        conn.execute(
+            "INSERT INTO subscriptions "
+            "(user_id, plan_id, expires_at, provider, payment_id) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (user_id, plan_id, expires_at.isoformat(), provider, "gift"),
+        )
+
     async def _refresh_user_subscription_end(self, conn, user_id):
         return None
 
@@ -124,14 +143,22 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.cache_patch.start()
         self.addCleanup(self.cache_patch.stop)
 
-    async def test_create_invoice_reuses_same_invoice_for_retried_request(self):
+    async def test_create_invoice_reuses_same_invoice_and_term_snapshot(self):
+        self.db.conn.execute(
+            "INSERT INTO plans(id, is_active, duration_days) VALUES (3, 1, 30)"
+        )
+        self.db.conn.commit()
         first = await self.db.create_invoice(
             user_id=21, plan_id=3, amount=100,
-            request_id="telegram:90001",
+            request_id="telegram:90001", duration_days=30,
         )
+        self.db.conn.execute(
+            "UPDATE plans SET duration_days=90 WHERE id=3"
+        )
+        self.db.conn.commit()
         second = await self.db.create_invoice(
             user_id=21, plan_id=3, amount=100,
-            request_id="telegram:90001",
+            request_id="telegram:90001", duration_days=90,
         )
 
         self.assertTrue(first)
@@ -142,6 +169,16 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
             ).fetchone()[0],
             1,
         )
+        snapshot = self.db.conn.execute(
+            "SELECT duration_days FROM invoices WHERE number=?",
+            (first,),
+        ).fetchone()
+        self.assertEqual(snapshot[0], 30)
+        recovered = await self.db.get_invoice_by_request_id(
+            "telegram:90001", 21
+        )
+        self.assertEqual(recovered["number"], first)
+        self.assertEqual(recovered["duration_days"], 30)
         self.assertEqual(
             self.db.conn.execute(
                 "SELECT COUNT(*) FROM invoice_requests "
@@ -166,6 +203,7 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
             await db.create_invoice(
                 user_id=22, plan_id=3, amount=100,
                 request_id="telegram:invoice-db-outage",
+                duration_days=30,
             )
 
         self.assertEqual(
@@ -214,8 +252,8 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_real_gift_method_claims_invoice_once_and_recovers_code(self):
         self.db.conn.execute(
             """
-            INSERT INTO invoices(number, user_id, plan_id, status)
-            VALUES ('GIFT-1', 10, 3, 'pending')
+            INSERT INTO invoices(number, user_id, plan_id, status, duration_days)
+            VALUES ('GIFT-1', 10, 3, 'pending', 30)
             """
         )
         self.db.conn.commit()
@@ -243,6 +281,11 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
             ("GIFT-1",),
         ).fetchone()
         self.assertEqual(tuple(row), ("paid", "charge-gift-1"))
+        gift_row = self.db.conn.execute(
+            "SELECT duration_days FROM gift_codes WHERE invoice_number=?",
+            ("GIFT-1",),
+        ).fetchone()
+        self.assertEqual(gift_row[0], 30)
         self.assertEqual(
             self.db.conn.execute(
                 "SELECT COUNT(*) FROM gift_codes WHERE invoice_number=?",
@@ -254,8 +297,8 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_real_gift_method_rolls_back_payment_when_code_insert_fails(self):
         self.db.conn.execute(
             """
-            INSERT INTO invoices(number, user_id, plan_id, status)
-            VALUES ('GIFT-2', 11, 3, 'pending')
+            INSERT INTO invoices(number, user_id, plan_id, status, duration_days)
+            VALUES ('GIFT-2', 11, 3, 'pending', 30)
             """
         )
         self.db.conn.execute(
@@ -319,8 +362,8 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.db.conn.executescript(
             """
             INSERT INTO plans(id, is_active, duration_days) VALUES (3, 1, 30);
-            INSERT INTO invoices(number, user_id, plan_id, status)
-            VALUES ('SUB-1', 12, 3, 'pending');
+            INSERT INTO invoices(number, user_id, plan_id, status, duration_days)
+            VALUES ('SUB-1', 12, 3, 'pending', 30);
             """
         )
 
@@ -355,8 +398,8 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.db.conn.executescript(
             """
             INSERT INTO plans(id, is_active, duration_days) VALUES (3, 1, 30);
-            INSERT INTO invoices(number, user_id, plan_id, status)
-            VALUES ('SUB-PLAN-RACE', 16, 3, 'pending');
+            INSERT INTO invoices(number, user_id, plan_id, status, duration_days)
+            VALUES ('SUB-PLAN-RACE', 16, 3, 'pending', 30);
             """
         )
         original_fetch = self.db._fetchone_with_conn
@@ -414,6 +457,62 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.db.conn.execute("SELECT COUNT(*) FROM subscriptions").fetchone()[0],
             0,
         )
+
+    async def test_existing_invoice_keeps_duration_after_plan_disabled_and_changed(self):
+        self.db.conn.executescript(
+            """
+            INSERT INTO plans(id, is_active, duration_days, is_gift)
+            VALUES (30, 0, 90, 0);
+            INSERT INTO invoices(
+                number, user_id, plan_id, status, duration_days
+            ) VALUES ('SUB-SNAPSHOT', 300, 30, 'pending', 30);
+            """
+        )
+
+        started = datetime.now(timezone.utc)
+        result = await self.db.activate_subscription_with_payment(
+            user_id=300,
+            invoice_number="SUB-SNAPSHOT",
+            payment_id="charge-snapshot",
+            plan_id=30,
+        )
+
+        self.assertTrue(result)
+        row = self.db.conn.execute(
+            "SELECT expires_at FROM subscriptions WHERE user_id=300"
+        ).fetchone()
+        expires_at = datetime.fromisoformat(row[0])
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        remaining = (expires_at - started).total_seconds() / 86400
+        self.assertGreater(remaining, 29.9)
+        self.assertLess(remaining, 30.1)
+
+    async def test_gift_code_keeps_duration_after_plan_disabled_and_changed(self):
+        self.db.conn.executescript(
+            """
+            INSERT INTO plans(id, is_active, duration_days, is_gift)
+            VALUES (31, 0, 90, 1);
+            INSERT INTO gift_codes(
+                code, plan_id, creator_id, created_at, duration_days
+            ) VALUES ('GIFT-SNAPSHOT', 31, 900, '2026-01-01', 30);
+            """
+        )
+
+        started = datetime.now(timezone.utc)
+        success, days = await self.db.redeem_gift_code(301, "GIFT-SNAPSHOT")
+
+        self.assertTrue(success)
+        self.assertEqual(days, 30)
+        row = self.db.conn.execute(
+            "SELECT expires_at FROM subscriptions WHERE user_id=301"
+        ).fetchone()
+        expires_at = datetime.fromisoformat(row[0])
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        remaining = (expires_at - started).total_seconds() / 86400
+        self.assertGreater(remaining, 29.9)
+        self.assertLess(remaining, 30.1)
 
     async def test_real_mark_invoice_paid_is_idempotent(self):
         self.db.conn.execute(
