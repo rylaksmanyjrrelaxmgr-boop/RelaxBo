@@ -43,6 +43,8 @@ class SQLiteSubscriptionHarness(SubscriptionMixin):
                 code TEXT UNIQUE NOT NULL,
                 plan_id INTEGER NOT NULL,
                 creator_id INTEGER NOT NULL,
+                used_by INTEGER,
+                used_at TEXT,
                 created_at TEXT NOT NULL,
                 invoice_number TEXT UNIQUE,
                 duration_days INTEGER
@@ -472,6 +474,8 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "SELECT expires_at FROM subscriptions WHERE user_id=300"
         ).fetchone()
         expires_at = datetime.fromisoformat(row[0])
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
         remaining = (expires_at - started).total_seconds() / 86400
         self.assertGreater(remaining, 29.9)
         self.assertLess(remaining, 30.1)
@@ -496,6 +500,8 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "SELECT expires_at FROM subscriptions WHERE user_id=301"
         ).fetchone()
         expires_at = datetime.fromisoformat(row[0])
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
         remaining = (expires_at - started).total_seconds() / 86400
         self.assertGreater(remaining, 29.9)
         self.assertLess(remaining, 30.1)
