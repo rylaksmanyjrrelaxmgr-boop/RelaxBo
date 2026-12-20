@@ -804,7 +804,7 @@ class SubscriptionMixin:
             "SELECT s.*, p.name, p.duration_days, p.max_channels, "
             "       p.max_posts, p.features "
             "FROM subscriptions s "
-            "JOIN plans p ON s.plan_id = p.id AND p.is_active = 1 "
+            "JOIN plans p ON s.plan_id = p.id "
             "WHERE s.user_id = {} AND s.status = 'active' "
             f"AND s.end_date > {_ph(2)} "
             "ORDER BY p.max_channels DESC, p.max_posts DESC, "
@@ -816,7 +816,12 @@ class SubscriptionMixin:
     async def get_active_plan(self, user_id: int) -> Optional[Dict]:
         sub = await self.get_active_subscription(user_id)
         if sub:
-            return await self.get_plan(sub['plan_id'])
+            # Existing entitlements remain valid when a plan is hidden from
+            # new purchases; is_active only controls the sales catalog.
+            return await self.fetchone(
+                "SELECT * FROM plans WHERE id = {}".format(_ph(1)),
+                (sub['plan_id'],),
+            )
         return None
 
     async def get_subscription_end(self, user_id: int) -> Optional[datetime]:
