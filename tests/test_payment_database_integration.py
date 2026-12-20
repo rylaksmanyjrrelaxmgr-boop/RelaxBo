@@ -495,7 +495,7 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
             VALUES (31, 0, 90, 1);
             INSERT INTO gift_codes(
                 code, plan_id, creator_id, created_at, duration_days
-            ) VALUES ('GIFT-SNAPSHOT', 301, 900, '2026-01-01', 30);
+            ) VALUES ('GIFT-SNAPSHOT', 31, 900, '2026-01-01', 30);
             """
         )
 
