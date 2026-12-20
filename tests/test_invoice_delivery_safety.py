@@ -317,7 +317,7 @@ class InvoiceDeliverySafetyTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(db.invoice_requests["telegram:515151"], "INV-TEST-1")
-        self.assertEqual(db.invoice_create_calls, 2)
+        self.assertEqual(db.invoice_create_calls, 1)
         self.assertEqual(first_bot.delivered_invoices[0]["payload"],
                          second_bot.delivered_invoices[0]["payload"])
         self.assertEqual(
