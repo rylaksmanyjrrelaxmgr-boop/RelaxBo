@@ -2638,7 +2638,7 @@ class GroupsMixin:
             logger.debug(f"_get_penalty_lock fallback: {e}")
 
         if lock is None:
-            lock = self._lock
+            lock = asyncio.Lock()
 
         async with lock:
             async with self.transaction() as conn:
