@@ -2205,6 +2205,19 @@ async def _notify_delete_permission_failure(context, chat_id):
 # ═════════════════════════════════════════════════════════════════════
 # v7.18.60 FIX-PERM-AWARE-DELETE
 # ═════════════════════════════════════════════════════════════════════
+_MODERATION_STAGE_WARN_MS = 250.0
+
+
+def _log_moderation_stage(stage, started, chat_id, violation_type):
+    """Log slow moderation awaits without changing their control flow."""
+    elapsed_ms = (time.monotonic() - started) * 1000.0
+    if elapsed_ms >= _MODERATION_STAGE_WARN_MS:
+        logger.warning(
+            "⏱️ MODERATION-STAGE %s=%.0fms | chat=%s violation=%s",
+            stage, elapsed_ms, chat_id, violation_type)
+    return elapsed_ms
+
+
 # cache 300s لصلاحية can_delete_messages — يمنع 4s انتظار في كل
 # رسالة عند البوت بلا صلاحية الحذف (get_chat_member call مكلف).
 _bot_delete_perm_cache: Dict[int, Tuple[bool, float]] = {}
@@ -5274,7 +5287,10 @@ class MessageHandlers:
         update, context, chat_id, user_id,
         violation_type, settings, is_anonymous=False,
     ):
+        _stage_started = time.monotonic()
         lang = await _ensure_lang(update, context)
+        _log_moderation_stage(
+            "language", _stage_started, chat_id, violation_type)
         message = update.effective_message
         if message is None:
             return
@@ -5301,7 +5317,10 @@ class MessageHandlers:
         delete_ok = False
         delete_attempted = False
 
+        _stage_started = time.monotonic()
         _can_delete = await _check_bot_can_delete(context.bot, chat_id)
+        _log_moderation_stage(
+            "delete_permission", _stage_started, chat_id, violation_type)
 
         if not _can_delete:
             logger.warning(
@@ -5314,9 +5333,13 @@ class MessageHandlers:
             delete_attempted = True
             try:
                 if message.message_id:
+                    _stage_started = time.monotonic()
                     delete_ok = await _safe_delete_message(
                         context.bot, chat_id, message.message_id,
                         context=context, notify_owner=True)
+                    _log_moderation_stage(
+                        "telegram_delete", _stage_started,
+                        chat_id, violation_type)
             except Exception as e:
                 logger.error("delete exception: %s", e)
                 delete_ok = False
@@ -5422,8 +5445,12 @@ class MessageHandlers:
         # 🆕 v5.7.50 FIX-VIOLATION-COUNT: اجلب violation_count من DB
         # قبل _warn_branch و _penalty_branch. كان مفقوداً → NameError.
         try:
+            _stage_started = time.monotonic()
             violation_count = await DB.increment_violation_count(
                 user_id, chat_id)
+            _log_moderation_stage(
+                "violation_count_db", _stage_started,
+                chat_id, violation_type)
             if not violation_count:
                 violation_count = 1
         except Exception as _vc_err:
@@ -5435,8 +5462,12 @@ class MessageHandlers:
         # _resolve_penalty() لم يكن مستدعىً → penalty_type غير معرَّف
         # → NameError في _penalty_branch → العقوبة لا تُطبَّق أبداً
         try:
+            _stage_started = time.monotonic()
             penalty_type, duration_seconds = await MessageHandlers._resolve_penalty(
                 chat_id, violation_type, settings)
+            _log_moderation_stage(
+                "penalty_resolution_db", _stage_started,
+                chat_id, violation_type)
         except Exception as _rp_err:
             logger.warning("⚠️ _resolve_penalty failed: %s", _rp_err)
             penalty_type, duration_seconds = None, 0
@@ -5461,9 +5492,13 @@ class MessageHandlers:
         # ═════════════════════════════════════════════════════════════
         async def _warn_branch():
             try:
+                _stage_started = time.monotonic()
                 await MessageHandlers._send_user_warning(
                     context, chat_id, user_name, violation_type, lang,
                     violation_count)
+                _log_moderation_stage(
+                    "telegram_warning", _stage_started,
+                    chat_id, violation_type)
             except Exception as _we:
                 logger.warning("⚠️ warn_branch failed: %s", _we)
 
@@ -5491,10 +5526,14 @@ class MessageHandlers:
                 max_strikes = max(1, max_strikes)
                 if violation_count < max_strikes:
                     return
+                _stage_started = time.monotonic()
                 _success, _msg = await apply_violation_penalty(
                     update, context, chat_id, user_id,
                     violation_type, penalty_type, duration_seconds,
                     lang=lang)
+                _log_moderation_stage(
+                    "apply_penalty", _stage_started,
+                    chat_id, violation_type)
                 if not _success:
                     return
                 # 🆕 v5.7.31: إشعار log القناة (يستخدم _spawn_tracked_task
