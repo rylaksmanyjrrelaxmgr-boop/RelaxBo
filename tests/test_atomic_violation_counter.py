@@ -81,21 +81,19 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.db.increment_violation_count(10, -100), 3)
 
     async def test_concurrent_calls_from_separate_db_clients_do_not_lose_increments(self):
-        # Separate connections model multiple workers/processes: no shared
-        # in-process asyncio lock can serialize these calls.
+        # Each call owns its own SQLite connection and event loop, modelling
+        # independent workers without sharing a connection across threads.
         clients = [
             _SQLiteCounterDB(Path(self.temp_dir.name) / "counter.db")
-            for _ in range(8)
+            for _ in range(30)
         ]
         try:
             results = await asyncio.gather(*[
                 asyncio.to_thread(
                     asyncio.run,
-                    clients[index % len(clients)].increment_violation_count(
-                        20, -200
-                    ),
+                    client.increment_violation_count(20, -200),
                 )
-                for index in range(30)
+                for client in clients
             ])
             self.assertEqual(sorted(results), list(range(1, 31)))
             stored = self.db._conn.execute(
