@@ -791,6 +791,18 @@ async def on_my_chat_member_update(
         cm_update: ChatMemberUpdated = update.my_chat_member
         chat = cm_update.chat
 
+        # صلاحية الحذف تُخزَّن محلياً لمدة 300 ثانية؛ أي تحديث لعضوية
+        # البوت أو صلاحياته قد يجعل القيمة المخزنة قديمة، لذا نبطلها
+        # قبل متابعة معالجة الحدث. لا يغيّر هذا أي قرار إشرافي أو عقوبة.
+        if _is_group_chat(chat):
+            try:
+                from handlers.handlers_message import invalidate_bot_delete_perm_cache
+                invalidate_bot_delete_perm_cache(chat.id)
+            except Exception as e:
+                logger.debug(
+                    "invalidate delete-permission cache for %s: %s",
+                    chat.id, e)
+
         # ✅ v1.2: تجاهل القنوات (المشكلة الحقيقية)
         if not _is_group_chat(chat):
             logger.debug(
