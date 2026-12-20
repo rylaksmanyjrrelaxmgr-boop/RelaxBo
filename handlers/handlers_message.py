@@ -5452,10 +5452,18 @@ class MessageHandlers:
                 "violation_count_db", _stage_started,
                 chat_id, violation_type)
             if not violation_count:
+                logger.error(
+                    "MODERATION-COUNT-INVALID | chat=%s user=%s violation=%s value=%r",
+                    chat_id, user_id, violation_type, violation_count)
                 violation_count = 1
+            else:
+                logger.info(
+                    "MODERATION-COUNT | chat=%s user=%s violation=%s count=%s",
+                    chat_id, user_id, violation_type, violation_count)
         except Exception as _vc_err:
-            logger.warning(
-                "⚠️ increment_violation_count failed: %s", _vc_err)
+            logger.exception(
+                "MODERATION-COUNT-FAILED | chat=%s user=%s violation=%s",
+                chat_id, user_id, violation_type)
             violation_count = 1
 
         # 🆕 v5.7.82 FIX: اجلب penalty_type و duration_seconds من DB
@@ -5468,8 +5476,16 @@ class MessageHandlers:
             _log_moderation_stage(
                 "penalty_resolution_db", _stage_started,
                 chat_id, violation_type)
-        except Exception as _rp_err:
-            logger.warning("⚠️ _resolve_penalty failed: %s", _rp_err)
+            logger.info(
+                "MODERATION-PENALTY-RESOLVED | chat=%s user=%s violation=%s "
+                "type=%s duration=%s strikes=%s",
+                chat_id, user_id, violation_type, penalty_type,
+                duration_seconds, settings.get('violation_strikes',
+                settings.get('max_warnings', 3)))
+        except Exception:
+            logger.exception(
+                "MODERATION-PENALTY-RESOLUTION-FAILED | chat=%s user=%s violation=%s",
+                chat_id, user_id, violation_type)
             penalty_type, duration_seconds = None, 0
 
         # ═════════════════════════════════════════════════════════════
@@ -5511,11 +5527,20 @@ class MessageHandlers:
                         chat_id, user_id, violation_type)
                     return
                 if not penalty_type:
+                    logger.warning(
+                        "MODERATION-NO-PENALTY | chat=%s user=%s violation=%s "
+                        "count=%s duration=%s; strikes will be reset by current policy",
+                        chat_id, user_id, violation_type, violation_count,
+                        duration_seconds)
                     try:
-                        await DB.reset_violation_count(user_id, chat_id)
-                    except Exception as _rvc:
-                        logger.debug(
-                            "reset_violation_count (no penalty): %s", _rvc)
+                        _reset_ok = await DB.reset_violation_count(user_id, chat_id)
+                        logger.info(
+                            "MODERATION-COUNT-RESET | chat=%s user=%s reason=no_penalty result=%s",
+                            chat_id, user_id, _reset_ok)
+                    except Exception:
+                        logger.exception(
+                            "MODERATION-COUNT-RESET-FAILED | chat=%s user=%s reason=no_penalty",
+                            chat_id, user_id)
                     return
                 try:
                     max_strikes = int(
@@ -5525,7 +5550,17 @@ class MessageHandlers:
                     max_strikes = 3
                 max_strikes = max(1, max_strikes)
                 if violation_count < max_strikes:
+                    logger.info(
+                        "MODERATION-THRESHOLD-NOT-REACHED | chat=%s user=%s "
+                        "violation=%s count=%s required=%s penalty=%s",
+                        chat_id, user_id, violation_type, violation_count,
+                        max_strikes, penalty_type)
                     return
+                logger.warning(
+                    "MODERATION-THRESHOLD-REACHED | chat=%s user=%s "
+                    "violation=%s count=%s required=%s penalty=%s duration=%s",
+                    chat_id, user_id, violation_type, violation_count,
+                    max_strikes, penalty_type, duration_seconds)
                 _stage_started = time.monotonic()
                 _success, _msg = await apply_violation_penalty(
                     update, context, chat_id, user_id,
@@ -5535,7 +5570,17 @@ class MessageHandlers:
                     "apply_penalty", _stage_started,
                     chat_id, violation_type)
                 if not _success:
+                    logger.error(
+                        "MODERATION-PENALTY-FAILED | chat=%s user=%s "
+                        "violation=%s count=%s penalty=%s result=%r",
+                        chat_id, user_id, violation_type, violation_count,
+                        penalty_type, _msg)
                     return
+                logger.warning(
+                    "MODERATION-PENALTY-SUCCEEDED | chat=%s user=%s "
+                    "violation=%s count=%s penalty=%s",
+                    chat_id, user_id, violation_type, violation_count,
+                    penalty_type)
                 # 🆕 v5.7.31: إشعار log القناة (يستخدم _spawn_tracked_task
                 # داخلياً عبر _dispatch_log → غير معطّل).
                 try:
@@ -5555,7 +5600,9 @@ class MessageHandlers:
                         duration_seconds=duration_seconds,
                         source="auto", violation_type=violation_type)
                 except Exception:
-                    pass
+                    logger.exception(
+                        "MODERATION-PENALTY-LOG-FAILED | chat=%s user=%s violation=%s",
+                        chat_id, user_id, violation_type)
                 # 🆕 v5.7.31 PERF-PENALTY-MSG-BG:
                 #   رسالة "🚨 violation_penalty_applied" هي sendMessage
                 #   (200-500ms) لا يحتاجها handler للمتابعة. نشغّلها في
@@ -5576,16 +5623,25 @@ class MessageHandlers:
                                 PENALTY_MESSAGE_DELETE_DELAY,
                                 context=context)
                     except Exception:
-                        pass
+                        logger.exception(
+                            "MODERATION-PENALTY-MESSAGE-FAILED | chat=%s user=%s violation=%s",
+                            chat_id, user_id, violation_type)
                     try:
-                        await DB.reset_violation_count(user_id, chat_id)
+                        _reset_ok = await DB.reset_violation_count(user_id, chat_id)
+                        logger.info(
+                            "MODERATION-COUNT-RESET | chat=%s user=%s reason=penalty_success result=%s",
+                            chat_id, user_id, _reset_ok)
                     except Exception:
-                        pass
+                        logger.exception(
+                            "MODERATION-COUNT-RESET-FAILED | chat=%s user=%s reason=penalty_success",
+                            chat_id, user_id)
                 _spawn_tracked_task(
                     _send_penalty_msg_and_reset(),
                     label="penalty-msg-bg")
-            except Exception as _pe:
-                logger.debug("penalty_branch: %s", _pe)
+            except Exception:
+                logger.exception(
+                    "MODERATION-PENALTY-BRANCH-FAILED | chat=%s user=%s violation=%s count=%s",
+                    chat_id, user_id, violation_type, violation_count)
 
         try:
             await asyncio.gather(
