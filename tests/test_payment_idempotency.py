@@ -94,6 +94,19 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         method = SUBSCRIPTIONS[start:end]
         self.assertIn("AND is_active = 1 AND is_gift = 0", method)
 
+    def test_existing_subscription_survives_plan_deactivation(self):
+        start = SUBSCRIPTIONS.index("async def get_active_subscription")
+        end = SUBSCRIPTIONS.index("async def get_subscription_end", start)
+        method = SUBSCRIPTIONS[start:end]
+        self.assertIn("JOIN plans p ON s.plan_id = p.id", method)
+        self.assertNotIn("p.is_active = 1", method)
+        active_plan = SUBSCRIPTIONS[
+            SUBSCRIPTIONS.index("async def get_active_plan"):
+            SUBSCRIPTIONS.index("async def get_subscription_end")
+        ]
+        self.assertIn("SELECT * FROM plans WHERE id", active_plan)
+        self.assertNotIn("get_plan(sub['plan_id'])", active_plan)
+
     def test_invoice_validator_binds_payload_plan_to_invoice_and_record(self):
         start = BOT.index("async def _validate_invoice_for_payment")
         end = BOT.index("async def pre_checkout", start)
