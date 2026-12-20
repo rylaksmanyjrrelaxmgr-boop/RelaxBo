@@ -138,14 +138,22 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.cache_patch.start()
         self.addCleanup(self.cache_patch.stop)
 
-    async def test_create_invoice_reuses_same_invoice_for_retried_request(self):
+    async def test_create_invoice_reuses_same_invoice_and_term_snapshot(self):
+        self.db.conn.execute(
+            "INSERT INTO plans(id, is_active, duration_days) VALUES (3, 1, 30)"
+        )
+        self.db.conn.commit()
         first = await self.db.create_invoice(
             user_id=21, plan_id=3, amount=100,
             request_id="telegram:90001", duration_days=30,
         )
+        self.db.conn.execute(
+            "UPDATE plans SET duration_days=90 WHERE id=3"
+        )
+        self.db.conn.commit()
         second = await self.db.create_invoice(
             user_id=21, plan_id=3, amount=100,
-            request_id="telegram:90001", duration_days=30,
+            request_id="telegram:90001", duration_days=90,
         )
 
         self.assertTrue(first)
@@ -156,6 +164,11 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
             ).fetchone()[0],
             1,
         )
+        snapshot = self.db.conn.execute(
+            "SELECT duration_days FROM invoices WHERE number=?",
+            (first,),
+        ).fetchone()
+        self.assertEqual(snapshot[0], 30)
         self.assertEqual(
             self.db.conn.execute(
                 "SELECT COUNT(*) FROM invoice_requests "
