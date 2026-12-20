@@ -5006,24 +5006,26 @@ class Database(
             # Legacy rows did not store term snapshots. Preserve the best
             # available terms at migration time; subsequent plan edits cannot
             # change an existing invoice or gift code.
-            await self._execute_with_conn(
-                conn,
-                "UPDATE invoices SET duration_days = ("
-                "SELECT duration_days FROM plans "
-                "WHERE plans.id = invoices.plan_id"
-                ") WHERE duration_days IS NULL AND EXISTS ("
-                "SELECT 1 FROM plans WHERE plans.id = invoices.plan_id"
-                ")"
-            )
-            await self._execute_with_conn(
-                conn,
-                "UPDATE gift_codes SET duration_days = ("
-                "SELECT duration_days FROM plans "
-                "WHERE plans.id = gift_codes.plan_id"
-                ") WHERE duration_days IS NULL AND EXISTS ("
-                "SELECT 1 FROM plans WHERE plans.id = gift_codes.plan_id"
-                ")"
-            )
+            plan_columns = await self._fetch_all_columns_map(conn, ["plans"])
+            if plan_columns.get("plans"):
+                await self._execute_with_conn(
+                    conn,
+                    "UPDATE invoices SET duration_days = ("
+                    "SELECT duration_days FROM plans "
+                    "WHERE plans.id = invoices.plan_id"
+                    ") WHERE duration_days IS NULL AND EXISTS ("
+                    "SELECT 1 FROM plans WHERE plans.id = invoices.plan_id"
+                    ")"
+                )
+                await self._execute_with_conn(
+                    conn,
+                    "UPDATE gift_codes SET duration_days = ("
+                    "SELECT duration_days FROM plans "
+                    "WHERE plans.id = gift_codes.plan_id"
+                    ") WHERE duration_days IS NULL AND EXISTS ("
+                    "SELECT 1 FROM plans WHERE plans.id = gift_codes.plan_id"
+                    ")"
+                )
 
             # One gift code per paid invoice. The column is added by
             # _MIGRATIONS_TYPES; this index is portable and idempotent.
