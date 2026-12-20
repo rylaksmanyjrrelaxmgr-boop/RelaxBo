@@ -45,6 +45,20 @@ class FakeDB:
     async def get_plan_by_name(self, _name):
         return None
 
+    async def get_invoice_by_request_id(self, request_id, user_id):
+        number = self.invoice_requests.get(request_id)
+        if not number or not hasattr(self, "invoice_record"):
+            return None
+        if self.invoice_record.get("user_id") != user_id:
+            return None
+        return await self.get_invoice(number)
+
+    async def get_plan_for_invoice(self, _plan_id):
+        return await self.fetchone()
+
+    async def get_gift_plan_for_invoice(self, _plan_id):
+        return await self.get_gift_plan(_plan_id)
+
     async def create_invoice(
         self, _user_id, plan_id, price, request_id=None, duration_days=None
     ):
@@ -262,7 +276,7 @@ class InvoiceDeliverySafetyTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(db.invoice_requests["telegram:424242"], "INV-TEST-1")
-        self.assertEqual(db.invoice_create_calls, 2)
+        self.assertEqual(db.invoice_create_calls, 1)
         self.assertEqual(db.invoice_insert_calls, 1)
         self.assertEqual(first_bot.delivered_invoices[0]["payload"],
                          second_bot.delivered_invoices[0]["payload"])
