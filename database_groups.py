@@ -2148,47 +2148,112 @@ class GroupsMixin:
             return False
 
     async def reload_banned_words(self) -> bool:
+        """
+        مزامنة إضافية آمنة للقائمة الثابتة مع الكلمات العامة.
+
+        لا نحذف أي صف موجود: لا يوجد في المخطط الحالي حقل موثوق يميز
+        الكلمات التي استوردها النظام عن الكلمات التي أضافها المشرفون.
+        لذلك نضيف الكلمات الثابتة الناقصة فقط ونحافظ على كل الصفوف الحالية.
+        """
         try:
             import importlib
             import banned_words
+
             importlib.reload(banned_words)
-            BANNED_WORDS = getattr(banned_words, "BANNED_WORDS", [])
-            if not BANNED_WORDS:
+            source_words = getattr(banned_words, "BANNED_WORDS", [])
+            if not isinstance(source_words, (list, tuple, set)):
+                logger.error(
+                    "❌ reload_banned_words: BANNED_WORDS ليست قائمة صالحة"
+                )
+                return False
+
+            # Normalize and deduplicate while preserving source order.
+            normalized_words = []
+            seen_words = set()
+            for raw_word in source_words:
+                word = _safe_normalize_word(raw_word)
+                if word and len(word) >= 2 and word not in seen_words:
+                    seen_words.add(word)
+                    normalized_words.append(word)
+
+            if not normalized_words:
+                logger.warning(
+                    "⚠️ reload_banned_words: القائمة الثابتة فارغة؛ "
+                    "لم يتم تغيير قاعدة البيانات"
+                )
                 return True
+
             owner_id = getattr(
                 self.CONFIG, "PRIMARY_OWNER_ID", None
             ) or 1
+            if not isinstance(owner_id, int):
+                owner_id = 1
+
+            max_words = getattr(
+                self.CONFIG,
+                "MAX_GLOBAL_BANNED_WORDS",
+                _DEFAULT_MAX_GLOBAL_BANNED_WORDS,
+            )
+            if not isinstance(max_words, int) or max_words <= 0:
+                max_words = _DEFAULT_MAX_GLOBAL_BANNED_WORDS
+
             words_to_insert = []
             async with self.transaction() as conn:
-                await self._execute_with_conn(
+                existing_count = await self._fetchval_with_conn(
                     conn,
                     self._prepare_query(
-                        "DELETE FROM banned_words WHERE chat_id = -1"
+                        "SELECT COUNT(*) FROM banned_words WHERE chat_id = ?"
                     ),
+                    -1,
+                    default=0,
                 )
-                for word in BANNED_WORDS:
-                    word = str(word).strip().lower()
-                    if 2 <= len(word) <= _MAX_WORD_LENGTH:
-                        words_to_insert.append((
-                            word, -1, owner_id,
-                            self.TimeUtils.utc_now(),
-                        ))
+                existing_count = max(0, int(existing_count or 0))
+                available_slots = max(0, max_words - existing_count)
+                if available_slots == 0:
+                    logger.warning(
+                        "⚠️ reload_banned_words: حد الكلمات العامة ممتلئ "
+                        f"({existing_count}/{max_words}); "
+                        "لن تُحذف أو تُستبدل أي كلمة موجودة"
+                    )
+                else:
+                    words_to_insert = [
+                        (word, -1, owner_id, self.TimeUtils.utc_now())
+                        for word in normalized_words[:available_slots]
+                    ]
+
                 if words_to_insert:
-                    await self._executemany_with_conn(
-                        conn,
-                        self._prepare_query(
+                    if getattr(self, "USE_POSTGRES", False):
+                        query = (
+                            "INSERT INTO banned_words "
+                            "(word, chat_id, added_by, added_at) "
+                            "VALUES ($1, $2, $3, $4) "
+                            "ON CONFLICT (word, chat_id) DO NOTHING"
+                        )
+                    elif getattr(self, "USE_MYSQL", False):
+                        query = (
+                            "INSERT INTO banned_words "
+                            "(word, chat_id, added_by, added_at) "
+                            "VALUES (%s, %s, %s, %s) "
+                            "ON DUPLICATE KEY UPDATE word = word"
+                        )
+                    else:
+                        query = (
                             "INSERT OR IGNORE INTO banned_words "
                             "(word, chat_id, added_by, added_at) "
                             "VALUES (?,?,?,?)"
-                        ),
-                        words_to_insert,
+                        )
+                    await self._executemany_with_conn(
+                        conn, query, words_to_insert
                     )
+
+            # Invalidate only after the transaction has committed.
             await self._invalidate_banned_words_local_cache()
             if self.CACHE_AVAILABLE:
                 await self.banned_words_cache.invalidate()
             logger.info(
-                f"✅ تم إعادة تحميل "
-                f"{len(words_to_insert)} كلمة محظورة"
+                "✅ تمت مزامنة الكلمات العامة بأمان: "
+                f"{len(words_to_insert)} مرشحة للإضافة؛ "
+                "لم تُحذف أي كلمة موجودة"
             )
             return True
         except ImportError:
@@ -2196,7 +2261,8 @@ class GroupsMixin:
             return False
         except Exception as e:
             logger.error(
-                f"❌ فشل إعادة تحميل الكلمات المحظورة: {e}"
+                f"❌ فشل إعادة تحميل الكلمات المحظورة: {e}",
+                exc_info=True,
             )
             return False
 
