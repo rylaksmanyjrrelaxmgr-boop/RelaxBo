@@ -379,7 +379,7 @@ def is_arabic_greeting(text: str) -> bool:
 # 5. تطبيع + فحص الكلمات المحظورة
 # ═════════════════════════════════════════════════════════════════════════════
 
-_WORD_SEP_CLASS = r'[\s\-_.|/*+=~^´`°•●○◦▪▫■□♦♢※]'
+_WORD_SEP_CLASS = r'[\s\-_.|/*+=~^´`°·،؛•●○◦▪▫■□♦♢※]'
 
 
 # 🆕 FIX-PATTERN-1: type جديد يقبل None كإشارة فشل.
@@ -463,60 +463,51 @@ def _get_spaced_pattern(word: str) -> Optional[re.Pattern]:
     return pat
 
 
-def _char_script(ch: str) -> str:
-    if '\u0600' <= ch <= '\u06FF':
-        return 'ar'
-    if ch.isascii() and ch.isalpha():
-        return 'lat'
-    return 'other'
+def _is_word_char(ch: str) -> bool:
+    """Match Python regex \\w boundary semantics for compact matching."""
+    return bool(ch) and (ch.isalnum() or ch == "_")
 
 
 def _boundary_ok_at(
-    compact_text: str,
-    compact_word: str,
-    idx: int,
+    text: str,
+    start_idx: int,
+    end_idx: int,
+    first_char: str,
+    last_char: str,
 ) -> bool:
     """
-    🆕 v1.2.0 FIX-BOUNDARY-1: فحص الحدود عند موضع معيّن فقط.
-
-    يُستخدم من _compact_boundary_ok لكل موضع مطابقة.
+    يفحص حدود المطابقة في النص الأصلي، بما يشمل العربية واللاتينية
+    والأرقام والشرطة السفلية، بما يطابق حدود regex \\w.
     """
-    if compact_word == compact_text:
-        return True
-    # الكلمات الطويلة (≥6) مقبولة بلا فحص حدود
-    if len(compact_word) >= 6:
-        return True
-
-    end_idx = idx + len(compact_word)
-    before = compact_text[idx - 1] if idx > 0 else ''
-    after = compact_text[end_idx] if end_idx < len(compact_text) else ''
-
-    if before and before.isalnum() and compact_word[0].isalnum():
-        if _char_script(before) == _char_script(compact_word[0]):
-            if _char_script(before) in ('ar', 'lat'):
-                return False
-
-    if after and after.isalnum() and compact_word[-1].isalnum():
-        if _char_script(after) == _char_script(compact_word[-1]):
-            if _char_script(after) in ('ar', 'lat'):
-                return False
-
-    return True
+    before = text[start_idx - 1] if start_idx > 0 else ''
+    after = text[end_idx] if end_idx < len(text) else ''
+    return not _is_word_char(before) and not _is_word_char(after)
 
 
-def _compact_boundary_ok(compact_text: str, compact_word: str) -> bool:
+def _compact_boundary_ok(text: str, word: str) -> bool:
     """
-    🆕 FIX-BOUNDARY-1: يفحص كل مواضع مطابقة compact_word في compact_text،
-    ويقبل إذا كان **أي** موضع على حدود نظيفة.
-
-    سابقاً: يفحص أول موضع فقط — قد يرفض مطابقة صحيحة لو أول
-    ظهور محاط بحروف، بينما ظهور ثانٍ نظيف.
+    يبحث بعد تجاهل الفواصل داخل العبارة، ثم يتحقق من حدود المطابقة
+    باستخدام مواضع الأحرف في النص الأصلي حتى لا تُدمج الكلمات المجاورة.
     """
-    if not compact_text or not compact_word:
+    if not text or not word:
         return False
     try:
+        compact_word = re.sub(_WORD_SEP_CLASS, '', word)
+        if not compact_word:
+            return False
+
+        compact_chars = []
+        original_positions = []
+        for original_idx, char in enumerate(text):
+            if not re.fullmatch(_WORD_SEP_CLASS, char):
+                compact_chars.append(char)
+                original_positions.append(original_idx)
+
+        compact_text = ''.join(compact_chars)
+        if not compact_text:
+            return False
+
         start = 0
-        # حماية من الحلقات اللانهائية + عدد مطابقات كبير
         max_iterations = 1000
         iterations = 0
 
@@ -526,17 +517,25 @@ def _compact_boundary_ok(compact_text: str, compact_word: str) -> bool:
             if idx == -1:
                 return False
 
-            if _boundary_ok_at(compact_text, compact_word, idx):
+            last_compact_idx = idx + len(compact_word) - 1
+            original_start = original_positions[idx]
+            original_end = original_positions[last_compact_idx] + 1
+
+            if _boundary_ok_at(
+                text,
+                original_start,
+                original_end,
+                compact_word[0],
+                compact_word[-1],
+            ):
                 return True
 
-            # انتقل للموضع التالي
             start = idx + 1
 
-        # لو تجاوزنا الحد — نرفض لأمان الأداء
         return False
     except Exception as e:
-        logger.debug("_compact_boundary_ok error: %s", e)
-        return True  # سلوك متسامح عند الخطأ (كما في v1.1.1)
+        logger.warning("_compact_boundary_ok failed closed: %s", e)
+        return False
 
 
 def _truncate_at_word_boundary(text: str, limit: int) -> str:
@@ -610,7 +609,7 @@ def contains_banned_word(
             compact_text = re.sub(_WORD_SEP_CLASS, '', norm_text)
             compact_word = re.sub(_WORD_SEP_CLASS, '', norm_word)
             if compact_word and compact_word in compact_text:
-                if _compact_boundary_ok(compact_text, compact_word):
+                if _compact_boundary_ok(norm_text, norm_word):
                     return True
 
         return False

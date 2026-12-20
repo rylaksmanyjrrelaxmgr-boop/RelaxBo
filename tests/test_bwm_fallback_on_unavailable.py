@@ -13,6 +13,11 @@ _SOURCE = (_REPO_ROOT / "handlers" / "handlers_message.py").read_text(
     encoding="utf-8"
 )
 _TREE = ast.parse(_SOURCE)
+_WORD_CHAR_FUNCTION = next(
+    node for node in _TREE.body
+    if isinstance(node, ast.FunctionDef)
+    and node.name == "_bwm_is_word_char"
+)
 _FUNCTION = next(
     node for node in _TREE.body
     if isinstance(node, ast.AsyncFunctionDef)
@@ -56,7 +61,9 @@ def _load_checker(banned_words, *, wait_for=None, executor=None):
             word.replace(chr(0x0640), ""),
         ),
     }
-    module = ast.Module(body=[_FUNCTION], type_ignores=[])
+    module = ast.Module(
+        body=[_WORD_CHAR_FUNCTION, _FUNCTION], type_ignores=[]
+    )
     exec(
         compile(ast.fix_missing_locations(module), "<bwm-test>", "exec"),
         namespace,
