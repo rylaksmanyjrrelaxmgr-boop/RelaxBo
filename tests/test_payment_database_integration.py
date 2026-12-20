@@ -171,6 +171,11 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
             (first,),
         ).fetchone()
         self.assertEqual(snapshot[0], 30)
+        recovered = await self.db.get_invoice_by_request_id(
+            "telegram:90001", 21
+        )
+        self.assertEqual(recovered["number"], first)
+        self.assertEqual(recovered["duration_days"], 30)
         self.assertEqual(
             self.db.conn.execute(
                 "SELECT COUNT(*) FROM invoice_requests "
