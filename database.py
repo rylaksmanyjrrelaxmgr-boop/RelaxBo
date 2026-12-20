@@ -3738,6 +3738,30 @@ class Database(
         finally:
             self._recovering_pool = False
 
+    async def _acquire_pool_connection(self):
+        """Acquire a pooled connection with bounded retries for PG timeouts.
+
+        Retrying is safe here because no SQL or transaction work has started.
+        Keep MySQL behavior unchanged; PostgreSQL gets two short retries to
+        absorb brief pool contention without triggering pool reconstruction.
+        """
+        attempts = 3 if USE_POSTGRES else 1
+        for attempt in range(attempts):
+            try:
+                return await asyncio.wait_for(
+                    self._pool.acquire(),
+                    timeout=self._connection_timeout)
+            except asyncio.TimeoutError as e:
+                if attempt >= attempts - 1:
+                    raise RuntimeError(
+                        "DB pool acquire timeout") from e
+                delay = 0.25 * (attempt + 1)
+                logger.warning(
+                    "⚠️ PostgreSQL pool acquire timed out "
+                    "(attempt %d/%d); retrying in %.2fs",
+                    attempt + 1, attempts, delay)
+                await asyncio.sleep(delay)
+
     async def _get_connection(self):
         if self._closing:
             raise RuntimeError("Database is closing")
@@ -3747,9 +3771,7 @@ class Database(
             if self._pool is None:
                 raise RuntimeError("DB pool is None")
             try:
-                conn = await asyncio.wait_for(
-                    self._pool.acquire(),
-                    timeout=self._connection_timeout)
+                conn = await self._acquire_pool_connection()
                 if USE_MYSQL:
                     try:
                         await self._execute_with_conn(
