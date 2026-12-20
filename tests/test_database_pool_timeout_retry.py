@@ -50,6 +50,18 @@ class DatabasePoolTimeoutRetryTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(attempts, 1)
 
+    async def test_connection_acquire_timeout_is_normalized_without_retry(self):
+        pool = SimpleNamespace(acquire=AsyncMock(side_effect=database.asyncio.TimeoutError()))
+        self.db._closing = False
+        self.db._initialized = True
+        self.db._pool = pool
+        self.db._connection_timeout = 0.01
+
+        with self.assertRaisesRegex(RuntimeError, "DB pool acquire timeout"):
+            await self.db._get_connection()
+
+        pool.acquire.assert_awaited_once_with()
+
     async def test_unrelated_runtime_error_is_not_retried(self):
         attempts = 0
 
