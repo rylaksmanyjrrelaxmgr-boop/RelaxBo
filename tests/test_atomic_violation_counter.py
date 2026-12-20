@@ -80,18 +80,33 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.db.increment_violation_count(10, -100), 2)
         self.assertEqual(await self.db.increment_violation_count(10, -100), 3)
 
-    async def test_concurrent_calls_do_not_lose_increments(self):
-        results = await asyncio.gather(*[
-            self.db.increment_violation_count(20, -200)
-            for _ in range(30)
-        ])
-        self.assertEqual(sorted(results), list(range(1, 31)))
-        stored = self.db._conn.execute(
-            "SELECT violation_count FROM user_violations "
-            "WHERE user_id = ? AND chat_id = ?",
-            (20, -200),
-        ).fetchone()[0]
-        self.assertEqual(stored, 30)
+    async def test_concurrent_calls_from_separate_db_clients_do_not_lose_increments(self):
+        # Separate connections model multiple workers/processes: no shared
+        # in-process asyncio lock can serialize these calls.
+        clients = [
+            _SQLiteCounterDB(Path(self.temp_dir.name) / "counter.db")
+            for _ in range(8)
+        ]
+        try:
+            results = await asyncio.gather(*[
+                asyncio.to_thread(
+                    asyncio.run,
+                    clients[index % len(clients)].increment_violation_count(
+                        20, -200
+                    ),
+                )
+                for index in range(30)
+            ])
+            self.assertEqual(sorted(results), list(range(1, 31)))
+            stored = self.db._conn.execute(
+                "SELECT violation_count FROM user_violations "
+                "WHERE user_id = ? AND chat_id = ?",
+                (20, -200),
+            ).fetchone()[0]
+            self.assertEqual(stored, 30)
+        finally:
+            for client in clients:
+                client.close()
 
     async def test_counter_resets_after_more_than_24_hours(self):
         old_time = (datetime.now(timezone.utc) - timedelta(hours=25)).isoformat()
