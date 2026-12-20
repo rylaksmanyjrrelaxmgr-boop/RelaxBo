@@ -867,8 +867,8 @@ class SubscriptionMixin:
     async def get_plan_for_invoice(self, plan_id: int) -> Optional[Dict]:
         """Load a non-gift plan for an already-issued pending invoice."""
         sql = (
-            "SELECT * FROM plans WHERE id = {} AND is_gift = 0"
-            .format(_ph(1))
+            "SELECT * FROM plans WHERE id = {} "
+            "AND (is_gift = 0 OR is_gift IS NULL)".format(_ph(1))
         )
         return await self.fetchone(sql, (plan_id,))
 
@@ -1564,7 +1564,8 @@ class SubscriptionMixin:
                 async with self.transaction() as conn:
                     sql_plan = (
                         "SELECT * FROM plans "
-                        "WHERE id = {} AND is_gift = 0".format(_ph(1))
+                        "WHERE id = {} "
+                        "AND (is_gift = 0 OR is_gift IS NULL)".format(_ph(1))
                     )
                     plan = await self._fetchone_with_conn(
                         conn, sql_plan, plan_id
