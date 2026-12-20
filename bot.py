@@ -1792,25 +1792,21 @@ async def pre_checkout(update, context):
     user_id = query.from_user.id
     invoice, plan, data, err = await _validate_invoice_for_payment(user_id, query.invoice_payload)
     if err == "db_error":
-        try:
-            await query.answer(ok=False, error_message="خطأ تقني مؤقت. حاول بعد قليل.")
-        except Exception:
-            pass
+        # Let Telegram answer failures reach the registered ErrorHandler so
+        # the durable webhook inbox can retry this update.
+        await query.answer(ok=False, error_message="خطأ تقني مؤقت. حاول بعد قليل.")
         return
     if invoice is None or plan is None:
-        try:
-            await query.answer(ok=False, error_message="الفاتورة غير صالحة.")
-        except Exception:
-            pass
+        await query.answer(ok=False, error_message="الفاتورة غير صالحة.")
         return
     try:
         q_currency = getattr(query, 'currency', None)
         invoice_currency = str(invoice.get('currency') or 'XTR')
-        if invoice_currency != "XTR" or q_currency != invoice_currency:
-            await query.answer(ok=False, error_message="العملة غير مدعومة أو لا تطابق الفاتورة.")
-            return
     except Exception:
         await query.answer(ok=False, error_message="تعذر التحقق من عملة الفاتورة.")
+        return
+    if invoice_currency != "XTR" or q_currency != invoice_currency:
+        await query.answer(ok=False, error_message="العملة غير مدعومة أو لا تطابق الفاتورة.")
         return
     if hasattr(query, 'total_amount'):
         try:
@@ -1823,26 +1819,17 @@ async def pre_checkout(update, context):
                 "pre_checkout: invoice %s amount غير صالح (%r) — رفض",
                 invoice.get('number'), invoice.get('amount'),
             )
-            try:
-                await query.answer(ok=False, error_message="خطأ في مبلغ الفاتورة. تواصل مع الدعم.")
-            except Exception:
-                pass
+            await query.answer(ok=False, error_message="خطأ في مبلغ الفاتورة. تواصل مع الدعم.")
             return
         if expected_f <= 0:
             logger.error(
                 "pre_checkout: invoice %s amount غير موجب (%r) — رفض",
                 invoice.get('number'), invoice.get('amount'),
             )
-            try:
-                await query.answer(ok=False, error_message="الفاتورة غير صالحة للدفع حالياً.")
-            except Exception:
-                pass
+            await query.answer(ok=False, error_message="الفاتورة غير صالحة للدفع حالياً.")
             return
         if not _amounts_match(expected_f, query.total_amount):
-            try:
-                await query.answer(ok=False, error_message="المبلغ غير مطابق.")
-            except Exception:
-                pass
+            await query.answer(ok=False, error_message="المبلغ غير مطابق.")
             return
     # A durable short lease prevents two copies of the same invoice from
     # being approved for payment concurrently. Telegram retries of the same
@@ -1858,19 +1845,15 @@ async def pre_checkout(update, context):
         )
         checkout_claimed = False
     if not checkout_claimed:
-        try:
-            await query.answer(
-                ok=False,
-                error_message="الفاتورة قيد الدفع بالفعل أو انتهت صلاحيتها. حاول بعد قليل.",
-            )
-        except Exception:
-            pass
+        await query.answer(
+            ok=False,
+            error_message="الفاتورة قيد الدفع بالفعل أو انتهت صلاحيتها. حاول بعد قليل.",
+        )
         return
 
-    try:
-        await query.answer(ok=True)
-    except Exception:
-        pass
+    # Telegram may retry the same query_id; the durable invoice claim is
+    # idempotent, so propagate answer failures for inbox retry.
+    await query.answer(ok=True)
 
 async def successful_payment(update, context):
     user_id = update.effective_user.id
