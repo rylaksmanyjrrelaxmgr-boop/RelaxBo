@@ -3740,7 +3740,12 @@ except ImportError:
 _compiled_banned_patterns: "OrderedDict[str, re.Pattern]" = OrderedDict()
 _compiled_spaced_patterns: "OrderedDict[str, re.Pattern]" = OrderedDict()
 
-_WORD_SEP_CLASS = r'[\s\-_.|/*+=~^´`°•●○◦▪▫■□♦♢※]'
+_WORD_SEP_CLASS = r'[\s\-_.|/*+=~^´`°·،؛•●○◦▪▫■□♦♢※]'
+
+
+def _bwm_is_word_char(ch: str) -> bool:
+    """Match Python regex \\w semantics for all banned-word matcher paths."""
+    return bool(ch) and (ch.isalnum() or ch == "_")
 
 
 def _get_banned_pattern(banned_word: str) -> Optional[re.Pattern]:
@@ -3791,20 +3796,50 @@ def _contains_banned_word(text, banned_word) -> bool:
             return _bwm_contains(text, banned_word)
         normalized_text = _normalize_text(text).lower()
         normalized_word = _normalize_text(str(banned_word)).lower()
+        # Keep the legacy fallback's Arabic normalization aligned with the
+        # primary BWM matcher (hamza/alif variants, taa marbuta, yaa, and tatweel).
+        normalized_text = normalized_text.replace(_BWM_TATWEEL, '').translate(_BWM_UNIFY_TABLE)
+        normalized_word = normalized_word.replace(_BWM_TATWEEL, '').translate(_BWM_UNIFY_TABLE)
         if not normalized_word:
             return False
         pattern = _get_banned_pattern(normalized_word)
         if pattern is not None and pattern.search(normalized_text):
             return True
         if ANTIEVASION_COMPACT_WORDS and len(normalized_word) >= 3:
-            compact_text = re.sub(_WORD_SEP_CLASS, '', normalized_text)
+            # Keep compact matching aligned with the primary matcher: retain
+            # source positions so a hit inside a longer token is not blocked.
+            compact_parts = []
+            compact_map = []
+            for _ci, _ch in enumerate(normalized_text):
+                if re.fullmatch(_WORD_SEP_CLASS, _ch):
+                    continue
+                compact_parts.append(_ch)
+                compact_map.append(_ci)
+            compact_text = ''.join(compact_parts)
             compact_word = re.sub(_WORD_SEP_CLASS, '', normalized_word)
-            if compact_word and compact_word in compact_text:
-                return True
+            if compact_word and len(compact_word) >= 3:
+                idx = 0
+                while True:
+                    pos = compact_text.find(compact_word, idx)
+                    if pos < 0:
+                        break
+                    end = pos + len(compact_word)
+                    orig_start = compact_map[pos]
+                    orig_end = compact_map[end - 1] + 1
+                    left_ok = (
+                        orig_start == 0
+                        or not _bwm_is_word_char(normalized_text[orig_start - 1])
+                    )
+                    right_ok = (
+                        orig_end >= len(normalized_text)
+                        or not _bwm_is_word_char(normalized_text[orig_end])
+                    )
+                    if left_ok and right_ok:
+                        return True
+                    idx = pos + 1
             spaced_pattern = _get_spaced_banned_pattern(normalized_word)
-            if spaced_pattern is not None:
-                if spaced_pattern.search(normalized_text):
-                    return True
+            if spaced_pattern is not None and spaced_pattern.search(normalized_text):
+                return True
         return False
     except Exception:
         try:
@@ -3997,10 +4032,10 @@ async def _bwm_check_nonblocking(
                     end = pos + bw_len
                     left_ok = (
                         pos == 0
-                        or not unified_text[pos - 1].isalnum())
+                        or not _bwm_is_word_char(unified_text[pos - 1]))
                     right_ok = (
                         end >= text_len
-                        or not unified_text[end].isalnum())
+                        or not _bwm_is_word_char(unified_text[end]))
                     if left_ok and right_ok:
                         return bw
                     idx = pos + 1
@@ -4022,10 +4057,10 @@ async def _bwm_check_nonblocking(
                         orig_end = compact_map[end - 1] + 1
                         left_ok = (
                             orig_start == 0
-                            or not unified_text[orig_start - 1].isalnum())
+                            or not _bwm_is_word_char(unified_text[orig_start - 1]))
                         right_ok = (
                             orig_end >= unified_len
-                            or not unified_text[orig_end].isalnum())
+                            or not _bwm_is_word_char(unified_text[orig_end]))
                         if left_ok and right_ok:
                             return bw
                         idx = pos + 1
