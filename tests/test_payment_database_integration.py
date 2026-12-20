@@ -51,6 +51,9 @@ class SQLiteSubscriptionHarness(SubscriptionMixin):
             );
             CREATE TABLE plans (
                 id INTEGER PRIMARY KEY,
+                name TEXT,
+                description TEXT,
+                price INTEGER,
                 is_active INTEGER NOT NULL,
                 duration_days INTEGER NOT NULL,
                 is_gift INTEGER NOT NULL DEFAULT 0
