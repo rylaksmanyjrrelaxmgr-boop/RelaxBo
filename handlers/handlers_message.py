@@ -5486,7 +5486,7 @@ class MessageHandlers:
             logger.exception(
                 "MODERATION-PENALTY-RESOLUTION-FAILED | chat=%s user=%s violation=%s",
                 chat_id, user_id, violation_type)
-            penalty_type, duration_seconds = None, None
+            penalty_type, duration_seconds = None, 0
 
         # ═════════════════════════════════════════════════════════════
         # 🆕 v5.7.31 PERF-WARN-PARALLEL:
