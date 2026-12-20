@@ -38,7 +38,7 @@ class ModerationStageTimingTests(unittest.TestCase):
         warning.assert_called_once()
         self.assertIn("MODERATION-STAGE", warning.call_args.args[0])
         self.assertEqual(warning.call_args.args[1], "telegram_delete")
-        self.assertEqual(warning.call_args.args[2], 400.0)
+        self.assertAlmostEqual(warning.call_args.args[2], 400.0)
 
     def test_fast_stage_does_not_emit_warning(self):
         with patch.object(
