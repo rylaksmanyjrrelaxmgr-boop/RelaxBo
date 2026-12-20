@@ -68,6 +68,23 @@ class DatabasePoolTimeoutRetryTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(attempts, 1)
 
+    async def test_transaction_start_failure_rolls_back_and_returns_connection(self):
+        tx = SimpleNamespace(
+            start=AsyncMock(side_effect=RuntimeError("transaction start timeout")),
+            rollback=AsyncMock(),
+        )
+        conn = SimpleNamespace(transaction=lambda: tx)
+        self.db._get_connection = AsyncMock(return_value=conn)
+        self.db._return_connection = AsyncMock()
+
+        with self.assertRaisesRegex(RuntimeError, "transaction start timeout"):
+            async with self.db.transaction():
+                self.fail("transaction body must not run when tx.start fails")
+
+        tx.start.assert_awaited_once()
+        tx.rollback.assert_awaited_once()
+        self.db._return_connection.assert_awaited_once_with(conn)
+
 
 if __name__ == "__main__":
     unittest.main()
