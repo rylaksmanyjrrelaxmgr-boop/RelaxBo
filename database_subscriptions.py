@@ -859,6 +859,22 @@ class SubscriptionMixin:
         )
         return await self.fetchone(sql, (plan_id,))
 
+    async def get_plan_for_invoice(self, plan_id: int) -> Optional[Dict]:
+        """Load a non-gift plan for an already-issued pending invoice."""
+        sql = (
+            "SELECT * FROM plans WHERE id = {} AND is_gift = 0"
+            .format(_ph(1))
+        )
+        return await self.fetchone(sql, (plan_id,))
+
+    async def get_gift_plan_for_invoice(self, plan_id: int) -> Optional[Dict]:
+        """Load a gift plan for an already-issued pending invoice."""
+        sql = (
+            "SELECT id, name, description, price, duration_days AS days "
+            "FROM plans WHERE id = {} AND is_gift = 1".format(_ph(1))
+        )
+        return await self.fetchone(sql, (plan_id,))
+
     # =================================================================
     # استرداد كود الهدية
     # =================================================================
@@ -886,14 +902,24 @@ class SubscriptionMixin:
 
                     sql_plan = (
                         "SELECT id, name, description, price, "
-                        f"       duration_days AS days "
-                        "FROM plans WHERE id = {} AND is_gift = 1 "
-                        f"AND is_active = 1".format(_ph(1))
+                        "       duration_days AS days "
+                        "FROM plans WHERE id = {} AND is_gift = 1"
+                        .format(_ph(1))
                     )
                     plan = await self._fetchone_with_conn(
                         conn, sql_plan, gift_code['plan_id']
                     )
                     if not plan:
+                        return False, 0
+
+                    gift_days = gift_code.get("duration_days")
+                    if gift_days is None:
+                        gift_days = plan.get("days")
+                    try:
+                        gift_days = int(gift_days)
+                    except (TypeError, ValueError):
+                        return False, 0
+                    if gift_days <= 0:
                         return False, 0
 
                     # ✅ v7.7.29: WHERE used_by IS NULL — منع سباق
@@ -921,7 +947,7 @@ class SubscriptionMixin:
                         current_end if current_end and current_end > now
                         else now
                     )
-                    new_end = base + timedelta(days=plan['days'])
+                    new_end = base + timedelta(days=gift_days)
 
                     await self._insert_subscription_simple(
                         conn, user_id, gift_code['plan_id'],
@@ -1216,8 +1242,22 @@ class SubscriptionMixin:
         self, user_id: int, plan_id: int, amount: int,
         currency: str = 'XTR', provider: str = 'xtr',
         request_id: Optional[str] = None,
+        duration_days: Optional[int] = None,
     ) -> str:
         """Create an invoice once per durable request_id when supplied."""
+        if duration_days is None:
+            plan_snapshot = await self.fetchone(
+                "SELECT duration_days FROM plans WHERE id = {}".format(_ph(1)),
+                (plan_id,),
+            )
+            duration_days = plan_snapshot.get("duration_days") if plan_snapshot else None
+        try:
+            duration_days = int(duration_days)
+        except (TypeError, ValueError):
+            raise ValueError("duration_days must be a positive integer")
+        if duration_days <= 0:
+            raise ValueError("duration_days must be a positive integer")
+
         created = (
             TimeUtils.utc_now() if USE_POSTGRES else TimeUtils.sql_iso()
         )
@@ -1244,11 +1284,11 @@ class SubscriptionMixin:
                     sql_invoice = (
                         "INSERT INTO invoices "
                         "(number, user_id, plan_id, amount, currency, status, "
-                        "provider, created_at) VALUES ({})".format(_phs(8))
+                        "provider, created_at, duration_days) VALUES ({})".format(_phs(9))
                     )
                     inserted = await self._execute_with_conn(
                         conn, sql_invoice, number, user_id, plan_id, amount,
-                        currency, "pending", provider, created,
+                        currency, "pending", provider, created, duration_days,
                     )
                     if inserted != 1:
                         raise RuntimeError("Invoice insert did not create one row")
@@ -1296,12 +1336,12 @@ class SubscriptionMixin:
         sql = (
             "INSERT INTO invoices "
             f"(number, user_id, plan_id, amount, currency, status, "
-            f" provider, created_at) "
-            "VALUES ({})".format(_phs(8))
+            f" provider, created_at, duration_days) "
+            "VALUES ({})".format(_phs(9))
         )
         result = await self.execute(
             sql, (number, user_id, plan_id, amount, currency,
-                  'pending', provider, created),
+                  'pending', provider, created, duration_days),
         )
         return number if result > 0 else ""
 
@@ -1404,6 +1444,30 @@ class SubscriptionMixin:
         """Claim the invoice and create its gift code in one DB transaction."""
         try:
             async with self.transaction() as conn:
+                invoice_snapshot = await self._fetchone_with_conn(
+                    conn,
+                    "SELECT duration_days FROM invoices "
+                    "WHERE number = {} AND user_id = {} AND plan_id = {} "
+                    "AND status = 'pending'".format(_ph(1), _ph(2), _ph(3)),
+                    invoice_number, user_id, plan_id,
+                )
+                if not invoice_snapshot:
+                    return None
+                gift_days = invoice_snapshot.get("duration_days")
+                if gift_days is None:
+                    plan_snapshot = await self._fetchone_with_conn(
+                        conn,
+                        "SELECT duration_days FROM plans WHERE id = {}".format(_ph(1)),
+                        plan_id,
+                    )
+                    gift_days = plan_snapshot.get("duration_days") if plan_snapshot else None
+                try:
+                    gift_days = int(gift_days)
+                except (TypeError, ValueError):
+                    return None
+                if gift_days <= 0:
+                    return None
+
                 sql_paid = (
                     "UPDATE invoices SET status = 'paid', "
                     f"provider_payment_id = {_ph(1)}, paid_at = {_ph(2)} "
@@ -1429,12 +1493,12 @@ class SubscriptionMixin:
                 code = secrets.token_urlsafe(12)
                 sql_gift = (
                     "INSERT INTO gift_codes "
-                    f"(code, plan_id, creator_id, created_at, invoice_number) "
-                    f"VALUES ({_phs(5)})"
+                    f"(code, plan_id, creator_id, created_at, invoice_number, duration_days) "
+                    f"VALUES ({_phs(6)})"
                 )
                 await self._execute_with_conn(
                     conn, sql_gift, code, plan_id, user_id,
-                    created, invoice_number,
+                    created, invoice_number, gift_days,
                 )
                 return code
         except Exception as e:
@@ -1483,7 +1547,7 @@ class SubscriptionMixin:
                 async with self.transaction() as conn:
                     sql_plan = (
                         "SELECT * FROM plans "
-                        "WHERE id = {} AND is_active = 1".format(_ph(1))
+                        "WHERE id = {} AND is_gift = 0".format(_ph(1))
                     )
                     plan = await self._fetchone_with_conn(
                         conn, sql_plan, plan_id
@@ -1509,6 +1573,23 @@ class SubscriptionMixin:
                         logger.error(
                             f"❌ Plan mismatch: invoice "
                             f"{invoice['plan_id']} vs {plan_id}"
+                        )
+                        return False
+                    duration_days = invoice.get("duration_days")
+                    if duration_days is None:
+                        duration_days = plan.get("duration_days")
+                    try:
+                        duration_days = int(duration_days)
+                    except (TypeError, ValueError):
+                        logger.error(
+                            "❌ Invalid duration snapshot for invoice %s",
+                            invoice_number,
+                        )
+                        return False
+                    if duration_days <= 0:
+                        logger.error(
+                            "❌ Non-positive duration snapshot for invoice %s",
+                            invoice_number,
                         )
                         return False
 
@@ -1541,7 +1622,7 @@ class SubscriptionMixin:
                         current_end if current_end and current_end > now
                         else now
                     )
-                    new_end = base + timedelta(days=plan['duration_days'])
+                    new_end = base + timedelta(days=duration_days)
 
                     await self._insert_subscription_full(
                         conn, user_id, plan_id, new_end, 'xtr', payment_id
@@ -1560,13 +1641,23 @@ class SubscriptionMixin:
     # إنشاء كود هدية
     # =================================================================
     async def create_gift_code(
-        self, plan_id: int, creator_id: int
+        self, plan_id: int, creator_id: int,
+        duration_days: Optional[int] = None,
     ) -> Optional[str]:
         try:
+            if duration_days is None:
+                plan_snapshot = await self.fetchone(
+                    "SELECT duration_days FROM plans WHERE id = {}".format(_ph(1)),
+                    (plan_id,),
+                )
+                duration_days = plan_snapshot.get("duration_days") if plan_snapshot else None
+            duration_days = int(duration_days)
+            if duration_days <= 0:
+                return None
             sql = (
                 "INSERT INTO gift_codes "
-                f"(code, plan_id, creator_id, created_at) "
-                "VALUES ({})".format(_phs(4))
+                f"(code, plan_id, creator_id, created_at, duration_days) "
+                "VALUES ({})".format(_phs(5))
             )
             created = (
                 TimeUtils.utc_now() if USE_POSTGRES
@@ -1577,7 +1668,8 @@ class SubscriptionMixin:
                 try:
                     async with self.transaction() as conn:
                         await self._execute_with_conn(
-                            conn, sql, code, plan_id, creator_id, created
+                            conn, sql, code, plan_id, creator_id, created,
+                            duration_days,
                         )
                     return code
                 except Exception as e:
