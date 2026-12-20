@@ -71,8 +71,6 @@ class ModerationPipelineScenarioTests(unittest.IsolatedAsyncioTestCase):
             patch.object(_message_module, "_ensure_lang",
                          new=AsyncMock(return_value="ar")),
             patch.object(_message_module, "_check_bot_can_delete",
-                         new=AsyncMock(return_value=True)),
-            patch.object(_message_module, "_safe_delete_message",
                          new=AsyncMock(return_value=delete_permission)),
             patch.object(_message_module, "_safe_delete_message",
                          new=AsyncMock(return_value=delete_success)),
