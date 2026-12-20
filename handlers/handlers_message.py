@@ -5519,11 +5519,20 @@ class MessageHandlers:
             asyncpg (async) → `await` مباشر + wait_for (يلغي فعلياً).
             psycopg2 (sync) → `asyncio.to_thread` آمن.
         """
+        def _log_stage(stage, started):
+            elapsed_ms = (time.monotonic() - started) * 1000
+            if elapsed_ms >= 500:
+                logger.warning(
+                    "⏱️ AUTO-REPLY-STAGE %s=%.0fms | chat=%s",
+                    stage, elapsed_ms, chat_id)
+
         try:
+            _stage_t0 = time.monotonic()
             if preloaded_ars is not None:
                 ars = preloaded_ars
             else:
                 ars = await get_auto_reply_settings_cached(chat_id)
+            _log_stage("settings", _stage_t0)
             if not _as_bool(ars.get('enabled', False), False):
                 logger.debug("auto_reply disabled for chat=%s", chat_id)
                 return False
@@ -5537,6 +5546,7 @@ class MessageHandlers:
                     return False
 
             reply = None
+            _stage_t0 = time.monotonic()
             try:
                 _get_reply_fn = getattr(DB, 'get_auto_reply', None)
                 if not callable(_get_reply_fn):
@@ -5562,11 +5572,15 @@ class MessageHandlers:
                 raise
             except Exception as _e:
                 logger.debug("DB.get_auto_reply: %s", _e)
+            finally:
+                _log_stage("database_lookup", _stage_t0)
 
             if reply:
                 reply_text = reply.get('reply', '') or ''
                 if reply_text:
+                    _stage_t0 = time.monotonic()
                     await safe_send(context.bot, chat_id, reply_text)
+                    _log_stage("telegram_send", _stage_t0)
                     logger.info(
                         "💬 AUTO-REPLY sent | chat=%s trigger=%r",
                         chat_id, text[:40])
@@ -5574,6 +5588,7 @@ class MessageHandlers:
                 return True
 
             file_reply = None
+            _stage_t0 = time.monotonic()
             try:
                 file_reply = await asyncio.wait_for(
                     asyncio.to_thread(get_reply_from_file, text),
@@ -5587,9 +5602,13 @@ class MessageHandlers:
                 raise
             except Exception as _e:
                 logger.debug("get_reply_from_file: %s", _e)
+            finally:
+                _log_stage("file_lookup", _stage_t0)
 
             if file_reply:
+                _stage_t0 = time.monotonic()
                 await safe_send(context.bot, chat_id, file_reply)
+                _log_stage("telegram_send", _stage_t0)
                 logger.info(
                     "💬 FILE-REPLY sent | chat=%s trigger=%r",
                     chat_id, text[:40])
