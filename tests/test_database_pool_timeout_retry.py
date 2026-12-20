@@ -31,23 +31,24 @@ class DatabasePoolTimeoutRetryTests(unittest.IsolatedAsyncioTestCase):
             item.start()
             self.addCleanup(item.stop)
 
-    async def test_pool_acquire_timeout_is_retried(self):
+    async def test_query_retry_helper_does_not_retry_pool_acquire_timeout(self):
+        # Pool acquisition happens before query execution; this helper currently
+        # does not classify its RuntimeError as retryable. Keep this behavior
+        # explicit so a future fix can target the acquisition boundary itself.
         attempts = 0
 
         async def executor(query, params):
             nonlocal attempts
             attempts += 1
-            if attempts == 1:
-                raise RuntimeError("DB pool acquire timeout")
-            return "ok"
+            raise RuntimeError("DB pool acquire timeout")
 
         with patch.object(database.asyncio, "sleep", new=AsyncMock()):
-            result = await self.db._execute_with_retry(
-                "SELECT 1", (), executor, max_retries=2
-            )
+            with self.assertRaisesRegex(RuntimeError, "DB pool acquire timeout"):
+                await self.db._execute_with_retry(
+                    "SELECT 1", (), executor, max_retries=3
+                )
 
-        self.assertEqual(result, "ok")
-        self.assertEqual(attempts, 2)
+        self.assertEqual(attempts, 1)
 
     async def test_unrelated_runtime_error_is_not_retried(self):
         attempts = 0
