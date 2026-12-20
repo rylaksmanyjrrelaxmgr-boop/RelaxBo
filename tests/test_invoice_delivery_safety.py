@@ -23,8 +23,11 @@ class FakeDB:
         self.invoice_requests = {}
         self.invoice_create_calls = 0
         self.invoice_insert_calls = 0
+        self.plan_active = True
 
     async def fetchone(self, *_args):
+        if not self.plan_active:
+            return None
         return {
             "id": 12,
             "price": 50,
@@ -34,6 +37,8 @@ class FakeDB:
         }
 
     async def get_gift_plan(self, _plan_id):
+        if not self.plan_active:
+            return None
         return {
             "id": 22,
             "price": 25,
@@ -54,10 +59,17 @@ class FakeDB:
         return await self.get_invoice(number)
 
     async def get_plan_for_invoice(self, _plan_id):
-        return await self.fetchone()
+        return {
+            "id": 12, "price": 50, "name": "Monthly",
+            "description": "Monthly plan", "duration_days": 30,
+            "is_gift": 0,
+        }
 
     async def get_gift_plan_for_invoice(self, _plan_id):
-        return await self.get_gift_plan(_plan_id)
+        return {
+            "id": 22, "price": 25, "name": "Gift",
+            "description": "Gift plan", "days": 30,
+        }
 
     async def create_invoice(
         self, _user_id, plan_id, price, request_id=None, duration_days=None
@@ -270,6 +282,7 @@ class InvoiceDeliverySafetyTests(unittest.IsolatedAsyncioTestCase):
             error=TimeoutError("Telegram accepted request; response was lost"),
             db=db, update_id=424242, expect_error=True,
         )
+        db.plan_active = False
         _, second_bot, second_edits, second_deleted, _ = await self._run_handler(
             "_handle_buy_subscription", "buy_sub_30",
             error=None, db=db, update_id=424242,
@@ -297,6 +310,7 @@ class InvoiceDeliverySafetyTests(unittest.IsolatedAsyncioTestCase):
             error=TimeoutError("Telegram accepted request; response was lost"),
             db=db, update_id=515151, expect_error=True,
         )
+        db.plan_active = False
         _, second_bot, _, second_deleted, _ = await self._run_handler(
             "_handle_buy_gift", "buy_gift:22",
             error=None, db=db, update_id=515151,
