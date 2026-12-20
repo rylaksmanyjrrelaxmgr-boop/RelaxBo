@@ -24,7 +24,8 @@ class SQLiteSubscriptionHarness(SubscriptionMixin):
                 provider TEXT DEFAULT 'xtr',
                 provider_payment_id TEXT,
                 paid_at TEXT,
-                created_at TEXT
+                created_at TEXT,
+                duration_days INTEGER
             );
             CREATE TABLE invoice_requests (
                 request_id TEXT PRIMARY KEY,
@@ -42,7 +43,8 @@ class SQLiteSubscriptionHarness(SubscriptionMixin):
                 plan_id INTEGER NOT NULL,
                 creator_id INTEGER NOT NULL,
                 created_at TEXT NOT NULL,
-                invoice_number TEXT UNIQUE
+                invoice_number TEXT UNIQUE,
+                duration_days INTEGER
             );
             CREATE TABLE plans (
                 id INTEGER PRIMARY KEY,
@@ -127,11 +129,11 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_create_invoice_reuses_same_invoice_for_retried_request(self):
         first = await self.db.create_invoice(
             user_id=21, plan_id=3, amount=100,
-            request_id="telegram:90001",
+            request_id="telegram:90001", duration_days=30,
         )
         second = await self.db.create_invoice(
             user_id=21, plan_id=3, amount=100,
-            request_id="telegram:90001",
+            request_id="telegram:90001", duration_days=30,
         )
 
         self.assertTrue(first)
@@ -166,6 +168,7 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
             await db.create_invoice(
                 user_id=22, plan_id=3, amount=100,
                 request_id="telegram:invoice-db-outage",
+                duration_days=30,
             )
 
         self.assertEqual(
@@ -214,8 +217,8 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_real_gift_method_claims_invoice_once_and_recovers_code(self):
         self.db.conn.execute(
             """
-            INSERT INTO invoices(number, user_id, plan_id, status)
-            VALUES ('GIFT-1', 10, 3, 'pending')
+            INSERT INTO invoices(number, user_id, plan_id, status, duration_days)
+            VALUES ('GIFT-1', 10, 3, 'pending', 30)
             """
         )
         self.db.conn.commit()
@@ -243,6 +246,11 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
             ("GIFT-1",),
         ).fetchone()
         self.assertEqual(tuple(row), ("paid", "charge-gift-1"))
+        gift_row = self.db.conn.execute(
+            "SELECT duration_days FROM gift_codes WHERE invoice_number=?",
+            ("GIFT-1",),
+        ).fetchone()
+        self.assertEqual(gift_row[0], 30)
         self.assertEqual(
             self.db.conn.execute(
                 "SELECT COUNT(*) FROM gift_codes WHERE invoice_number=?",
@@ -254,8 +262,8 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_real_gift_method_rolls_back_payment_when_code_insert_fails(self):
         self.db.conn.execute(
             """
-            INSERT INTO invoices(number, user_id, plan_id, status)
-            VALUES ('GIFT-2', 11, 3, 'pending')
+            INSERT INTO invoices(number, user_id, plan_id, status, duration_days)
+            VALUES ('GIFT-2', 11, 3, 'pending', 30)
             """
         )
         self.db.conn.execute(
@@ -319,8 +327,8 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.db.conn.executescript(
             """
             INSERT INTO plans(id, is_active, duration_days) VALUES (3, 1, 30);
-            INSERT INTO invoices(number, user_id, plan_id, status)
-            VALUES ('SUB-1', 12, 3, 'pending');
+            INSERT INTO invoices(number, user_id, plan_id, status, duration_days)
+            VALUES ('SUB-1', 12, 3, 'pending', 30);
             """
         )
 
@@ -355,8 +363,8 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.db.conn.executescript(
             """
             INSERT INTO plans(id, is_active, duration_days) VALUES (3, 1, 30);
-            INSERT INTO invoices(number, user_id, plan_id, status)
-            VALUES ('SUB-PLAN-RACE', 16, 3, 'pending');
+            INSERT INTO invoices(number, user_id, plan_id, status, duration_days)
+            VALUES ('SUB-PLAN-RACE', 16, 3, 'pending', 30);
             """
         )
         original_fetch = self.db._fetchone_with_conn
