@@ -956,7 +956,7 @@ class SubscriptionMixin:
 
                     await self._refresh_user_subscription_end(conn, user_id)
                     await user_cache.invalidate(user_id)
-                    return True, plan['days']
+                    return True, gift_days
         except Exception as e:
             logger.error(f"❌ redeem_gift_code: {e}", exc_info=True)
             return False, 0
