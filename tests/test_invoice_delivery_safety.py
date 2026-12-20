@@ -30,6 +30,7 @@ class FakeDB:
             "price": 50,
             "name": "Monthly",
             "description": "Monthly plan",
+            "duration_days": 30,
         }
 
     async def get_gift_plan(self, _plan_id):
@@ -38,12 +39,15 @@ class FakeDB:
             "price": 25,
             "name": "Gift",
             "description": "Gift plan",
+            "days": 30,
         }
 
     async def get_plan_by_name(self, _name):
         return None
 
-    async def create_invoice(self, _user_id, plan_id, price, request_id=None):
+    async def create_invoice(
+        self, _user_id, plan_id, price, request_id=None, duration_days=None
+    ):
         self.invoice_create_calls += 1
         if request_id in self.invoice_requests:
             return self.invoice_requests[request_id]
@@ -57,6 +61,7 @@ class FakeDB:
             "user_id": _user_id,
             "plan_id": plan_id,
             "amount": price,
+            "duration_days": duration_days,
             "status": "pending",
         }
         return number
