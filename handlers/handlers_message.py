@@ -3023,16 +3023,39 @@ async def get_security_settings_cached(chat_id) -> dict:
     except Exception as e:
         logger.debug("settings_cache.get_security(%s): %s", chat_id, e)
     if settings is None or not isinstance(settings, dict):
+        db_error = None
         try:
             settings = await DB.get_security_settings(chat_id)
         except Exception as e:
+            db_error = e
             logger.debug("DB.get_security_settings(%s): %s", chat_id, e)
             settings = None
+        if settings is None and db_error is not None:
+            # Never turn a transient database outage into "all protections
+            # disabled". Reuse a recent last-known-good value when available;
+            # otherwise fail the handler so the durable inbox can retry.
+            if entry is not None:
+                cached_value, cached_at = entry
+                stale_age = max(0.0, now - cached_at)
+                if stale_age <= (_SEC_SETTINGS_LOCAL_TTL * 5):
+                    logger.warning(
+                        "get_security_settings_cached(%s): DB unavailable; "
+                        "using last-known-good settings (age=%.1fs)",
+                        chat_id, stale_age,
+                    )
+                    return cached_value
+            logger.error(
+                "get_security_settings_cached(%s): DB unavailable and no "
+                "recent last-known-good settings; propagating failure",
+                chat_id,
+            )
+            raise RuntimeError(
+                f"Security settings unavailable for chat {chat_id}"
+            ) from db_error
         if settings is None:
-            logger.warning(
-                "get_security_settings_cached(%s): DB failure — "
-                "returning empty (NOT cached)", chat_id)
-            return {}
+            # A missing row is a valid empty configuration; DB access itself
+            # succeeded, so normal defaults may be applied and cached.
+            settings = {}
         settings = _row_to_dict_local(settings) or {}
         try:
             await settings_cache.set_security(chat_id, settings)
