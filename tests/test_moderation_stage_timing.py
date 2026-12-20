@@ -28,7 +28,7 @@ finally:
 class ModerationStageTimingTests(unittest.TestCase):
     def test_slow_stage_is_logged_with_stage_and_elapsed_time(self):
         with patch.object(
-            handlers_message.time, "monotonic", side_effect=(10.0, 10.4)
+            handlers_message.time, "monotonic", return_value=10.4
         ), patch.object(handlers_message.logger, "warning") as warning:
             elapsed = handlers_message._log_moderation_stage(
                 "telegram_delete", 10.0, -100123, "banned_word"
@@ -42,7 +42,7 @@ class ModerationStageTimingTests(unittest.TestCase):
 
     def test_fast_stage_does_not_emit_warning(self):
         with patch.object(
-            handlers_message.time, "monotonic", side_effect=(10.0, 10.1)
+            handlers_message.time, "monotonic", return_value=10.1
         ), patch.object(handlers_message.logger, "warning") as warning:
             elapsed = handlers_message._log_moderation_stage(
                 "delete_permission", 10.0, -100123, "banned_word"
