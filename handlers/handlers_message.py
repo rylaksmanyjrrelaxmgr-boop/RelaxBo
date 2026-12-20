@@ -4238,98 +4238,64 @@ class MessageHandlers:
             else:
                 _target_tg = min(
                     _SLOW_ALLOWED, key=lambda x: abs(x - target))
-            _api_success = False
-            _api_error = None
-            _api_status = None
             _fn = getattr(
                 context.bot, "set_chat_slow_mode_delay", None)
-            if callable(_fn):
-                try:
-                    await _fn(
-                        chat_id=chat_id, slow_mode_delay=_target_tg)
-                    _api_success = True
-                except Exception as _e:
-                    logger.debug(
-                        "set_chat_slow_mode_delay فشلت: %s — "
-                        "fallback to HTTP", _e)
-            if not _api_success:
-                try:
-                    import aiohttp
-                    _token = getattr(context.bot, "token", None)
-                    if not _token:
-                        _token = os.getenv("BOT_TOKEN", "")
-                    if not _token:
-                        raise RuntimeError(
-                            "bot.token غير متاح (تحقق من BOT_TOKEN)")
-                    _url = (
-                        f"https://api.telegram.org/bot{_token}"
-                        "/setChatSlowModeDelay")
-                    _payload = {
-                        "chat_id": chat_id,
-                        "slow_mode_delay": _target_tg,
-                    }
-                    _timeout = aiohttp.ClientTimeout(total=10)
-                    async with aiohttp.ClientSession(
-                            timeout=_timeout) as _session:
-                        async with _session.post(
-                                _url, json=_payload) as _resp:
-                            _api_status = _resp.status
-                            _data = await _resp.json()
-                    if _data.get("ok"):
-                        _api_success = True
-                    else:
-                        _api_error = _data.get(
-                            "description", "unknown error")
-                except Exception as _e:
-                    _api_error = str(_e)
-            if _api_success:
-                try:
-                    if isinstance(context.bot_data, dict):
-                        context.bot_data[cache_key] = target
-                        context.bot_data.pop(
-                            f"_slow_warn_{chat_id}", None)
-                except Exception:
-                    pass
-                logger.info(
-                    "🐌 SLOW-MODE | chat=%s requested=%d applied=%d",
-                    chat_id, target, _target_tg)
-            else:
-                _err_lower = (_api_error or "").lower()
+            if not callable(_fn):
+                # Telegram Bot API has no setChatSlowModeDelay method.
+                # Do not issue a guaranteed-failing raw HTTP request.
+                _SLOW_MODE_UNSUPPORTED = True
+                logger.warning(
+                    "⚠️ SLOW-MODE: معطّل — "
+                    "set_chat_slow_mode_delay غير متاح في Telegram Bot API")
+                return
+
+            try:
+                await _fn(
+                    chat_id=chat_id, slow_mode_delay=_target_tg)
+            except Exception as _e:
+                _api_error = str(_e)
+                _err_lower = _api_error.lower()
                 _method_unsupported = (
-                    _api_status == 404
-                    or ("method not found" in _err_lower)
-                    or ("unknown method" in _err_lower)
+                    "method not found" in _err_lower
+                    or "unknown method" in _err_lower
                     or (
-                        ("setchatslowmodedelay" in _err_lower)
+                        "setchatslowmodedelay" in _err_lower
                         and (
-                            ("not found" in _err_lower)
-                            or ("404" in _err_lower)
+                            "not found" in _err_lower
+                            or "404" in _err_lower
                         )
                     )
                 )
                 if _method_unsupported:
-                    if not _SLOW_MODE_UNSUPPORTED:
-                        _SLOW_MODE_UNSUPPORTED = True
-                        logger.warning(
-                            "⚠️ SLOW-MODE: معطّل نهائياً — "
-                            "Telegram Bot API لا يوفّر "
-                            "setChatSlowModeDelay | err=%s",
-                            _api_error)
+                    _SLOW_MODE_UNSUPPORTED = True
+                    logger.warning(
+                        "⚠️ SLOW-MODE: معطّل — "
+                        "Telegram Bot API لا يوفّر "
+                        "setChatSlowModeDelay | err=%s",
+                        _api_error)
                 else:
-                    logger.debug(
-                        "🐌 SLOW-MODE failed (transient) | "
-                        "chat=%s err=%s",
-                        chat_id, _api_error)
                     _warn_now = time.monotonic()
                     if _warn_now - _SLOW_MODE_LAST_WARN_TS >= 60.0:
                         _SLOW_MODE_LAST_WARN_TS = _warn_now
                         _safe_error = re.sub(
                             r"\b\d{8,10}:[A-Za-z0-9_-]{30,}\b",
-                            "<TOKEN>", str(_api_error or "unknown"))
+                            "<TOKEN>", _api_error)
                         logger.warning(
                             "🐌 SLOW-MODE API failed | chat=%s elapsed=%.0fms err=%s",
                             chat_id, (_warn_now - _slow_started) * 1000.0,
                             _safe_error[:160])
+                return
+
+            try:
+                if isinstance(context.bot_data, dict):
+                    context.bot_data[cache_key] = target
+                    context.bot_data.pop(
+                        f"_slow_warn_{chat_id}", None)
+            except Exception:
+                pass
+            logger.info(
+                "🐌 SLOW-MODE | chat=%s requested=%d applied=%d",
+                chat_id, target, _target_tg)
         except Exception as e:
             logger.debug("_apply_slow_mode: %s", e)
 
