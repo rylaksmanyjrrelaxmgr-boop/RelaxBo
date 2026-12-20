@@ -58,7 +58,9 @@ class _FakeContext:
 
 class ModerationPipelineScenarioTests(unittest.IsolatedAsyncioTestCase):
     async def _run_violation(self, count, *, penalty=("mute", 600),
-                             apply_result=(True, "muted")):
+                             apply_result=(True, "muted"),
+                             delete_permission=True, delete_success=True,
+                             warning_error=None, strikes=3):
         spawned = []
 
         def capture_task(coro, label=None):
@@ -71,7 +73,9 @@ class ModerationPipelineScenarioTests(unittest.IsolatedAsyncioTestCase):
             patch.object(_message_module, "_check_bot_can_delete",
                          new=AsyncMock(return_value=True)),
             patch.object(_message_module, "_safe_delete_message",
-                         new=AsyncMock(return_value=True)),
+                         new=AsyncMock(return_value=delete_permission)),
+            patch.object(_message_module, "_safe_delete_message",
+                         new=AsyncMock(return_value=delete_success)),
             patch.object(_message_module, "FEATURE_LOG_DELETIONS", False),
             patch.object(database.DB, "increment_violation_count",
                          new=AsyncMock(return_value=count)),
@@ -80,7 +84,7 @@ class ModerationPipelineScenarioTests(unittest.IsolatedAsyncioTestCase):
             patch.object(MessageHandlers, "_resolve_penalty",
                          new=AsyncMock(return_value=penalty)),
             patch.object(MessageHandlers, "_send_user_warning",
-                         new=AsyncMock()) as send_warning,
+                         new=AsyncMock(side_effect=warning_error)) as send_warning,
             patch.object(_message_module, "apply_violation_penalty",
                          new=AsyncMock(return_value=apply_result)) as apply,
             patch.object(_message_module, "_notify_group_log_penalty",
@@ -94,7 +98,7 @@ class ModerationPipelineScenarioTests(unittest.IsolatedAsyncioTestCase):
         ):
             await MessageHandlers._delete_and_warn(
                 _FakeUpdate(), _FakeContext(), -100123, 77,
-                "banned_word", {"violation_strikes": 3},
+                "banned_word", {"violation_strikes": strikes},
             )
             # Run the captured post-success background reset deterministically.
             for coro in spawned:
@@ -171,6 +175,48 @@ class ModerationPipelineScenarioTests(unittest.IsolatedAsyncioTestCase):
         anonymous_warning.assert_awaited_once()
         increment.assert_not_awaited()
 
+
+    async def test_penalty_still_runs_when_bot_cannot_delete_messages(self):
+        result = await self._run_violation(3, delete_permission=False)
+        result["apply"].assert_awaited_once()
+
+    async def test_penalty_still_runs_when_telegram_delete_fails(self):
+        result = await self._run_violation(3, delete_success=False)
+        result["apply"].assert_awaited_once()
+
+    async def test_warning_send_failure_does_not_block_third_strike_penalty(self):
+        result = await self._run_violation(
+            3, warning_error=RuntimeError("Telegram send failed")
+        )
+        result["apply"].assert_awaited_once()
+
+    async def test_custom_strike_threshold_is_respected(self):
+        result = await self._run_violation(2, strikes=2)
+        result["apply"].assert_awaited_once()
+
+    async def test_invalid_strike_threshold_falls_back_to_three(self):
+        with (
+            patch.object(_message_module, "_ensure_lang",
+                         new=AsyncMock(return_value="ar")),
+            patch.object(_message_module, "_check_bot_can_delete",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "_safe_delete_message",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "FEATURE_LOG_DELETIONS", False),
+            patch.object(database.DB, "increment_violation_count",
+                         new=AsyncMock(return_value=2)),
+            patch.object(MessageHandlers, "_resolve_penalty",
+                         new=AsyncMock(return_value=("mute", 600))),
+            patch.object(MessageHandlers, "_send_user_warning",
+                         new=AsyncMock()),
+            patch.object(_message_module, "apply_violation_penalty",
+                         new=AsyncMock()) as apply,
+        ):
+            await MessageHandlers._delete_and_warn(
+                _FakeUpdate(), _FakeContext(), -100123, 77,
+                "banned_word", {"violation_strikes": "invalid"},
+            )
+        apply.assert_not_awaited()
 
 if __name__ == "__main__":
     unittest.main()
