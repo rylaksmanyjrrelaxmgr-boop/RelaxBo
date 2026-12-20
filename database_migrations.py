@@ -307,9 +307,15 @@ _MIGRATIONS_TYPES: Dict[str, List[Tuple[str, str]]] = {
     "users": [
         ("active_channel", "INTEGER DEFAULT NULL")
     ],
+    "invoices": [
+        # Snapshot the purchased plan duration; pending invoices survive plan edits.
+        ("duration_days", "INTEGER DEFAULT NULL"),
+    ],
     "gift_codes": [
         # Unique invoice reference allows safe recovery after a lost reply.
         ("invoice_number", "VARCHAR(128)"),
+        # Snapshot duration so issued gift codes survive later plan edits.
+        ("duration_days", "INTEGER DEFAULT NULL"),
     ],
     "bot_groups": [
         ("log_channel_id", "BIGINT DEFAULT NULL"),
