@@ -56,18 +56,13 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
             DATABASE.index("async def _migrate_schema"):
             DATABASE.index("def _get_secondary_indexes", DATABASE.index("async def _migrate_schema"))
         ]
-        self.assertIn(
-            'gift_columns = await self._fetch_all_columns_map(',
-            migration,
-        )
-        self.assertIn(
-            '"invoice_number" not in gift_columns.get("gift_codes", set())',
-            migration,
-        )
-        self.assertNotIn(
-            'self._column_exists(conn, "gift_codes", "invoice_number")',
-            migration,
-        )
+        self.assertIn("required_payment_columns", migration)
+        self.assertIn('"invoices": {"duration_days"}', migration)
+        self.assertIn('"gift_codes": {"invoice_number", "duration_days"}', migration)
+        self.assertIn("missing_payment_columns", migration)
+        self.assertIn("Required payment snapshot migrations missing", migration)
+        self.assertIn("UPDATE invoices SET duration_days", migration)
+        self.assertIn("UPDATE gift_codes SET duration_days", migration)
         self.assertIn("information_schema.columns", MIGRATIONS)
         self.assertIn("AND table_name = %s AND column_name = %s", MIGRATIONS)
         self.assertNotIn("SHOW COLUMNS FROM `{table}` LIKE %s", MIGRATIONS)
