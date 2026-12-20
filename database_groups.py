@@ -2633,7 +2633,7 @@ class GroupsMixin:
         try:
             get_plock = getattr(self, "_get_penalty_lock", None)
             if callable(get_plock):
-                lock = await get_plock(user_id, chat_id)
+                lock = get_plock(user_id, chat_id)
         except Exception as e:
             logger.debug(f"_get_penalty_lock fallback: {e}")
 
