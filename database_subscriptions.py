@@ -1517,6 +1517,18 @@ class SubscriptionMixin:
         sql = "SELECT * FROM invoices WHERE number = {}".format(_ph(1))
         return await self.fetchone(sql, (number,))
 
+    async def get_invoice_by_request_id(
+        self, request_id: str, user_id: int
+    ) -> Optional[Dict]:
+        """Recover the original invoice before re-resolving a mutable plan."""
+        sql = (
+            "SELECT i.* FROM invoices i "
+            "JOIN invoice_requests r ON r.invoice_number = i.number "
+            "WHERE r.request_id = {} AND i.user_id = {}"
+            .format(_ph(1), _ph(2))
+        )
+        return await self.fetchone(sql, (str(request_id), user_id))
+
     async def get_user_invoices(
         self, user_id: int, limit: int = 20
     ) -> List[Dict]:
