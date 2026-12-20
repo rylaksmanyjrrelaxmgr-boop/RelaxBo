@@ -5584,7 +5584,9 @@ class MessageHandlers:
                     logger.info(
                         "💬 AUTO-REPLY sent | chat=%s trigger=%r",
                         chat_id, text[:40])
+                _stage_t0 = time.monotonic()
                 await _increment_usage_async(chat_id, text)
+                _log_stage("usage_update", _stage_t0)
                 return True
 
             file_reply = None
@@ -5613,7 +5615,9 @@ class MessageHandlers:
                     "💬 FILE-REPLY sent | chat=%s trigger=%r",
                     chat_id, text[:40])
                 try:
+                    _stage_t0 = time.monotonic()
                     await _increment_usage_async(chat_id, text)
+                    _log_stage("usage_update", _stage_t0)
                 except Exception:
                     pass
                 return True
