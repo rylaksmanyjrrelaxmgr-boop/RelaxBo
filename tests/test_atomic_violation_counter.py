@@ -107,7 +107,7 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
                 client.close()
 
     async def test_counter_resets_after_more_than_24_hours(self):
-        old_time = (datetime.now(timezone.utc) - timedelta(hours=25)).isoformat()
+        old_time = datetime.now(timezone.utc) - timedelta(hours=25)
         self.db._conn.execute(
             "INSERT INTO user_violations "
             "(user_id, chat_id, violation_count, last_violation_time) "
