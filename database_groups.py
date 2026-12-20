@@ -2199,26 +2199,33 @@ class GroupsMixin:
 
             words_to_insert = []
             async with self.transaction() as conn:
-                existing_count = await self._fetchval_with_conn(
+                existing_rows = await self._fetchall_with_conn(
                     conn,
                     self._prepare_query(
-                        "SELECT COUNT(*) FROM banned_words WHERE chat_id = ?"
+                        "SELECT word FROM banned_words WHERE chat_id = ?"
                     ),
                     -1,
-                    default=0,
                 )
-                existing_count = max(0, int(existing_count or 0))
-                available_slots = max(0, max_words - existing_count)
-                if available_slots == 0:
+                existing_words = {
+                    row.get("word")
+                    for row in (existing_rows or [])
+                    if isinstance(row, dict) and isinstance(row.get("word"), str)
+                }
+                available_slots = max(0, max_words - len(existing_words))
+                missing_words = [
+                    word for word in normalized_words
+                    if word not in existing_words
+                ]
+                if available_slots == 0 and missing_words:
                     logger.warning(
                         "⚠️ reload_banned_words: حد الكلمات العامة ممتلئ "
-                        f"({existing_count}/{max_words}); "
+                        f"({len(existing_words)}/{max_words}); "
                         "لن تُحذف أو تُستبدل أي كلمة موجودة"
                     )
                 else:
                     words_to_insert = [
                         (word, -1, owner_id, self.TimeUtils.utc_now())
-                        for word in normalized_words[:available_slots]
+                        for word in missing_words[:available_slots]
                     ]
 
                 if words_to_insert:
