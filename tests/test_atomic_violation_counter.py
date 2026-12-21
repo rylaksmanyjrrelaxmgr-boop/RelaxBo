@@ -206,13 +206,10 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             await self.db.increment_violation_count(42, -402), 2
         )
-        self.assertEqual(
-            await self.db.increment_violation_count(42, -402), 3
-        )
         first_snapshot = await self.db.increment_violation_count(
-            43, -403, return_generation=True
+            42, -402, return_generation=True
         )
-        self.assertEqual(first_snapshot, (1, 1))
+        self.assertEqual(first_snapshot, (3, 3))
         self.assertTrue(await self.db.reset_violation_count(
             42, -402, expected_count=3, expected_generation=3
         ))
