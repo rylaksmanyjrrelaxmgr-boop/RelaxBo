@@ -2695,7 +2695,7 @@ class GroupsMixin:
                         THEN 0 ELSE COALESCE(penalty_claimed_threshold, 0)
                         END,
                         last_violation_time = VALUES(last_violation_time)",
-                        user_id, chat_id, now, cutoff,
+                        user_id, chat_id, now, cutoff, cutoff, cutoff,
                     )
                 else:
                     # SQLite: the UPSERT expression increments the stored row
@@ -2724,7 +2724,7 @@ class GroupsMixin:
                             END,
                             last_violation_time = excluded.last_violation_time"
                         ),
-                        user_id, chat_id, now, cutoff,
+                        user_id, chat_id, now, cutoff, cutoff, cutoff,
                     )
 
                 # Read our transaction's resulting value before commit. This
