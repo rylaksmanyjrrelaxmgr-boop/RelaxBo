@@ -2791,7 +2791,7 @@ class GroupsMixin:
             return False
         if (isinstance(expected_cycle_id, bool)
                 or isinstance(threshold, bool)
-                or cycle_id < 0 or limit < 1):
+                or limit < 1):
             return False
 
         query = (
