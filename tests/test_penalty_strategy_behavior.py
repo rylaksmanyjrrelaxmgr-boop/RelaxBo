@@ -91,9 +91,8 @@ class PenaltyStrategyBehaviorTests(unittest.IsolatedAsyncioTestCase):
     async def test_ban_forbidden_is_a_definitive_rejection(self):
         bot = _FakeBot()
         bot.ban_chat_member.side_effect = utils.Forbidden("not enough rights")
-        ok, message = await utils.BanPenalty().apply(bot, -100123, 456, duration=0)
-        self.assertFalse(ok)
-        self.assertIn("not enough rights", message)
+        with self.assertRaises(utils.PenaltyRejected):
+            await utils.BanPenalty().apply(bot, -100123, 456, duration=0)
 
     async def test_kick_unban_failure_is_unknown_after_successful_ban(self):
         bot = _FakeBot()
