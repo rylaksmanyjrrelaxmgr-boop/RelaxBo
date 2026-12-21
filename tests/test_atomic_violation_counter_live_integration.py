@@ -200,6 +200,23 @@ class AtomicViolationCounterPostgresIntegrationTests(
     async def test_postgres_counter_sequence_reset_and_concurrency(self):
         await self._assert_counter_contract()
 
+    async def test_postgres_legacy_counter_with_generation_offset_can_claim(self):
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "INSERT INTO user_violations "
+                "(user_id, chat_id, violation_count, counter_version) "
+                "VALUES ($1, $2, $3, $4)",
+                105, -105, 2, 0,
+            )
+        snapshot = await self.db.increment_violation_count(
+            105, -105, return_generation=True
+        )
+        self.assertEqual(snapshot, (3, 1))
+        self.assertTrue(await self.db.claim_violation_penalty(
+            105, -105, expected_count=3,
+            expected_generation=1, threshold=3,
+        ))
+
     async def test_postgres_penalty_cycle_claim_is_atomic_and_idempotent(self):
         for _ in range(3):
             snapshot = await self.db.increment_violation_count(
