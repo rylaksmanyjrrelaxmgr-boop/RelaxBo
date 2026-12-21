@@ -5584,44 +5584,32 @@ class MessageHandlers:
                         violation_type, penalty_type, duration_seconds,
                         lang=lang)
                 except asyncio.CancelledError:
-                    try:
-                        await _finish_penalty_claim(
-                            user_id, chat_id, claim_token=_claim_token, success=False)
-                    except Exception:
-                        logger.exception(
-                            "MODERATION-PENALTY-CLAIM-RELEASE-FAILED | "
-                            "chat=%s user=%s reason=cancelled",
-                            chat_id, user_id)
+                    # The Telegram request may have reached Telegram before
+                    # cancellation. Keep the claim so another worker cannot
+                    # blindly repeat a possibly-applied penalty.
+                    logger.warning(
+                        "MODERATION-PENALTY-OUTCOME-UNCERTAIN | "
+                        "chat=%s user=%s violation=%s reason=cancelled claim_retained=1",
+                        chat_id, user_id, violation_type)
                     raise
                 except Exception:
-                    try:
-                        await _finish_penalty_claim(
-                            user_id, chat_id, success=False)
-                    except Exception:
-                        logger.exception(
-                            "MODERATION-PENALTY-CLAIM-RELEASE-FAILED | "
-                            "chat=%s user=%s reason=exception",
-                            chat_id, user_id)
+                    # Network/transport exceptions can happen after Telegram
+                    # applied the action. Do not release an ambiguous claim.
                     logger.exception(
-                        "MODERATION-PENALTY-APPLY-EXCEPTION | "
-                        "chat=%s user=%s violation=%s",
+                        "MODERATION-PENALTY-OUTCOME-UNCERTAIN | "
+                        "chat=%s user=%s violation=%s reason=exception claim_retained=1",
                         chat_id, user_id, violation_type)
                     return
                 _log_moderation_stage(
                     "apply_penalty", _stage_started,
                     chat_id, violation_type)
                 if not _success:
-                    try:
-                        await _finish_penalty_claim(
-                            user_id, chat_id, success=False)
-                    except Exception:
-                        logger.exception(
-                            "MODERATION-PENALTY-CLAIM-RELEASE-FAILED | "
-                            "chat=%s user=%s reason=apply_failed",
-                            chat_id, user_id)
+                    # apply_violation_penalty currently collapses Telegram
+                    # rejection and transport ambiguity into False. Retain
+                    # the claim until the outcome can be reconciled safely.
                     logger.warning(
-                        "MODERATION-PENALTY-FAILED | chat=%s user=%s "
-                        "violation=%s result=%r",
+                        "MODERATION-PENALTY-OUTCOME-UNCERTAIN | "
+                        "chat=%s user=%s violation=%s result=%r claim_retained=1",
                         chat_id, user_id, violation_type, _msg)
                     return
 
