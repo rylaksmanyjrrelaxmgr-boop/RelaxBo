@@ -2798,7 +2798,8 @@ class GroupsMixin:
         return await self.execute(
             self._prepare_query(
                 "UPDATE user_violations SET violation_count = 0, "
-                "last_violation_time = NULL "
+                "last_violation_time = NULL, "
+                "penalty_claimed = 0, penalty_claimed_threshold = 0 "
                 "WHERE user_id = ? AND chat_id = ?"
             ),
             (user_id, chat_id),
