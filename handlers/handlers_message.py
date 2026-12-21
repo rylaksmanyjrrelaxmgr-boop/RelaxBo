@@ -5447,18 +5447,27 @@ class MessageHandlers:
 
         # 🆕 v5.7.50 FIX-VIOLATION-COUNT: اجلب violation_count من DB
         # قبل _warn_branch و _penalty_branch. كان مفقوداً → NameError.
+        violation_generation = None
         try:
             _stage_started = time.monotonic()
-            violation_count = await DB.increment_violation_count(
-                user_id, chat_id)
+            violation_result = await DB.increment_violation_count(
+                user_id, chat_id, return_generation=True)
+            if (not isinstance(violation_result, tuple)
+                    or len(violation_result) != 2):
+                raise ValueError(
+                    "increment_violation_count returned invalid snapshot")
+            violation_count, violation_generation = violation_result
             _log_moderation_stage(
                 "violation_count_db", _stage_started,
                 chat_id, violation_type)
             if (isinstance(violation_count, bool)
                     or not isinstance(violation_count, int)
-                    or violation_count < 1):
+                    or violation_count < 1
+                    or isinstance(violation_generation, bool)
+                    or not isinstance(violation_generation, int)
+                    or violation_generation < 1):
                 raise ValueError(
-                    "increment_violation_count returned invalid count")
+                    "increment_violation_count returned invalid snapshot")
         except Exception as _vc_err:
             logger.error(
                 "MODERATION-COUNT-FAILED | chat=%s user=%s violation=%s: %s",
@@ -5528,7 +5537,9 @@ class MessageHandlers:
                 if not penalty_type:
                     try:
                         await DB.reset_violation_count(
-                            user_id, chat_id, expected_count=violation_count)
+                            user_id, chat_id,
+                            expected_count=violation_count,
+                            expected_generation=violation_generation)
                     except Exception as _rvc:
                         logger.debug(
                             "reset_violation_count (no penalty): %s", _rvc)
@@ -5595,7 +5606,9 @@ class MessageHandlers:
                         pass
                     try:
                         await DB.reset_violation_count(
-                            user_id, chat_id, expected_count=violation_count)
+                            user_id, chat_id,
+                            expected_count=violation_count,
+                            expected_generation=violation_generation)
                     except Exception:
                         pass
                 _spawn_tracked_task(
