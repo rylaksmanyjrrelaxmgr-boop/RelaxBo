@@ -2707,6 +2707,58 @@ class GroupsMixin:
                 )
                 return int(current or 0)
 
+    async def claim_violation_penalty(
+        self, user_id: int, chat_id: int, threshold: int
+    ) -> bool:
+        """Atomically claim one threshold crossing across all bot workers."""
+        threshold = max(1, int(threshold))
+        changed = await self.execute(
+            self._prepare_query(
+                "UPDATE user_violations "
+                "SET penalty_claimed = 1, penalty_claimed_threshold = ? "
+                "WHERE user_id = ? AND chat_id = ? "
+                "AND COALESCE(violation_count, 0) >= ? "
+                "AND COALESCE(penalty_claimed, 0) = 0"
+            ),
+            (threshold, user_id, chat_id, threshold),
+        )
+        return changed > 0
+
+    async def finish_violation_penalty(
+        self, user_id: int, chat_id: int, *, success: bool
+    ) -> bool:
+        """Release a failed claim or consume only the strikes it covered.
+
+        Any violations received while the penalty was being applied remain
+        counted for the next cycle instead of being erased by a blind reset.
+        """
+        if success:
+            query = (
+                "UPDATE user_violations SET "
+                "violation_count = CASE "
+                "WHEN COALESCE(violation_count, 0) > "
+                "COALESCE(penalty_claimed_threshold, 0) "
+                "THEN violation_count - penalty_claimed_threshold ELSE 0 END, "
+                "last_violation_time = CASE "
+                "WHEN COALESCE(violation_count, 0) > "
+                "COALESCE(penalty_claimed_threshold, 0) "
+                "THEN last_violation_time ELSE NULL END, "
+                "penalty_claimed = 0, penalty_claimed_threshold = 0 "
+                "WHERE user_id = ? AND chat_id = ? "
+                "AND COALESCE(penalty_claimed, 0) = 1"
+            )
+        else:
+            query = (
+                "UPDATE user_violations SET "
+                "penalty_claimed = 0, penalty_claimed_threshold = 0 "
+                "WHERE user_id = ? AND chat_id = ? "
+                "AND COALESCE(penalty_claimed, 0) = 1"
+            )
+        changed = await self.execute(
+            self._prepare_query(query), (user_id, chat_id)
+        )
+        return changed > 0
+
     async def reset_violation_count(
         self, user_id: int, chat_id: int
     ) -> bool:
