@@ -278,6 +278,22 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
             expected_generation=7, threshold=3,
         ))
 
+    async def test_legacy_counter_with_generation_offset_can_claim(self):
+        self.db._conn.execute(
+            "INSERT INTO user_violations "
+            "(user_id, chat_id, violation_count, counter_version) "
+            "VALUES (?, ?, ?, ?)", (52, -502, 2, 0),
+        )
+        self.db._conn.commit()
+        snapshot = await self.db.increment_violation_count(
+            52, -502, return_generation=True
+        )
+        self.assertEqual(snapshot, (3, 1))
+        self.assertTrue(await self.db.claim_violation_penalty(
+            52, -502, expected_count=3,
+            expected_generation=1, threshold=3,
+        ))
+
     async def test_stale_handler_cannot_claim_after_newer_strike(self):
         await self.db.increment_violation_count(51, -501)
         await self.db.increment_violation_count(51, -501)
