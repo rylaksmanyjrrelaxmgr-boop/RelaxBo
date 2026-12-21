@@ -103,7 +103,7 @@ class ModerationPipelineScenarioTests(unittest.IsolatedAsyncioTestCase):
                 _FakeUpdate(), _FakeContext(), -100123, 77,
                 "banned_word", {"violation_strikes": strikes},
             )
-            # Run the captured post-success background reset deterministically.
+            # Run the captured best-effort notification deterministically.
             for coro in spawned:
                 await coro
 
@@ -142,9 +142,8 @@ class ModerationPipelineScenarioTests(unittest.IsolatedAsyncioTestCase):
         result["reset"].assert_not_awaited()
 
     async def test_fourth_violation_does_not_reapply_if_counter_not_reset(self):
-        # If a successful third-strike reset is delayed/fails, the handler
-        # currently sees 4 and applies the configured penalty again. This test
-        # records the current behavior explicitly instead of hiding it.
+        # A fourth strike arriving while the third-strike claim is active
+        # must not trigger a second application of the same penalty cycle.
         result = await self._run_violation(4, claim_result=False)
         result["claim"].assert_awaited_once_with(77, -100123, 3)
         result["apply"].assert_not_awaited()
