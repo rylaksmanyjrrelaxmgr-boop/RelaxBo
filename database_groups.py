@@ -2634,8 +2634,8 @@ class GroupsMixin:
         return violation.get("violation_count", 0) or 0
 
     async def increment_violation_count(
-        self, user_id: int, chat_id: int
-    ) -> int:
+        self, user_id: int, chat_id: int, return_generation: bool = False
+    ):
         """Atomically increment a user's violation count for this group.
 
         The previous read/modify/write sequence could lose increments when
@@ -2664,14 +2664,15 @@ class GroupsMixin:
                     current = await self._fetchval_with_conn(
                         conn,
                         "INSERT INTO user_violations "
-                        "(user_id, chat_id, violation_count, last_violation_time) "
-                        "VALUES ($1, $2, 1, $3) "
+                        "(user_id, chat_id, violation_count, counter_version, last_violation_time) "
+                        "VALUES ($1, $2, 1, 1, $3) "
                         "ON CONFLICT (user_id, chat_id) DO UPDATE SET "
                         "violation_count = CASE "
                         "WHEN user_violations.last_violation_time IS NOT NULL "
                         "AND user_violations.last_violation_time < $4 "
                         "THEN 1 ELSE COALESCE(user_violations.violation_count, 0) + 1 "
-                        "END, last_violation_time = EXCLUDED.last_violation_time "
+                        "END, counter_version = COALESCE(user_violations.counter_version, 0) + 1, "
+                        "last_violation_time = EXCLUDED.last_violation_time "
                         "RETURNING violation_count",
                         user_id, chat_id, now, cutoff, default=0,
                     )
@@ -2680,14 +2681,15 @@ class GroupsMixin:
                     await self._execute_with_conn(
                         conn,
                         "INSERT INTO user_violations "
-                        "(user_id, chat_id, violation_count, last_violation_time) "
-                        "VALUES (?, ?, LAST_INSERT_ID(1), ?) "
+                        "(user_id, chat_id, violation_count, counter_version, last_violation_time) "
+                        "VALUES (?, ?, LAST_INSERT_ID(1), 1, ?) "
                         "ON DUPLICATE KEY UPDATE "
                         "violation_count = LAST_INSERT_ID(CASE "
                         "WHEN last_violation_time IS NOT NULL "
                         "AND last_violation_time < ? "
                         "THEN 1 ELSE COALESCE(violation_count, 0) + 1 "
-                        "END), last_violation_time = VALUES(last_violation_time)",
+                        "END), counter_version = COALESCE(counter_version, 0) + 1, "
+                        "last_violation_time = VALUES(last_violation_time)",
                         user_id, chat_id, now, cutoff,
                     )
                     current = await self._fetchval_with_conn(
@@ -2700,14 +2702,15 @@ class GroupsMixin:
                         conn,
                         self._prepare_query(
                             "INSERT INTO user_violations "
-                            "(user_id, chat_id, violation_count, last_violation_time) "
-                            "VALUES (?, ?, 1, ?) "
+                            "(user_id, chat_id, violation_count, counter_version, last_violation_time) "
+                            "VALUES (?, ?, 1, 1, ?) "
                             "ON CONFLICT(user_id, chat_id) DO UPDATE SET "
                             "violation_count = CASE "
                             "WHEN user_violations.last_violation_time IS NOT NULL "
                             "AND user_violations.last_violation_time < ? "
                             "THEN 1 ELSE COALESCE(user_violations.violation_count, 0) + 1 "
-                            "END, last_violation_time = excluded.last_violation_time "
+                            "END, counter_version = COALESCE(user_violations.counter_version, 0) + 1, "
+                            "last_violation_time = excluded.last_violation_time "
                             "RETURNING violation_count"
                         ),
                         # SQLite stores these timestamps as ISO text. Keep
@@ -2717,10 +2720,22 @@ class GroupsMixin:
                         user_id, chat_id, now, cutoff.isoformat(), default=0,
                     )
 
-                return int(current or 0)
+                count = int(current or 0)
+                if not return_generation:
+                    return count
+                generation = await self._fetchval_with_conn(
+                    conn,
+                    self._prepare_query(
+                        "SELECT counter_version FROM user_violations "
+                        "WHERE user_id = ? AND chat_id = ?"
+                    ),
+                    user_id, chat_id, default=0,
+                )
+                return count, int(generation or 0)
 
     async def reset_violation_count(
-        self, user_id: int, chat_id: int, expected_count=None
+        self, user_id: int, chat_id: int,
+        expected_count=None, expected_generation=None
     ) -> bool:
         """Reset strikes, optionally only if the counter still matches.
 
@@ -2737,6 +2752,9 @@ class GroupsMixin:
         if expected_count is not None:
             query += " AND violation_count = ?"
             params.append(int(expected_count))
+        if expected_generation is not None:
+            query += " AND counter_version = ?"
+            params.append(int(expected_generation))
         return await self.execute(
             self._prepare_query(query), tuple(params)
         ) > 0
