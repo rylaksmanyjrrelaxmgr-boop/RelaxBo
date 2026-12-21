@@ -5526,16 +5526,100 @@ class MessageHandlers:
                 max_strikes = max(1, max_strikes)
                 if violation_count < max_strikes:
                     return
+                # Claim this threshold crossing in the database before calling
+                # Telegram. The conditional UPDATE is shared by all workers.
+                _claim_penalty = getattr(
+                    DB, "claim_violation_penalty", None)
+                _finish_penalty_claim = getattr(
+                    DB, "finish_violation_penalty", None)
+                if not callable(_claim_penalty) or not callable(
+                        _finish_penalty_claim):
+                    logger.error(
+                        "MODERATION-PENALTY-CLAIM-UNAVAILABLE | "
+                        "chat=%s user=%s violation=%s",
+                        chat_id, user_id, violation_type)
+                    return
+                try:
+                    _claimed = await _claim_penalty(
+                        user_id, chat_id, max_strikes)
+                except Exception:
+                    logger.exception(
+                        "MODERATION-PENALTY-CLAIM-FAILED | "
+                        "chat=%s user=%s violation=%s",
+                        chat_id, user_id, violation_type)
+                    return
+                if not _claimed:
+                    logger.info(
+                        "MODERATION-PENALTY-ALREADY-CLAIMED | "
+                        "chat=%s user=%s violation=%s count=%s threshold=%s",
+                        chat_id, user_id, violation_type,
+                        violation_count, max_strikes)
+                    return
+
                 _stage_started = time.monotonic()
-                _success, _msg = await apply_violation_penalty(
-                    update, context, chat_id, user_id,
-                    violation_type, penalty_type, duration_seconds,
-                    lang=lang)
+                try:
+                    _success, _msg = await apply_violation_penalty(
+                        update, context, chat_id, user_id,
+                        violation_type, penalty_type, duration_seconds,
+                        lang=lang)
+                except asyncio.CancelledError:
+                    try:
+                        await _finish_penalty_claim(
+                            user_id, chat_id, success=False)
+                    except Exception:
+                        logger.exception(
+                            "MODERATION-PENALTY-CLAIM-RELEASE-FAILED | "
+                            "chat=%s user=%s reason=cancelled",
+                            chat_id, user_id)
+                    raise
+                except Exception:
+                    try:
+                        await _finish_penalty_claim(
+                            user_id, chat_id, success=False)
+                    except Exception:
+                        logger.exception(
+                            "MODERATION-PENALTY-CLAIM-RELEASE-FAILED | "
+                            "chat=%s user=%s reason=exception",
+                            chat_id, user_id)
+                    logger.exception(
+                        "MODERATION-PENALTY-APPLY-EXCEPTION | "
+                        "chat=%s user=%s violation=%s",
+                        chat_id, user_id, violation_type)
+                    return
                 _log_moderation_stage(
                     "apply_penalty", _stage_started,
                     chat_id, violation_type)
                 if not _success:
+                    try:
+                        await _finish_penalty_claim(
+                            user_id, chat_id, success=False)
+                    except Exception:
+                        logger.exception(
+                            "MODERATION-PENALTY-CLAIM-RELEASE-FAILED | "
+                            "chat=%s user=%s reason=apply_failed",
+                            chat_id, user_id)
+                    logger.warning(
+                        "MODERATION-PENALTY-FAILED | chat=%s user=%s "
+                        "violation=%s result=%r",
+                        chat_id, user_id, violation_type, _msg)
                     return
+
+                # Consume exactly the strikes covered by this claim. Any
+                # additional violations received during Telegram's request
+                # remain as the next cycle's count.
+                try:
+                    _claim_finished = await _finish_penalty_claim(
+                        user_id, chat_id, success=True)
+                    if not _claim_finished:
+                        logger.error(
+                            "MODERATION-PENALTY-CLAIM-COMPLETE-NOT-APPLIED | "
+                            "chat=%s user=%s violation=%s",
+                            chat_id, user_id, violation_type)
+                except Exception:
+                    logger.exception(
+                        "MODERATION-PENALTY-CLAIM-COMPLETE-FAILED | "
+                        "chat=%s user=%s violation=%s",
+                        chat_id, user_id, violation_type)
                 # 🆕 v5.7.31: إشعار log القناة (يستخدم _spawn_tracked_task
                 # داخلياً عبر _dispatch_log → غير معطّل).
                 try:
@@ -5556,10 +5640,8 @@ class MessageHandlers:
                         source="auto", violation_type=violation_type)
                 except Exception:
                     pass
-                # 🆕 v5.7.31 PERF-PENALTY-MSG-BG:
-                #   رسالة "🚨 violation_penalty_applied" هي sendMessage
-                #   (200-500ms) لا يحتاجها handler للمتابعة. نشغّلها في
-                #   الخلفية + reset_violation_count بالتوازي.
+                # The notification is best-effort and no longer owns counter
+                # completion; strike accounting was committed above.
                 async def _send_penalty_msg_and_reset():
                     try:
                         _msg_prefix = await _trans(
@@ -5575,10 +5657,6 @@ class MessageHandlers:
                                 context.bot, chat_id, _sent.message_id,
                                 PENALTY_MESSAGE_DELETE_DELAY,
                                 context=context)
-                    except Exception:
-                        pass
-                    try:
-                        await DB.reset_violation_count(user_id, chat_id)
                     except Exception:
                         pass
                 _spawn_tracked_task(
