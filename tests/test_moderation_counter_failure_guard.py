@@ -227,7 +227,7 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
             claim_arrivals += 1
             if claim_arrivals == 2:
                 both_claims_arrived.set()
-            await both_claims_arrived.wait()
+            await asyncio.wait_for(both_claims_arrived.wait(), timeout=5.0)
             async with claim_lock:
                 if cycle_claimed:
                     return False
