@@ -13,6 +13,8 @@ from datetime import datetime, timedelta
 from urllib.parse import unquote, urlparse
 
 from database_groups import GroupsMixin
+import database_migrations as database_migrations_module
+from database_migrations import MigrationsMixin
 
 
 class _TimeUtils:
@@ -196,6 +198,70 @@ class AtomicViolationCounterPostgresIntegrationTests(
 
     async def test_postgres_counter_sequence_reset_and_concurrency(self):
         await self._assert_counter_contract()
+
+
+    async def test_postgres_legacy_counter_schema_migration_preserves_data(self):
+        class _MigrationDB(MigrationsMixin):
+            pass
+
+        table = "legacy_user_violations"
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                f"""
+                CREATE TABLE "{table}" (
+                    user_id BIGINT NOT NULL,
+                    chat_id BIGINT NOT NULL,
+                    violation_count INTEGER DEFAULT 0,
+                    last_violation_time TIMESTAMP WITHOUT TIME ZONE,
+                    PRIMARY KEY (user_id, chat_id)
+                )
+                """
+            )
+            await conn.execute(
+                f'INSERT INTO "{table}" '
+                '(user_id, chat_id, violation_count, last_violation_time) '
+                "VALUES ($1, $2, $3, $4)",
+                71002, -10071002, 2, datetime(2026, 12, 20, 12, 30),
+            )
+
+            # Exercise the real PostgreSQL branch of the migration helper,
+            # while keeping the override local and restoring it unconditionally.
+            previous = database_migrations_module.USE_POSTGRES
+            try:
+                database_migrations_module.USE_POSTGRES = True
+                added = await _MigrationDB()._execute_batch_migrations(
+                    conn, table, [("counter_version", "BIGINT DEFAULT 0")]
+                )
+                self.assertEqual(added, 1)
+                columns = await conn.fetch(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = current_schema() AND table_name = $1",
+                    table,
+                )
+                self.assertIn("counter_version", {row["column_name"] for row in columns})
+                row = await conn.fetchrow(
+                    f'SELECT violation_count, last_violation_time, counter_version '
+                    f'FROM "{table}" WHERE user_id = $1 AND chat_id = $2',
+                    71002, -10071002,
+                )
+                self.assertEqual(row["violation_count"], 2)
+                self.assertEqual(row["last_violation_time"], datetime(2026, 12, 20, 12, 30))
+                self.assertEqual(row["counter_version"], 0)
+
+                # PostgreSQL ADD COLUMN IF NOT EXISTS must be safe to repeat.
+                await _MigrationDB()._execute_batch_migrations(
+                    conn, table, [("counter_version", "BIGINT DEFAULT 0")]
+                )
+                count = await conn.fetchval(
+                    "SELECT COUNT(*) FROM information_schema.columns "
+                    "WHERE table_schema = current_schema() AND table_name = $1 "
+                    "AND column_name = 'counter_version'",
+                    table,
+                )
+                self.assertEqual(count, 1)
+            finally:
+                database_migrations_module.USE_POSTGRES = previous
+
 
 
 class AtomicViolationCounterMySQLIntegrationTests(
