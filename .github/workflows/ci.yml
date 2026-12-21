@@ -4,8 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    # Include the base branch used by stacked payment PRs so their CI runs too.
-    branches: [main, fix/payment-idempotency-atomic-gifts]
   workflow_dispatch:
 
 permissions:
