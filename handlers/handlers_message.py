@@ -5195,10 +5195,13 @@ class MessageHandlers:
                 'violation_count_label', lang, "📊")
             delete_notice = await _trans(
                 'violation_delete_notice', lang, "⏳")
+            count_line = (
+                f"{count_label}: {violation_count}\n"
+                if violation_count is not None else "")
             sent_msg = await safe_send(
                 context.bot, chat_id,
                 f"{warn_title}\n{vm}\n👤 {user_name}\n"
-                f"{count_label}: {violation_count}\n{delete_notice}",
+                f"{count_line}{delete_notice}",
                 parse_mode='HTML')
             if sent_msg and getattr(sent_msg, 'message_id', None):
                 _spawn_delete_after_delay(
@@ -5461,7 +5464,7 @@ class MessageHandlers:
                     "MODERATION-COUNT-INVALID | chat=%s user=%s "
                     "violation=%s value=%r",
                     chat_id, user_id, violation_type, violation_count)
-                violation_count = 1
+                violation_count = None
             else:
                 logger.info(
                     "MODERATION-COUNT | chat=%s user=%s violation=%s count=%s",
@@ -5470,7 +5473,9 @@ class MessageHandlers:
             logger.exception(
                 "MODERATION-COUNT-FAILED | chat=%s user=%s violation=%s",
                 chat_id, user_id, violation_type)
-            violation_count = 1
+            # Never fabricate a strike count: doing so can trigger a false
+            # penalty when the configured threshold is one.
+            violation_count = None
 
         # 🆕 v5.7.82 FIX: اجلب penalty_type و duration_seconds من DB
         # _resolve_penalty() لم يكن مستدعىً → penalty_type غير معرَّف
@@ -5493,7 +5498,9 @@ class MessageHandlers:
                 "MODERATION-PENALTY-RESOLUTION-FAILED | "
                 "chat=%s user=%s violation=%s",
                 chat_id, user_id, violation_type)
-            penalty_type, duration_seconds = None, 0
+            # A failed lookup is not equivalent to an explicit "no penalty".
+            # None duration tells _penalty_branch to preserve the strike count.
+            penalty_type, duration_seconds = None, None
 
         # ═════════════════════════════════════════════════════════════
         # 🆕 v5.7.31 PERF-WARN-PARALLEL:
@@ -5527,6 +5534,12 @@ class MessageHandlers:
 
         async def _penalty_branch():
             try:
+                if violation_count is None:
+                    logger.warning(
+                        "MODERATION-COUNT-UNAVAILABLE | chat=%s user=%s "
+                        "violation=%s; skipping penalty and preserving strikes",
+                        chat_id, user_id, violation_type)
+                    return
                 if duration_seconds is None:
                     logger.warning(
                         "⚠️ penalty resolution unavailable; preserving strikes "
