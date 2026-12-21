@@ -2720,15 +2720,25 @@ class GroupsMixin:
                 return int(current or 0)
 
     async def reset_violation_count(
-        self, user_id: int, chat_id: int
+        self, user_id: int, chat_id: int, expected_count=None
     ) -> bool:
+        """Reset strikes, optionally only if the counter still matches.
+
+        Passing expected_count makes the reset compare-and-set: a delayed
+        penalty task cannot erase violations recorded after it was scheduled.
+        Omitting it preserves the legacy unconditional reset behavior.
+        """
+        query = (
+            "UPDATE user_violations SET violation_count = 0, "
+            "last_violation_time = NULL "
+            "WHERE user_id = ? AND chat_id = ?"
+        )
+        params = [user_id, chat_id]
+        if expected_count is not None:
+            query += " AND violation_count = ?"
+            params.append(int(expected_count))
         return await self.execute(
-            self._prepare_query(
-                "UPDATE user_violations SET violation_count = 0, "
-                "last_violation_time = NULL "
-                "WHERE user_id = ? AND chat_id = ?"
-            ),
-            (user_id, chat_id),
+            self._prepare_query(query), tuple(params)
         ) > 0
 
     # ═════════════════════════════════════════════════════════════════
