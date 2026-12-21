@@ -1,4 +1,5 @@
 """"Runtime regression test for moderation counter failures."""
+import asyncio
 import sys
 import types
 import unittest
@@ -173,6 +174,59 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(claim.await_args.kwargs["threshold"], 3)
         apply.assert_not_awaited()
         self.assertEqual(spawned, [])
+
+    async def test_concurrent_handlers_apply_only_one_penalty_per_cycle(self):
+        spawned = []
+        claim_lock = asyncio.Lock()
+        cycle_claimed = False
+
+        def capture_task(coro, label=None):
+            spawned.append(coro)
+            return None
+
+        async def atomic_claim(*args, **kwargs):
+            nonlocal cycle_claimed
+            async with claim_lock:
+                if cycle_claimed:
+                    return False
+                cycle_claimed = True
+                return True
+
+        apply = AsyncMock(return_value=(True, "muted"))
+        with (
+            patch.object(_message_module, "_ensure_lang",
+                         new=AsyncMock(return_value="ar")),
+            patch.object(_message_module, "_check_bot_can_delete",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "_safe_delete_message",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "FEATURE_LOG_DELETIONS", False),
+            patch.object(database.DB, "increment_violation_count",
+                         new=AsyncMock(side_effect=[(3, 3), (4, 4)])),
+            patch.object(database.DB, "claim_violation_penalty",
+                         new=AsyncMock(side_effect=atomic_claim)) as claim,
+            patch.object(MessageHandlers, "_resolve_penalty",
+                         new=AsyncMock(return_value=("mute", 600))),
+            patch.object(MessageHandlers, "_send_user_warning",
+                         new=AsyncMock()) as send_warning,
+            patch.object(_message_module, "apply_violation_penalty",
+                         new=apply),
+            patch.object(_message_module, "_spawn_tracked_task",
+                         side_effect=capture_task),
+        ):
+            await asyncio.gather(*[
+                MessageHandlers._delete_and_warn(
+                    _FakeUpdate(), _FakeContext(), -100123, 77,
+                    "banned_word", {"violation_strikes": 3},
+                )
+                for _ in range(2)
+            ])
+
+        self.assertEqual(send_warning.await_count, 2)
+        self.assertEqual(claim.await_count, 2)
+        self.assertEqual(apply.await_count, 1)
+        self.assertEqual(len(spawned), 1)
+
 
     async def test_claim_database_failure_skips_automatic_penalty(self):
         apply = AsyncMock(return_value=(True, "muted"))
