@@ -168,11 +168,12 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         stored = self.db._conn.execute(
-            "SELECT violation_count, penalty_claimed "
+            "SELECT violation_count, penalty_claimed, last_violation_time "
             "FROM user_violations WHERE user_id = ? AND chat_id = ?",
             (41, -410),
         ).fetchone()
-        self.assertEqual(stored, (1, 0))
+        self.assertEqual(stored[:2], (1, 0))
+        self.assertIsNotNone(stored[2])
 
     async def test_failed_claim_can_be_retried_without_losing_strikes(self):
         for _ in range(3):
@@ -202,9 +203,8 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             await self.db.increment_violation_count(43, -430), 1
         )
-        self.assertTrue(
+        self.assertFalse(
             await self.db.claim_violation_penalty(43, -430, 3)
-            is False
         )
         row = self.db._conn.execute(
             "SELECT penalty_claimed, penalty_claimed_threshold "
