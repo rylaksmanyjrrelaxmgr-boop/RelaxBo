@@ -5,7 +5,7 @@ on:
     branches: [main]
   pull_request:
     # Include the base branch used by stacked payment PRs so their CI runs too.
-    branches: [main, fix/payment-idempotency-atomic-gifts]
+    branches: [main, fix/payment-idempotency-atomic-gifts, fix/atomic-violation-counter, fix/moderation-penalty-claim]
   workflow_dispatch:
 
 permissions:
@@ -80,6 +80,11 @@ jobs:
           RELAXBO_TEST_DATABASE_URL: postgresql://relaxbo_test:relaxbo_test_only@localhost:5432/relaxbo_test
           RELAXBO_TEST_MYSQL_URL: mysql://relaxbo_test:relaxbo_test_only@127.0.0.1:3306/relaxbo_test
         run: python -m unittest discover -s tests -p "test_webhook_inbox_db_integration.py" -v
+      - name: Test moderation violation counter on PostgreSQL and MySQL
+        env:
+          RELAXBO_TEST_DATABASE_URL: postgresql://relaxbo_test:relaxbo_test_only@localhost:5432/relaxbo_test
+          RELAXBO_TEST_MYSQL_URL: mysql://relaxbo_test:relaxbo_test_only@127.0.0.1:3306/relaxbo_test
+        run: python -m unittest discover -s tests -p "test_atomic_violation_counter_live_integration.py" -v
       - name: Test atomic SQLite restore
         run: python -m unittest discover -s tests -p "test_sqlite_atomic_restore.py" -v
       - name: Test restore safety guards

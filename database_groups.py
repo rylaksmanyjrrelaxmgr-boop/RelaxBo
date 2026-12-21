@@ -58,6 +58,7 @@ import asyncio
 import logging
 import time
 import json
+import uuid
 from datetime import timedelta
 from typing import Dict, List, Optional, Tuple, Any
 
@@ -2622,46 +2623,126 @@ class GroupsMixin:
     async def increment_violation_count(
         self, user_id: int, chat_id: int
     ) -> int:
+        """Atomically increment a user's violation count for this group.
+
+        The previous read/modify/write sequence could lose increments when
+        two bot workers/processes handled the same user concurrently.  The
+        UPSERT now performs the increment inside the database, where the
+        primary-key row lock serializes competing updates.
+        """
         lock = None
         try:
             get_plock = getattr(self, "_get_penalty_lock", None)
             if callable(get_plock):
-                lock = await get_plock(user_id, chat_id)
+                lock = get_plock(user_id, chat_id)
         except Exception as e:
             logger.debug(f"_get_penalty_lock fallback: {e}")
 
         if lock is None:
-            lock = self._lock
+            lock = asyncio.Lock()
 
         async with lock:
             async with self.transaction() as conn:
-                last_time_str = await self._fetchval_with_conn(
-                    conn,
-                    self._prepare_query(
-                        "SELECT last_violation_time "
-                        "FROM user_violations "
-                        "WHERE user_id = ? AND chat_id = ?"
-                    ),
-                    user_id, chat_id,
-                )
-                dt = None
-                if last_time_str:
-                    dt = self.TimeUtils.safe_parse_iso(
-                        last_time_str
+                now = self.TimeUtils.utc_now()
+                cutoff = now - timedelta(hours=24)
+
+                if self.USE_POSTGRES:
+                    # PostgreSQL: ON CONFLICT serializes updates to the PK row.
+                    await self._execute_with_conn(
+                        conn,
+                        "INSERT INTO user_violations "
+                        "(user_id, chat_id, violation_count, last_violation_time) "
+                        "VALUES ($1, $2, 1, $3) "
+                        "ON CONFLICT (user_id, chat_id) DO UPDATE SET "
+                        "violation_count = CASE "
+                        "WHEN user_violations.last_violation_time IS NOT NULL "
+                        "AND user_violations.last_violation_time < $4 "
+                        "THEN 1 ELSE COALESCE(user_violations.violation_count, 0) + 1 "
+                        "END, "
+                        "penalty_claimed = CASE "
+                        "WHEN user_violations.last_violation_time IS NOT NULL "
+                        "AND user_violations.last_violation_time < $4 "
+                        "THEN 0 ELSE COALESCE(user_violations.penalty_claimed, 0) "
+                        "END, "
+                        "penalty_claimed_threshold = CASE "
+                        "WHEN user_violations.last_violation_time IS NOT NULL "
+                        "AND user_violations.last_violation_time < $4 "
+                        "THEN 0 ELSE COALESCE(user_violations.penalty_claimed_threshold, 0) "
+                        "END, "
+                        "penalty_claim_token = CASE "
+                        "WHEN user_violations.last_violation_time IS NOT NULL "
+                        "AND user_violations.last_violation_time < $4 "
+                        "THEN NULL ELSE user_violations.penalty_claim_token END, "
+                        "last_violation_time = EXCLUDED.last_violation_time",
+                        user_id, chat_id, now, cutoff,
                     )
-                if dt and \
-                   self.TimeUtils.utc_now() - dt > \
-                   timedelta(hours=24):
+                elif getattr(self, "USE_MYSQL", False):
+                    # MySQL/InnoDB: duplicate-key update is atomic as well.
+                    await self._execute_with_conn(
+                        conn,
+                        "INSERT INTO user_violations "
+                        "(user_id, chat_id, violation_count, last_violation_time) "
+                        "VALUES (?, ?, 1, ?) "
+                        "ON DUPLICATE KEY UPDATE "
+                        "violation_count = CASE "
+                        "WHEN last_violation_time IS NOT NULL "
+                        "AND last_violation_time < ? "
+                        "THEN 1 ELSE COALESCE(violation_count, 0) + 1 "
+                        "END, "
+                        "penalty_claimed = CASE "
+                        "WHEN last_violation_time IS NOT NULL "
+                        "AND last_violation_time < ? "
+                        "THEN 0 ELSE COALESCE(penalty_claimed, 0) "
+                        "END, "
+                        "penalty_claimed_threshold = CASE "
+                        "WHEN last_violation_time IS NOT NULL "
+                        "AND last_violation_time < ? "
+                        "THEN 0 ELSE COALESCE(penalty_claimed_threshold, 0) "
+                        "END, "
+                        "penalty_claim_token = CASE "
+                        "WHEN last_violation_time IS NOT NULL "
+                        "AND last_violation_time < ? "
+                        "THEN NULL ELSE penalty_claim_token END, "
+                        "last_violation_time = VALUES(last_violation_time)",
+                        user_id, chat_id, now, cutoff, cutoff, cutoff, cutoff,
+                    )
+                else:
+                    # SQLite: the UPSERT expression increments the stored row
+                    # directly; competing writers cannot overwrite a stale read.
                     await self._execute_with_conn(
                         conn,
                         self._prepare_query(
-                            "UPDATE user_violations "
-                            "SET violation_count = 0, "
-                            "last_violation_time = NULL "
-                            "WHERE user_id = ? AND chat_id = ?"
+                            "INSERT INTO user_violations "
+                            "(user_id, chat_id, violation_count, last_violation_time) "
+                            "VALUES (?, ?, 1, ?) "
+                            "ON CONFLICT(user_id, chat_id) DO UPDATE SET "
+                            "violation_count = CASE "
+                            "WHEN user_violations.last_violation_time IS NOT NULL "
+                            "AND user_violations.last_violation_time < ? "
+                            "THEN 1 ELSE COALESCE(user_violations.violation_count, 0) + 1 "
+                            "END, "
+                            "penalty_claimed = CASE "
+                            "WHEN user_violations.last_violation_time IS NOT NULL "
+                            "AND user_violations.last_violation_time < ? "
+                            "THEN 0 ELSE COALESCE(user_violations.penalty_claimed, 0) "
+                            "END, "
+                            "penalty_claimed_threshold = CASE "
+                            "WHEN user_violations.last_violation_time IS NOT NULL "
+                            "AND user_violations.last_violation_time < ? "
+                            "THEN 0 ELSE COALESCE(user_violations.penalty_claimed_threshold, 0) "
+                            "END, "
+                            "penalty_claim_token = CASE "
+                            "WHEN user_violations.last_violation_time IS NOT NULL "
+                            "AND user_violations.last_violation_time < ? "
+                            "THEN NULL ELSE user_violations.penalty_claim_token END, "
+                            "last_violation_time = excluded.last_violation_time"
                         ),
-                        user_id, chat_id,
+                        user_id, chat_id, now, cutoff, cutoff, cutoff, cutoff,
                     )
+
+                # Read our transaction's resulting value before commit. This
+                # also keeps the returned count aligned with the increment
+                # performed by this call.
                 current = await self._fetchval_with_conn(
                     conn,
                     self._prepare_query(
@@ -2670,41 +2751,74 @@ class GroupsMixin:
                     ),
                     user_id, chat_id, default=0,
                 )
-                new_count = current + 1
-                now = self.TimeUtils.utc_now()
-                if self.USE_POSTGRES:
-                    await self._execute_with_conn(
-                        conn,
-                        "INSERT INTO user_violations "
-                        "(user_id, chat_id, violation_count, "
-                        "last_violation_time) VALUES ($1,$2,$3,$4) "
-                        "ON CONFLICT(user_id, chat_id) DO UPDATE SET "
-                        "violation_count = excluded.violation_count, "
-                        "last_violation_time = "
-                        "excluded.last_violation_time",
-                        user_id, chat_id, new_count, now,
-                    )
-                else:
-                    await self._execute_with_conn(
-                        conn,
-                        self._prepare_query(
-                            "INSERT INTO user_violations "
-                            "(user_id, chat_id, violation_count, "
-                            "last_violation_time) VALUES (?,?,?,?) "
-                            "ON CONFLICT(user_id, chat_id) DO UPDATE SET "
-                            "violation_count = excluded.violation_count, "
-                            "last_violation_time = "
-                            "excluded.last_violation_time"
-                        ),
-                        user_id, chat_id, new_count, now,
-                    )
-                return new_count
+                return int(current or 0)
+
+    async def claim_violation_penalty(
+        self, user_id: int, chat_id: int, threshold: int
+    ) -> Optional[str]:
+        """Atomically claim a threshold crossing and return its owner token."""
+        threshold = max(1, int(threshold))
+        claim_token = uuid.uuid4().hex
+        changed = await self.execute(
+            self._prepare_query(
+                "UPDATE user_violations "
+                "SET penalty_claimed = 1, penalty_claimed_threshold = ?, "
+                "penalty_claim_token = ? "
+                "WHERE user_id = ? AND chat_id = ? "
+                "AND COALESCE(violation_count, 0) >= ? "
+                "AND COALESCE(penalty_claimed, 0) = 0"
+            ),
+            (threshold, claim_token, user_id, chat_id, threshold),
+        )
+        return claim_token if changed > 0 else None
+
+    async def finish_violation_penalty(
+        self, user_id: int, chat_id: int, *, claim_token: str,
+        success: bool
+    ) -> bool:
+        """Finish only the exact claim owned by this worker."""
+        if not claim_token:
+            return False
+        if success:
+            query = (
+                "UPDATE user_violations SET "
+                "last_violation_time = CASE "
+                "WHEN COALESCE(violation_count, 0) > "
+                "COALESCE(penalty_claimed_threshold, 0) "
+                "THEN last_violation_time ELSE NULL END, "
+                "violation_count = CASE "
+                "WHEN COALESCE(violation_count, 0) > "
+                "COALESCE(penalty_claimed_threshold, 0) "
+                "THEN violation_count - penalty_claimed_threshold ELSE 0 END, "
+                "penalty_claimed = 0, penalty_claimed_threshold = 0, "
+                "penalty_claim_token = NULL "
+                "WHERE user_id = ? AND chat_id = ? "
+                "AND COALESCE(penalty_claimed, 0) = 1 "
+                "AND penalty_claim_token = ?"
+            )
+        else:
+            query = (
+                "UPDATE user_violations SET "
+                "penalty_claimed = 0, penalty_claimed_threshold = 0, "
+                "penalty_claim_token = NULL "
+                "WHERE user_id = ? AND chat_id = ? "
+                "AND COALESCE(penalty_claimed, 0) = 1 "
+                "AND penalty_claim_token = ?"
+            )
+        changed = await self.execute(
+            self._prepare_query(query), (user_id, chat_id, claim_token)
+        )
+        return changed > 0
 
     async def reset_violation_count(
         self, user_id: int, chat_id: int
     ) -> bool:
         return await self.execute(
             self._prepare_query(
+                # Resetting the strike counter must not release an
+                # in-flight Telegram penalty claim. The worker that owns the
+                # claim is responsible for finishing it; otherwise another
+                # worker could apply the same penalty concurrently.
                 "UPDATE user_violations SET violation_count = 0, "
                 "last_violation_time = NULL "
                 "WHERE user_id = ? AND chat_id = ?"

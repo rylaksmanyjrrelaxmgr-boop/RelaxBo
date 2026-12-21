@@ -54,6 +54,11 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 ("invoice_number", "VARCHAR(128)"),
                 ("duration_days", "INTEGER DEFAULT NULL"),
             ],
+            "user_violations": [
+                ("penalty_claimed", "INTEGER DEFAULT 0"),
+                ("penalty_claimed_threshold", "INTEGER DEFAULT 0"),
+                ("penalty_claim_token", "VARCHAR(64)"),
+            ],
         }
 
         self.conn = await asyncmy.connect(
@@ -88,6 +93,7 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self._execute("DROP TABLE IF EXISTS invoice_checkout_claims")
         await self._execute("DROP TABLE IF EXISTS invoice_requests")
         await self._execute("DROP TABLE IF EXISTS gift_codes")
+        await self._execute("DROP TABLE IF EXISTS user_violations")
         await self._execute("DROP TABLE IF EXISTS invoices")
         await self._execute(
             """
@@ -109,6 +115,17 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
                 invoiceXnumber VARCHAR(128),
                 invoice_number_extra VARCHAR(128)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """
+        )
+        await self._execute(
+            """
+            CREATE TABLE user_violations (
+                user_id BIGINT NOT NULL,
+                chat_id BIGINT NOT NULL,
+                violation_count INT DEFAULT 0,
+                last_violation_time DATETIME NULL,
+                PRIMARY KEY (user_id, chat_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
             """
         )
@@ -142,6 +159,7 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 await self._execute("DROP TABLE IF EXISTS invoice_checkout_claims")
                 await self._execute("DROP TABLE IF EXISTS invoice_requests")
                 await self._execute("DROP TABLE IF EXISTS gift_codes")
+                await self._execute("DROP TABLE IF EXISTS user_violations")
                 await self._execute("DROP TABLE IF EXISTS invoices")
             finally:
                 await self.conn.ensure_closed()
@@ -163,6 +181,28 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
             return await cursor.fetchone()
         finally:
             await cursor.close()
+
+    async def test_mysql_migrates_existing_moderation_claim_columns(self):
+        await self.db._migrate_schema(self.conn)
+        columns = await self.db._fetch_all_columns_map(
+            self.conn, ["user_violations"]
+        )
+        self.assertTrue({
+            "penalty_claimed",
+            "penalty_claimed_threshold",
+            "penalty_claim_token",
+        }.issubset(columns.get("user_violations", set())))
+
+        # Migration must remain idempotent on a second startup.
+        await self.db._migrate_schema(self.conn)
+        columns = await self.db._fetch_all_columns_map(
+            self.conn, ["user_violations"]
+        )
+        self.assertTrue({
+            "penalty_claimed",
+            "penalty_claimed_threshold",
+            "penalty_claim_token",
+        }.issubset(columns.get("user_violations", set())))
 
     async def test_mysql_gift_payment_is_atomic_and_idempotent(self):
         await self.db._migrate_schema(self.conn)
