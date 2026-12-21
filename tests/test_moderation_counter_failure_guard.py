@@ -1,4 +1,5 @@
 """"Runtime regression test for moderation counter failures."""
+import asyncio
 import sys
 import types
 import unittest
@@ -129,6 +130,60 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
         apply.assert_not_awaited()
         reset.assert_not_awaited()
         self.assertEqual(spawned, [])
+
+
+    async def test_concurrent_threshold_handlers_can_apply_duplicate_penalties(self):
+        spawned = []
+        increment_calls = 0
+        both_incremented = asyncio.Event()
+
+        async def increment(*args, **kwargs):
+            nonlocal increment_calls
+            increment_calls += 1
+            count = increment_calls + 2
+            if increment_calls == 2:
+                both_incremented.set()
+            await both_incremented.wait()
+            return count, count
+
+        def capture_task(coro, label=None):
+            spawned.append(coro)
+            return None
+
+        apply = AsyncMock(return_value=(True, "muted"))
+        with (
+            patch.object(_message_module, "_ensure_lang",
+                         new=AsyncMock(return_value="ar")),
+            patch.object(_message_module, "_check_bot_can_delete",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "_safe_delete_message",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "FEATURE_LOG_DELETIONS", False),
+            patch.object(database.DB, "increment_violation_count",
+                         new=AsyncMock(side_effect=increment)),
+            patch.object(MessageHandlers, "_resolve_penalty",
+                         new=AsyncMock(return_value=("mute", 600))),
+            patch.object(MessageHandlers, "_send_user_warning",
+                         new=AsyncMock()),
+            patch.object(_message_module, "apply_violation_penalty",
+                         new=apply),
+            patch.object(_message_module, "_spawn_tracked_task",
+                         side_effect=capture_task),
+        ):
+            await asyncio.gather(
+                MessageHandlers._delete_and_warn(
+                    _FakeUpdate(), _FakeContext(), -100123, 77,
+                    "banned_word", {"violation_strikes": 3}),
+                MessageHandlers._delete_and_warn(
+                    _FakeUpdate(), _FakeContext(), -100123, 77,
+                    "banned_word", {"violation_strikes": 3}),
+            )
+
+        # Both handlers observed a threshold-reaching count (3 and 4).
+        # There is currently no durable per-cycle claim, so both apply.
+        self.assertEqual(increment_calls, 2)
+        self.assertEqual(apply.await_count, 2)
+        self.assertEqual(len(spawned), 2)
 
 
 if __name__ == "__main__":
