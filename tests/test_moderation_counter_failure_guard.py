@@ -199,6 +199,7 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 return True
 
         apply = AsyncMock(return_value=(True, "muted"))
+        complete = AsyncMock(return_value=True)
         with (
             patch.object(_message_module, "_ensure_lang",
                          new=AsyncMock(return_value="ar")),
@@ -217,6 +218,12 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
                          new=AsyncMock()) as send_warning,
             patch.object(_message_module, "apply_violation_penalty",
                          new=apply),
+            patch.object(database.DB, "complete_violation_penalty",
+                         new=complete),
+            patch.object(_message_module, "_trans",
+                         new=AsyncMock(return_value="{msg}")),
+            patch.object(_message_module, "safe_send",
+                         new=AsyncMock(return_value=None)),
             patch.object(_message_module, "_spawn_tracked_task",
                          side_effect=capture_task),
         ):
@@ -227,13 +234,15 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 )
                 for _ in range(2)
             ])
+            self.assertEqual(len(spawned), 1)
+            await asyncio.gather(*spawned)
 
         self.assertEqual(send_warning.await_count, 2)
         self.assertEqual(claim.await_count, 2)
         self.assertEqual(apply.await_count, 1)
-        self.assertEqual(len(spawned), 1)
-        for coro in spawned:
-            coro.close()
+        complete.assert_awaited_once_with(
+            77, -100123, expected_cycle_id=0, threshold=3
+        )
 
 
     async def test_claim_database_failure_skips_automatic_penalty(self):
