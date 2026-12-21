@@ -5003,6 +5003,25 @@ class Database(
                     f"{missing_payment_columns}"
                 )
 
+            # The moderation counter depends on this additive column. Do not
+            # continue startup with a partially migrated legacy table: later
+            # counter queries would fail and silently disable penalty checks.
+            violation_columns = await self._fetch_all_columns_map(
+                conn, ["user_violations"]
+            )
+            required_violation_columns = {
+                "counter_version", "penalty_cycle_claimed"
+            }
+            missing_violation_columns = (
+                required_violation_columns
+                - violation_columns.get("user_violations", set())
+            )
+            if missing_violation_columns:
+                raise RuntimeError(
+                    "Required moderation counter migrations missing: "
+                    f"user_violations.{sorted(missing_violation_columns)}"
+                )
+
             # Legacy rows did not store term snapshots. Preserve the best
             # available terms at migration time; subsequent plan edits cannot
             # change an existing invoice or gift code.
