@@ -2797,9 +2797,12 @@ class GroupsMixin:
     ) -> bool:
         return await self.execute(
             self._prepare_query(
+                # Resetting the strike counter must not release an
+                # in-flight Telegram penalty claim. The worker that owns the
+                # claim is responsible for finishing it; otherwise another
+                # worker could apply the same penalty concurrently.
                 "UPDATE user_violations SET violation_count = 0, "
-                "last_violation_time = NULL, "
-                "penalty_claimed = 0, penalty_claimed_threshold = 0 "
+                "last_violation_time = NULL "
                 "WHERE user_id = ? AND chat_id = ?"
             ),
             (user_id, chat_id),
