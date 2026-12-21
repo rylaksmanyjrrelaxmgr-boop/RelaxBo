@@ -190,6 +190,26 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
             await self.db.claim_violation_penalty(42, -420, 3)
         )
 
+    async def test_explicit_counter_reset_clears_claim_state(self):
+        for _ in range(3):
+            await self.db.increment_violation_count(44, -440)
+        self.assertTrue(
+            await self.db.claim_violation_penalty(44, -440, 3)
+        )
+        self.assertTrue(
+            await self.db.reset_violation_count(44, -440)
+        )
+        self.assertFalse(
+            await self.db.claim_violation_penalty(44, -440, 3)
+        )
+        row = self.db._conn.execute(
+            "SELECT violation_count, penalty_claimed, "
+            "penalty_claimed_threshold FROM user_violations "
+            "WHERE user_id = ? AND chat_id = ?",
+            (44, -440),
+        ).fetchone()
+        self.assertEqual(row, (0, 0, 0))
+
     async def test_24_hour_reset_clears_stale_claim(self):
         old_time = datetime.now(timezone.utc) - timedelta(hours=25)
         self.db._conn.execute(
