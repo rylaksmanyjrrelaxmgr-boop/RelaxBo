@@ -54,6 +54,11 @@ class _PostgresCounterDB(GroupsMixin):
         value = await conn.fetchval(query, *params)
         return value if value is not None else default
 
+    async def execute(self, query, params=()):
+        async with self.pool.acquire() as conn:
+            result = await conn.execute(self._prepare_query(query), *params)
+        return int(result.rsplit(" ", 1)[-1])
+
 
 class _MySQLCounterDB(GroupsMixin):
     USE_POSTGRES = False
@@ -90,6 +95,14 @@ class _MySQLCounterDB(GroupsMixin):
             row = await cursor.fetchone()
             return row[0] if row else default
 
+    async def execute(self, query, params=()):
+        async with self.pool.acquire() as conn:
+            async with conn.cursor() as cursor:
+                await cursor.execute(query.replace("?", "%s"), params)
+                changed = cursor.rowcount
+            await conn.commit()
+        return changed
+
 
 class AtomicViolationCounterPostgresIntegrationTests(
     unittest.IsolatedAsyncioTestCase
@@ -122,6 +135,8 @@ class AtomicViolationCounterPostgresIntegrationTests(
                     chat_id BIGINT NOT NULL,
                     violation_count INTEGER DEFAULT 0,
                     last_violation_time TIMESTAMP WITHOUT TIME ZONE,
+                    penalty_claimed INTEGER DEFAULT 0,
+                    penalty_claimed_threshold INTEGER DEFAULT 0,
                     PRIMARY KEY (user_id, chat_id)
                 )
                 """
@@ -167,6 +182,26 @@ class AtomicViolationCounterPostgresIntegrationTests(
 
     async def test_postgres_counter_sequence_reset_and_concurrency(self):
         await self._assert_counter_contract()
+        for _ in range(3):
+            await self.db.increment_violation_count(104, -104)
+        claims = await asyncio.gather(*[
+            self.db.claim_violation_penalty(104, -104, 3)
+            for _ in range(8)
+        ])
+        self.assertEqual(sum(claims), 1)
+        await self.db.increment_violation_count(104, -104)
+        self.assertTrue(
+            await self.db.finish_violation_penalty(
+                104, -104, success=True
+            )
+        )
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT violation_count, penalty_claimed "
+                "FROM user_violations WHERE user_id = $1 AND chat_id = $2",
+                104, -104,
+            )
+        self.assertEqual((row["violation_count"], row["penalty_claimed"]), (1, 0))
 
 
 class AtomicViolationCounterMySQLIntegrationTests(
@@ -203,6 +238,8 @@ class AtomicViolationCounterMySQLIntegrationTests(
                         chat_id BIGINT NOT NULL,
                         violation_count INT DEFAULT 0,
                         last_violation_time DATETIME NULL,
+                        penalty_claimed INT DEFAULT 0,
+                        penalty_claimed_threshold INT DEFAULT 0,
                         PRIMARY KEY (user_id, chat_id)
                     ) ENGINE=InnoDB
                     """
@@ -247,6 +284,29 @@ class AtomicViolationCounterMySQLIntegrationTests(
                 )
                 row = await cursor.fetchone()
         self.assertEqual(row[0], 20)
+
+        for _ in range(3):
+            await self.db.increment_violation_count(204, -204)
+        claims = await asyncio.gather(*[
+            self.db.claim_violation_penalty(204, -204, 3)
+            for _ in range(8)
+        ])
+        self.assertEqual(sum(claims), 1)
+        await self.db.increment_violation_count(204, -204)
+        self.assertTrue(
+            await self.db.finish_violation_penalty(
+                204, -204, success=True
+            )
+        )
+        async with self.pool.acquire() as conn:
+            async with conn.cursor() as cursor:
+                await cursor.execute(
+                    "SELECT violation_count, penalty_claimed "
+                    "FROM user_violations WHERE user_id = %s AND chat_id = %s",
+                    (204, -204),
+                )
+                row = await cursor.fetchone()
+        self.assertEqual((row[0], row[1]), (1, 0))
 
 
 if __name__ == "__main__":
