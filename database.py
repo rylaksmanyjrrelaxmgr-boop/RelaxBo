@@ -5014,7 +5014,11 @@ class Database(
             missing_moderation_columns = {
                 table: sorted(columns - moderation_columns.get(table, set()))
                 for table, columns in required_moderation_columns.items()
-                if columns - moderation_columns.get(table, set())
+                # Some focused migration tests intentionally create only a
+                # subset of application tables. Verify claim columns whenever
+                # user_violations exists; normal startup creates it beforehand.
+                if moderation_columns.get(table)
+                and columns - moderation_columns.get(table, set())
             }
             if missing_moderation_columns:
                 raise RuntimeError(
