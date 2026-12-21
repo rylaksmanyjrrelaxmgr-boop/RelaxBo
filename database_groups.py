@@ -2647,7 +2647,7 @@ class GroupsMixin:
 
                 if self.USE_POSTGRES:
                     # PostgreSQL: ON CONFLICT serializes updates to the PK row.
-                    await self._execute_with_conn(
+                    current = await self._fetchval_with_conn(
                         conn,
                         "INSERT INTO user_violations "
                         "(user_id, chat_id, violation_count, last_violation_time) "
@@ -2657,8 +2657,9 @@ class GroupsMixin:
                         "WHEN user_violations.last_violation_time IS NOT NULL "
                         "AND user_violations.last_violation_time < $4 "
                         "THEN 1 ELSE COALESCE(user_violations.violation_count, 0) + 1 "
-                        "END, last_violation_time = EXCLUDED.last_violation_time",
-                        user_id, chat_id, now, cutoff,
+                        "END, last_violation_time = EXCLUDED.last_violation_time "
+                        "RETURNING violation_count",
+                        user_id, chat_id, now, cutoff, default=0,
                     )
                 elif getattr(self, "USE_MYSQL", False):
                     # MySQL/InnoDB: duplicate-key update is atomic as well.
@@ -2666,19 +2667,22 @@ class GroupsMixin:
                         conn,
                         "INSERT INTO user_violations "
                         "(user_id, chat_id, violation_count, last_violation_time) "
-                        "VALUES (?, ?, 1, ?) "
+                        "VALUES (?, ?, LAST_INSERT_ID(1), ?) "
                         "ON DUPLICATE KEY UPDATE "
-                        "violation_count = CASE "
+                        "violation_count = LAST_INSERT_ID(CASE "
                         "WHEN last_violation_time IS NOT NULL "
                         "AND last_violation_time < ? "
                         "THEN 1 ELSE COALESCE(violation_count, 0) + 1 "
-                        "END, last_violation_time = VALUES(last_violation_time)",
+                        "END), last_violation_time = VALUES(last_violation_time)",
                         user_id, chat_id, now, cutoff,
+                    )
+                    current = await self._fetchval_with_conn(
+                        conn, "SELECT LAST_INSERT_ID()", default=0
                     )
                 else:
                     # SQLite: the UPSERT expression increments the stored row
                     # directly; competing writers cannot overwrite a stale read.
-                    await self._execute_with_conn(
+                    current = await self._fetchval_with_conn(
                         conn,
                         self._prepare_query(
                             "INSERT INTO user_violations "
@@ -2689,22 +2693,12 @@ class GroupsMixin:
                             "WHEN user_violations.last_violation_time IS NOT NULL "
                             "AND user_violations.last_violation_time < ? "
                             "THEN 1 ELSE COALESCE(user_violations.violation_count, 0) + 1 "
-                            "END, last_violation_time = excluded.last_violation_time"
+                            "END, last_violation_time = excluded.last_violation_time "
+                            "RETURNING violation_count"
                         ),
-                        user_id, chat_id, now, cutoff,
+                        user_id, chat_id, now, cutoff, default=0,
                     )
 
-                # Read our transaction's resulting value before commit. This
-                # also keeps the returned count aligned with the increment
-                # performed by this call.
-                current = await self._fetchval_with_conn(
-                    conn,
-                    self._prepare_query(
-                        "SELECT violation_count FROM user_violations "
-                        "WHERE user_id = ? AND chat_id = ?"
-                    ),
-                    user_id, chat_id, default=0,
-                )
                 return int(current or 0)
 
     async def reset_violation_count(
