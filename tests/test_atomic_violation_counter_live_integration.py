@@ -54,6 +54,11 @@ class _PostgresCounterDB(GroupsMixin):
         value = await conn.fetchval(query, *params)
         return value if value is not None else default
 
+    async def execute(self, query, params=()):
+        async with self.pool.acquire() as conn:
+            status = await conn.execute(self._prepare_query(query), *params)
+            return int(status.rsplit(" ", 1)[-1])
+
 
 class _MySQLCounterDB(GroupsMixin):
     USE_POSTGRES = False
@@ -89,6 +94,14 @@ class _MySQLCounterDB(GroupsMixin):
             await cursor.execute(query.replace("?", "%s"), params)
             row = await cursor.fetchone()
             return row[0] if row else default
+
+    async def execute(self, query, params=()):
+        async with self.pool.acquire() as conn:
+            async with conn.cursor() as cursor:
+                await cursor.execute(query.replace("?", "%s"), params)
+                affected = cursor.rowcount
+            await conn.commit()
+            return affected
 
 
 class AtomicViolationCounterPostgresIntegrationTests(
