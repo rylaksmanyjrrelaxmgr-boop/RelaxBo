@@ -2707,7 +2707,7 @@ class GroupsMixin:
                             "ON CONFLICT(user_id, chat_id) DO UPDATE SET "
                             "violation_count = CASE "
                             "WHEN user_violations.last_violation_time IS NOT NULL "
-                            "AND user_violations.last_violation_time < ? "
+                            "AND julianday(user_violations.last_violation_time) < julianday(?) "
                             "THEN 1 ELSE COALESCE(user_violations.violation_count, 0) + 1 "
                             "END, counter_version = COALESCE(user_violations.counter_version, 0) + 1, "
                             "last_violation_time = excluded.last_violation_time "
