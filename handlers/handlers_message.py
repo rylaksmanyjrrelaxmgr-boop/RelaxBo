@@ -5538,10 +5538,17 @@ class MessageHandlers:
                     return
                 if not penalty_type:
                     try:
-                        await DB.reset_violation_count(
+                        completed = await DB.complete_violation_penalty(
                             user_id, chat_id,
-                            expected_count=violation_count,
-                            expected_generation=violation_generation)
+                            expected_cycle_id=(
+                                violation_generation - violation_count),
+                            threshold=max_strikes)
+                        if not completed:
+                            logger.warning(
+                                "MODERATION-PENALTY-COMPLETE-SKIPPED "
+                                "| chat=%s user=%s violation=%s cycle=%s",
+                                chat_id, user_id, violation_type,
+                                violation_generation - violation_count)
                     except Exception as _rvc:
                         logger.debug(
                             "reset_violation_count (no penalty): %s", _rvc)
