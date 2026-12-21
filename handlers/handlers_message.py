@@ -5650,8 +5650,14 @@ class MessageHandlers:
                                 "| chat=%s user=%s violation=%s cycle=%s",
                                 chat_id, user_id, violation_type,
                                 violation_generation - violation_count)
-                    except Exception:
-                        pass
+                    except Exception as _complete_error:
+                        logger.exception(
+                            "MODERATION-PENALTY-COMPLETE-FAILED "
+                            "| chat=%s user=%s violation=%s cycle=%s threshold=%s",
+                            chat_id, user_id, violation_type,
+                            violation_generation - violation_count,
+                            max_strikes,
+                        )
                 _spawn_tracked_task(
                     _send_penalty_msg_and_reset(),
                     label="penalty-msg-bg")
