@@ -229,7 +229,7 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
         )
         row = self.db._conn.execute(
             "SELECT violation_count, penalty_claimed, "
-            "penalty_claimed_threshold FROM user_violations "
+            "penalty_claimed_threshold, penalty_claim_token FROM user_violations "
             "WHERE user_id = ? AND chat_id = ?",
             (44, -440),
         ).fetchone()
