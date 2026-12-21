@@ -37,7 +37,11 @@ class _SQLiteCounterDB(GroupsMixin):
         )
         self._conn.commit()
         self._lock = asyncio.Lock()
+        self._penalty_lock = asyncio.Lock()
         self.TimeUtils = _TimeUtils
+
+    async def _get_penalty_lock(self, user_id, chat_id):
+        return self._penalty_lock
 
     def _prepare_query(self, query):
         return query
