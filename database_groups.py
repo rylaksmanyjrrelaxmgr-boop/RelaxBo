@@ -2607,16 +2607,30 @@ class GroupsMixin:
             if last_time and \
                self.TimeUtils.utc_now() - last_time > \
                timedelta(hours=24):
+                # Compare-and-set: a new violation may have arrived after
+                # the stale row was read above. Never let the 24h cleanup erase it.
                 await self.execute(
                     self._prepare_query(
                         "UPDATE user_violations "
                         "SET violation_count = 0, "
                         "last_violation_time = NULL "
+                        "WHERE user_id = ? AND chat_id = ? "
+                        "AND violation_count = ? AND last_violation_time = ?"
+                    ),
+                    (
+                        user_id, chat_id,
+                        violation.get("violation_count", 0) or 0,
+                        last_time_str,
+                    ),
+                )
+                current = await self.fetchone(
+                    self._prepare_query(
+                        "SELECT violation_count FROM user_violations "
                         "WHERE user_id = ? AND chat_id = ?"
                     ),
                     (user_id, chat_id),
                 )
-                return 0
+                return (current.get("violation_count", 0) or 0) if current else 0
         return violation.get("violation_count", 0) or 0
 
     async def increment_violation_count(
