@@ -40,6 +40,7 @@ class _SQLiteCounterDB(GroupsMixin):
                 user_id INTEGER NOT NULL,
                 chat_id INTEGER NOT NULL,
                 violation_count INTEGER DEFAULT 0,
+                counter_version BIGINT DEFAULT 0,
                 last_violation_time TEXT,
                 PRIMARY KEY (user_id, chat_id)
             )
@@ -176,7 +177,7 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
 
         # The delayed reset must not clear count=4 using its stale snapshot.
         reset = await self.db.reset_violation_count(
-            41, -401, expected_count=3
+            41, -401, expected_count=3, expected_generation=3
         )
         self.assertFalse(reset)
         stored = self.db._conn.execute(
@@ -188,7 +189,7 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
 
         # A reset matching the current counter still works.
         self.assertTrue(await self.db.reset_violation_count(
-            41, -401, expected_count=4
+            41, -401, expected_count=4, expected_generation=4
         ))
         stored = self.db._conn.execute(
             "SELECT violation_count FROM user_violations "
@@ -196,6 +197,45 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
             (41, -401),
         ).fetchone()[0]
         self.assertEqual(stored, 0)
+
+    async def test_generation_prevents_aba_after_counter_cycles_back(self):
+        # The first penalty captures count=3, generation=3.
+        self.assertEqual(
+            await self.db.increment_violation_count(42, -402), 1
+        )
+        self.assertEqual(
+            await self.db.increment_violation_count(42, -402), 2
+        )
+        self.assertEqual(
+            await self.db.increment_violation_count(42, -402), 3
+        )
+        first_snapshot = await self.db.increment_violation_count(
+            43, -403, return_generation=True
+        )
+        self.assertEqual(first_snapshot, (1, 1))
+        self.assertTrue(await self.db.reset_violation_count(
+            42, -402, expected_count=3, expected_generation=3
+        ))
+
+        # A new strike cycle reaches count=3 again, but has a newer generation.
+        self.assertEqual(await self.db.increment_violation_count(42, -402), 1)
+        self.assertEqual(await self.db.increment_violation_count(42, -402), 2)
+        self.assertEqual(await self.db.increment_violation_count(42, -402), 3)
+        stale_reset = await self.db.reset_violation_count(
+            42, -402, expected_count=3, expected_generation=3
+        )
+        self.assertFalse(stale_reset)
+        row = self.db._conn.execute(
+            "SELECT violation_count, counter_version FROM user_violations "
+            "WHERE user_id = ? AND chat_id = ?", (42, -402),
+        ).fetchone()
+        self.assertEqual(row["violation_count"], 3)
+        self.assertEqual(row["counter_version"], 6)
+
+        # The current generation can still reset the current counter.
+        self.assertTrue(await self.db.reset_violation_count(
+            42, -402, expected_count=3, expected_generation=6
+        ))
 
     async def test_counter_resets_after_more_than_24_hours(self):
         old_time = datetime.now(timezone.utc) - timedelta(hours=25)
