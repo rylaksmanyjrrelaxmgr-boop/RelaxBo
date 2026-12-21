@@ -376,6 +376,25 @@ class AtomicViolationCounterMySQLIntegrationTests(
             self.pool.close()
             await self.pool.wait_closed()
 
+    async def test_mysql_legacy_counter_with_generation_offset_can_claim(self):
+        async with self.pool.acquire() as conn:
+            async with conn.cursor() as cursor:
+                await cursor.execute(
+                    "INSERT INTO user_violations "
+                    "(user_id, chat_id, violation_count, counter_version) "
+                    "VALUES (%s, %s, %s, %s)",
+                    (205, -205, 2, 0),
+                )
+            await conn.commit()
+        snapshot = await self.db.increment_violation_count(
+            205, -205, return_generation=True
+        )
+        self.assertEqual(snapshot, (3, 1))
+        self.assertTrue(await self.db.claim_violation_penalty(
+            205, -205, expected_count=3,
+            expected_generation=1, threshold=3,
+        ))
+
     async def test_mysql_penalty_cycle_claim_is_atomic_and_idempotent(self):
         for _ in range(3):
             snapshot = await self.db.increment_violation_count(
