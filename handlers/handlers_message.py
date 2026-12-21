@@ -5642,7 +5642,7 @@ class MessageHandlers:
                     pass
                 # The notification is best-effort and no longer owns counter
                 # completion; strike accounting was committed above.
-                async def _send_penalty_msg_and_reset():
+                async def _send_penalty_message():
                     try:
                         _msg_prefix = await _trans(
                             'violation_penalty_applied', lang,
@@ -5660,7 +5660,7 @@ class MessageHandlers:
                     except Exception:
                         pass
                 _spawn_tracked_task(
-                    _send_penalty_msg_and_reset(),
+                    _send_penalty_message(),
                     label="penalty-msg-bg")
             except Exception as _pe:
                 logger.debug("penalty_branch: %s", _pe)
