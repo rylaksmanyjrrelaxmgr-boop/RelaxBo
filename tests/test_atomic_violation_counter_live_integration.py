@@ -137,6 +137,7 @@ class AtomicViolationCounterPostgresIntegrationTests(
                     last_violation_time TIMESTAMP WITHOUT TIME ZONE,
                     penalty_claimed INTEGER DEFAULT 0,
                     penalty_claimed_threshold INTEGER DEFAULT 0,
+                    penalty_claim_token VARCHAR(64),
                     PRIMARY KEY (user_id, chat_id)
                 )
                 """
@@ -188,11 +189,12 @@ class AtomicViolationCounterPostgresIntegrationTests(
             self.db.claim_violation_penalty(104, -104, 3)
             for _ in range(8)
         ])
-        self.assertEqual(sum(claims), 1)
+        tokens = [token for token in claims if token]
+        self.assertEqual(len(tokens), 1)
         await self.db.increment_violation_count(104, -104)
         self.assertTrue(
             await self.db.finish_violation_penalty(
-                104, -104, success=True
+                104, -104, claim_token=tokens[0], success=True
             )
         )
         async with self.pool.acquire() as conn:
@@ -240,6 +242,7 @@ class AtomicViolationCounterMySQLIntegrationTests(
                         last_violation_time DATETIME NULL,
                         penalty_claimed INT DEFAULT 0,
                         penalty_claimed_threshold INT DEFAULT 0,
+                        penalty_claim_token VARCHAR(64) NULL,
                         PRIMARY KEY (user_id, chat_id)
                     ) ENGINE=InnoDB
                     """
@@ -291,11 +294,12 @@ class AtomicViolationCounterMySQLIntegrationTests(
             self.db.claim_violation_penalty(204, -204, 3)
             for _ in range(8)
         ])
-        self.assertEqual(sum(claims), 1)
+        tokens = [token for token in claims if token]
+        self.assertEqual(len(tokens), 1)
         await self.db.increment_violation_count(204, -204)
         self.assertTrue(
             await self.db.finish_violation_penalty(
-                204, -204, success=True
+                204, -204, claim_token=tokens[0], success=True
             )
         )
         async with self.pool.acquire() as conn:
