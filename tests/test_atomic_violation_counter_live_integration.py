@@ -121,6 +121,7 @@ class AtomicViolationCounterPostgresIntegrationTests(
                     user_id BIGINT NOT NULL,
                     chat_id BIGINT NOT NULL,
                     violation_count INTEGER DEFAULT 0,
+                    counter_version BIGINT DEFAULT 0,
                     last_violation_time TIMESTAMP WITHOUT TIME ZONE,
                     PRIMARY KEY (user_id, chat_id)
                 )
@@ -202,6 +203,7 @@ class AtomicViolationCounterMySQLIntegrationTests(
                         user_id BIGINT NOT NULL,
                         chat_id BIGINT NOT NULL,
                         violation_count INT DEFAULT 0,
+                        counter_version BIGINT DEFAULT 0,
                         last_violation_time DATETIME NULL,
                         PRIMARY KEY (user_id, chat_id)
                     ) ENGINE=InnoDB
