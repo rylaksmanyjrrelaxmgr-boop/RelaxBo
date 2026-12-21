@@ -2737,6 +2737,10 @@ class PenaltyStrategy(ABC):
         pass
 
 
+class PenaltyRejected(Exception):
+    """Telegram definitively rejected the penalty request; safe to release claim."""
+
+
 class PenaltyOutcomeUnknown(Exception):
     """The remote penalty may have been applied; do not retry blindly."""
 
@@ -2752,7 +2756,7 @@ class BanPenalty(PenaltyStrategy):
             await bot.ban_chat_member(chat_id, user_id, until_date=until_date)
             return True, "✅ تم الحظر"
         except (BadRequest, Forbidden, RetryAfter, ChatMigrated) as e:
-            return False, str(e)[:100]
+            raise PenaltyRejected(str(e)[:100]) from e
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -2780,7 +2784,7 @@ class MutePenalty(PenaltyStrategy):
                 chat_id, user_id, permissions, until_date=until_date)
             return True, "✅ تم الكتم"
         except (BadRequest, Forbidden, RetryAfter, ChatMigrated) as e:
-            return False, str(e)[:100]
+            raise PenaltyRejected(str(e)[:100]) from e
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -2795,7 +2799,7 @@ class KickPenalty(PenaltyStrategy):
         try:
             await bot.ban_chat_member(chat_id, user_id)
         except (BadRequest, Forbidden, RetryAfter, ChatMigrated) as e:
-            return False, str(e)[:100]
+            raise PenaltyRejected(str(e)[:100]) from e
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -2844,7 +2848,7 @@ class RestrictPenalty(PenaltyStrategy):
                 chat_id, user_id, permissions, until_date=until_date)
             return True, "✅ تم التقييد"
         except (BadRequest, Forbidden, RetryAfter, ChatMigrated) as e:
-            return False, str(e)[:100]
+            raise PenaltyRejected(str(e)[:100]) from e
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -2994,7 +2998,7 @@ async def apply_penalty(bot, chat_id, user_id, penalty_type,
                 bot, chat_id, user_id, duration=duration)
         except asyncio.CancelledError:
             raise
-        except PenaltyOutcomeUnknown:
+        except (PenaltyOutcomeUnknown, PenaltyRejected):
             raise
         except Exception as e:
             logger.warning(
@@ -3031,7 +3035,7 @@ async def apply_penalty(bot, chat_id, user_id, penalty_type,
         return ok, msg
     except asyncio.CancelledError:
         raise
-    except PenaltyOutcomeUnknown:
+    except (PenaltyOutcomeUnknown, PenaltyRejected):
         raise
     except Exception as e:
         logger.error(
