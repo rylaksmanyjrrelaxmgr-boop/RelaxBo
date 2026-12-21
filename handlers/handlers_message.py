@@ -5190,10 +5190,13 @@ class MessageHandlers:
                 'violation_count_label', lang, "📊")
             delete_notice = await _trans(
                 'violation_delete_notice', lang, "⏳")
+            count_display = (
+                str(violation_count) if violation_count is not None
+                else "غير متاح")
             sent_msg = await safe_send(
                 context.bot, chat_id,
                 f"{warn_title}\n{vm}\n👤 {user_name}\n"
-                f"{count_label}: {violation_count}\n{delete_notice}",
+                f"{count_label}: {count_display}\n{delete_notice}",
                 parse_mode='HTML')
             if sent_msg and getattr(sent_msg, 'message_id', None):
                 _spawn_delete_after_delay(
@@ -5451,12 +5454,18 @@ class MessageHandlers:
             _log_moderation_stage(
                 "violation_count_db", _stage_started,
                 chat_id, violation_type)
-            if not violation_count:
-                violation_count = 1
+            if (isinstance(violation_count, bool)
+                    or not isinstance(violation_count, int)
+                    or violation_count < 1):
+                raise ValueError(
+                    "increment_violation_count returned invalid count")
         except Exception as _vc_err:
-            logger.warning(
-                "⚠️ increment_violation_count failed: %s", _vc_err)
-            violation_count = 1
+            logger.error(
+                "MODERATION-COUNT-FAILED | chat=%s user=%s violation=%s: %s",
+                chat_id, user_id, violation_type, _vc_err)
+            # The warning is still sent, but no penalty decision may use
+            # a fabricated count when the durable counter is unavailable.
+            violation_count = None
 
         # 🆕 v5.7.82 FIX: اجلب penalty_type و duration_seconds من DB
         # _resolve_penalty() لم يكن مستدعىً → penalty_type غير معرَّف
@@ -5504,6 +5513,12 @@ class MessageHandlers:
 
         async def _penalty_branch():
             try:
+                if violation_count is None:
+                    logger.warning(
+                        "MODERATION-PENALTY-SKIPPED-COUNT-UNAVAILABLE "
+                        "| chat=%s user=%s violation=%s",
+                        chat_id, user_id, violation_type)
+                    return
                 if duration_seconds is None:
                     logger.warning(
                         "⚠️ penalty resolution unavailable; preserving strikes "
