@@ -2713,10 +2713,9 @@ class GroupsMixin:
                             "last_violation_time = excluded.last_violation_time "
                             "RETURNING violation_count"
                         ),
-                        # SQLite stores these timestamps as ISO text. Keep
-                        # the same 'T' separator as stored values; sqlite's
-                        # default datetime adapter uses a space and breaks
-                        # lexical comparison for timestamps on the same date.
+                        # SQLite legacy rows may contain either a space
+                        # or 'T' separator. julianday() normalizes both before
+                        # comparing the 24-hour cutoff.
                         user_id, chat_id, now, cutoff.isoformat(), default=0,
                     )
 
