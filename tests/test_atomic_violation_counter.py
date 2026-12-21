@@ -166,6 +166,37 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
         finally:
             race_db.close()
 
+    async def test_delayed_penalty_reset_does_not_erase_newer_strikes(self):
+        self.assertEqual(await self.db.increment_violation_count(41, -401), 1)
+        self.assertEqual(await self.db.increment_violation_count(41, -401), 2)
+        self.assertEqual(await self.db.increment_violation_count(41, -401), 3)
+
+        # A newer strike arrives after the penalty task captured count=3.
+        self.assertEqual(await self.db.increment_violation_count(41, -401), 4)
+
+        # The delayed reset must not clear count=4 using its stale snapshot.
+        reset = await self.db.reset_violation_count(
+            41, -401, expected_count=3
+        )
+        self.assertFalse(reset)
+        stored = self.db._conn.execute(
+            "SELECT violation_count FROM user_violations "
+            "WHERE user_id = ? AND chat_id = ?",
+            (41, -401),
+        ).fetchone()[0]
+        self.assertEqual(stored, 4)
+
+        # A reset matching the current counter still works.
+        self.assertTrue(await self.db.reset_violation_count(
+            41, -401, expected_count=4
+        ))
+        stored = self.db._conn.execute(
+            "SELECT violation_count FROM user_violations "
+            "WHERE user_id = ? AND chat_id = ?",
+            (41, -401),
+        ).fetchone()[0]
+        self.assertEqual(stored, 0)
+
     async def test_counter_resets_after_more_than_24_hours(self):
         old_time = datetime.now(timezone.utc) - timedelta(hours=25)
         self.db._conn.execute(
