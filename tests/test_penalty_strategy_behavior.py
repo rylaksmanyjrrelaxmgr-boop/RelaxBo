@@ -5,6 +5,7 @@ They document the current contract for permanent (zero-duration) actions and
 verify that failures are reported instead of being treated as successful.
 """
 import unittest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import utils
@@ -107,7 +108,7 @@ class PenaltyStrategyBehaviorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_developer_target_is_a_definitive_rejection(self):
         bot = _FakeBot()
-        with patch.object(utils.CONFIG, "is_developer", return_value=True):
+        with patch.object(utils, "CONFIG", SimpleNamespace(is_developer=lambda _user_id: True)):
             with self.assertRaises(utils.PenaltyRejected):
                 await utils.apply_penalty(
                     bot, -100123, 456, "ban", duration=0,
