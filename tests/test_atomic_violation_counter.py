@@ -41,6 +41,7 @@ class _SQLiteCounterDB(GroupsMixin):
                 chat_id INTEGER NOT NULL,
                 violation_count INTEGER DEFAULT 0,
                 counter_version BIGINT DEFAULT 0,
+                penalty_cycle_claimed BIGINT DEFAULT NULL,
                 last_violation_time TEXT,
                 PRIMARY KEY (user_id, chat_id)
             )
@@ -232,6 +233,70 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
         # The current generation can still reset the current counter.
         self.assertTrue(await self.db.reset_violation_count(
             42, -402, expected_count=3, expected_generation=6
+        ))
+
+    async def test_penalty_cycle_claim_is_atomic_and_advances_after_reset(self):
+        for expected in (1, 2):
+            self.assertEqual(await self.db.increment_violation_count(50, -500), expected)
+        snapshot = await self.db.increment_violation_count(
+            50, -500, return_generation=True
+        )
+        self.assertEqual(snapshot, (3, 3))
+
+        claims = await asyncio.gather(*[
+            self.db.claim_violation_penalty(
+                50, -500, expected_count=3,
+                expected_generation=3, threshold=3,
+            )
+            for _ in range(2)
+        ])
+        self.assertEqual(sum(claims), 1)
+
+        # A fourth strike is still the same penalty cycle.
+        self.assertEqual(
+            await self.db.increment_violation_count(
+                50, -500, return_generation=True
+            ),
+            (4, 4),
+        )
+        self.assertFalse(await self.db.claim_violation_penalty(
+            50, -500, expected_count=4,
+            expected_generation=4, threshold=3,
+        ))
+
+        self.assertTrue(await self.db.reset_violation_count(
+            50, -500, expected_count=4, expected_generation=4
+        ))
+        self.assertEqual(await self.db.increment_violation_count(50, -500), 1)
+        self.assertEqual(await self.db.increment_violation_count(50, -500), 2)
+        next_cycle = await self.db.increment_violation_count(
+            50, -500, return_generation=True
+        )
+        self.assertEqual(next_cycle, (3, 7))
+        self.assertTrue(await self.db.claim_violation_penalty(
+            50, -500, expected_count=3,
+            expected_generation=7, threshold=3,
+        ))
+
+    async def test_stale_handler_cannot_claim_after_newer_strike(self):
+        await self.db.increment_violation_count(51, -501)
+        await self.db.increment_violation_count(51, -501)
+        stale_snapshot = await self.db.increment_violation_count(
+            51, -501, return_generation=True
+        )
+        self.assertEqual(stale_snapshot, (3, 3))
+        current_snapshot = await self.db.increment_violation_count(
+            51, -501, return_generation=True
+        )
+        self.assertEqual(current_snapshot, (4, 4))
+
+        self.assertFalse(await self.db.claim_violation_penalty(
+            51, -501, expected_count=stale_snapshot[0],
+            expected_generation=stale_snapshot[1], threshold=3,
+        ))
+        self.assertTrue(await self.db.claim_violation_penalty(
+            51, -501, expected_count=current_snapshot[0],
+            expected_generation=current_snapshot[1], threshold=3,
         ))
 
     async def test_counter_resets_after_more_than_24_hours(self):
