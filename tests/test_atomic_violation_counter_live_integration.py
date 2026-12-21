@@ -144,19 +144,20 @@ class AtomicViolationCounterPostgresIntegrationTests(
     async def _assert_counter_contract(self):
         self.assertEqual(await self.db.increment_violation_count(101, -101), 1)
         self.assertEqual(await self.db.increment_violation_count(101, -101), 2)
-        self.assertEqual(await self.db.increment_violation_count(101, -101), 3)
         self.assertEqual(
             await self.db.increment_violation_count(
                 101, -101, return_generation=True
             ),
-            (4, 4),
+            (3, 3),
         )
         self.assertTrue(await self.db.reset_violation_count(
-            101, -101, expected_count=4, expected_generation=4
+            101, -101, expected_count=3, expected_generation=3
         ))
         self.assertEqual(await self.db.increment_violation_count(101, -101), 1)
+        self.assertEqual(await self.db.increment_violation_count(101, -101), 2)
+        self.assertEqual(await self.db.increment_violation_count(101, -101), 3)
         stale_reset = await self.db.reset_violation_count(
-            101, -101, expected_count=4, expected_generation=4
+            101, -101, expected_count=3, expected_generation=3
         )
         self.assertFalse(stale_reset)
 
@@ -238,19 +239,20 @@ class AtomicViolationCounterMySQLIntegrationTests(
     async def test_mysql_counter_sequence_reset_and_concurrency(self):
         self.assertEqual(await self.db.increment_violation_count(201, -201), 1)
         self.assertEqual(await self.db.increment_violation_count(201, -201), 2)
-        self.assertEqual(await self.db.increment_violation_count(201, -201), 3)
         self.assertEqual(
             await self.db.increment_violation_count(
                 201, -201, return_generation=True
             ),
-            (4, 4),
+            (3, 3),
         )
         self.assertTrue(await self.db.reset_violation_count(
-            201, -201, expected_count=4, expected_generation=4
+            201, -201, expected_count=3, expected_generation=3
         ))
         self.assertEqual(await self.db.increment_violation_count(201, -201), 1)
+        self.assertEqual(await self.db.increment_violation_count(201, -201), 2)
+        self.assertEqual(await self.db.increment_violation_count(201, -201), 3)
         stale_reset = await self.db.reset_violation_count(
-            201, -201, expected_count=4, expected_generation=4
+            201, -201, expected_count=3, expected_generation=3
         )
         self.assertFalse(stale_reset)
 
