@@ -137,6 +137,7 @@ class AtomicViolationCounterPostgresIntegrationTests(
                     chat_id BIGINT NOT NULL,
                     violation_count INTEGER DEFAULT 0,
                     counter_version BIGINT DEFAULT 0,
+                    penalty_cycle_claimed BIGINT DEFAULT NULL,
                     last_violation_time TIMESTAMP WITHOUT TIME ZONE,
                     PRIMARY KEY (user_id, chat_id)
                 )
@@ -198,6 +199,40 @@ class AtomicViolationCounterPostgresIntegrationTests(
 
     async def test_postgres_counter_sequence_reset_and_concurrency(self):
         await self._assert_counter_contract()
+
+    async def test_postgres_penalty_cycle_claim_is_atomic_and_idempotent(self):
+        for _ in range(3):
+            snapshot = await self.db.increment_violation_count(
+                104, -104, return_generation=True
+            )
+        self.assertEqual(snapshot, (3, 3))
+        claims = await asyncio.gather(*[
+            self.db.claim_violation_penalty(
+                104, -104, expected_count=3,
+                expected_generation=3, threshold=3,
+            ) for _ in range(2)
+        ])
+        self.assertEqual(sum(claims), 1)
+        current = await self.db.increment_violation_count(
+            104, -104, return_generation=True
+        )
+        self.assertEqual(current, (4, 4))
+        self.assertFalse(await self.db.claim_violation_penalty(
+            104, -104, expected_count=4,
+            expected_generation=4, threshold=3,
+        ))
+        self.assertTrue(await self.db.reset_violation_count(
+            104, -104, expected_count=4, expected_generation=4
+        ))
+        for _ in range(3):
+            snapshot = await self.db.increment_violation_count(
+                104, -104, return_generation=True
+            )
+        self.assertEqual(snapshot, (3, 7))
+        self.assertTrue(await self.db.claim_violation_penalty(
+            104, -104, expected_count=3,
+            expected_generation=7, threshold=3,
+        ))
 
 
     async def test_postgres_legacy_counter_schema_migration_preserves_data(self):
@@ -298,6 +333,7 @@ class AtomicViolationCounterMySQLIntegrationTests(
                         chat_id BIGINT NOT NULL,
                         violation_count INT DEFAULT 0,
                         counter_version BIGINT DEFAULT 0,
+                        penalty_cycle_claimed BIGINT DEFAULT NULL,
                         last_violation_time DATETIME NULL,
                         PRIMARY KEY (user_id, chat_id)
                     ) ENGINE=InnoDB
@@ -314,6 +350,40 @@ class AtomicViolationCounterMySQLIntegrationTests(
                 await conn.commit()
             self.pool.close()
             await self.pool.wait_closed()
+
+    async def test_mysql_penalty_cycle_claim_is_atomic_and_idempotent(self):
+        for _ in range(3):
+            snapshot = await self.db.increment_violation_count(
+                204, -204, return_generation=True
+            )
+        self.assertEqual(snapshot, (3, 3))
+        claims = await asyncio.gather(*[
+            self.db.claim_violation_penalty(
+                204, -204, expected_count=3,
+                expected_generation=3, threshold=3,
+            ) for _ in range(2)
+        ])
+        self.assertEqual(sum(claims), 1)
+        current = await self.db.increment_violation_count(
+            204, -204, return_generation=True
+        )
+        self.assertEqual(current, (4, 4))
+        self.assertFalse(await self.db.claim_violation_penalty(
+            204, -204, expected_count=4,
+            expected_generation=4, threshold=3,
+        ))
+        self.assertTrue(await self.db.reset_violation_count(
+            204, -204, expected_count=4, expected_generation=4
+        ))
+        for _ in range(3):
+            snapshot = await self.db.increment_violation_count(
+                204, -204, return_generation=True
+            )
+        self.assertEqual(snapshot, (3, 7))
+        self.assertTrue(await self.db.claim_violation_penalty(
+            204, -204, expected_count=3,
+            expected_generation=7, threshold=3,
+        ))
 
     async def test_mysql_counter_sequence_reset_and_concurrency(self):
         self.assertEqual(await self.db.increment_violation_count(201, -201), 1)
