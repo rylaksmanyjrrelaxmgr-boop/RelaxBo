@@ -5005,7 +5005,8 @@ class Database(
 
             required_moderation_columns = {
                 "user_violations": {
-                    "penalty_claimed", "penalty_claimed_threshold"
+                    "penalty_claimed", "penalty_claimed_threshold",
+                    "penalty_claim_token"
                 },
             }
             moderation_columns = await self._fetch_all_columns_map(
