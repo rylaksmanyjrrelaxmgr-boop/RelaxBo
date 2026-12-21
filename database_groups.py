@@ -2669,6 +2669,10 @@ class GroupsMixin:
                         "AND user_violations.last_violation_time < $4 "
                         "THEN 0 ELSE COALESCE(user_violations.penalty_claimed_threshold, 0) "
                         "END, "
+                        "penalty_claim_token = CASE "
+                        "WHEN user_violations.last_violation_time IS NOT NULL "
+                        "AND user_violations.last_violation_time < $4 "
+                        "THEN NULL ELSE user_violations.penalty_claim_token END, "
                         "last_violation_time = EXCLUDED.last_violation_time",
                         user_id, chat_id, now, cutoff,
                     )
@@ -2695,8 +2699,12 @@ class GroupsMixin:
                         "AND last_violation_time < ? "
                         "THEN 0 ELSE COALESCE(penalty_claimed_threshold, 0) "
                         "END, "
+                        "penalty_claim_token = CASE "
+                        "WHEN last_violation_time IS NOT NULL "
+                        "AND last_violation_time < ? "
+                        "THEN NULL ELSE penalty_claim_token END, "
                         "last_violation_time = VALUES(last_violation_time)",
-                        user_id, chat_id, now, cutoff, cutoff, cutoff,
+                        user_id, chat_id, now, cutoff, cutoff, cutoff, cutoff,
                     )
                 else:
                     # SQLite: the UPSERT expression increments the stored row
@@ -2723,9 +2731,13 @@ class GroupsMixin:
                             "AND user_violations.last_violation_time < ? "
                             "THEN 0 ELSE COALESCE(user_violations.penalty_claimed_threshold, 0) "
                             "END, "
+                            "penalty_claim_token = CASE "
+                            "WHEN user_violations.last_violation_time IS NOT NULL "
+                            "AND user_violations.last_violation_time < ? "
+                            "THEN NULL ELSE user_violations.penalty_claim_token END, "
                             "last_violation_time = excluded.last_violation_time"
                         ),
-                        user_id, chat_id, now, cutoff, cutoff, cutoff,
+                        user_id, chat_id, now, cutoff, cutoff, cutoff, cutoff,
                     )
 
                 # Read our transaction's resulting value before commit. This
