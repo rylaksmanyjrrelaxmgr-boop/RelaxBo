@@ -346,6 +346,16 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
             52, -502, expected_count=3,
             expected_generation=1, threshold=3,
         ))
+        # Legacy rows may produce a negative cycle token until the first
+        # successful threshold is consumed; it must remain completable.
+        self.assertTrue(await self.db.complete_violation_penalty(
+            52, -502, expected_cycle_id=-2, threshold=3
+        ))
+        row = self.db._conn.execute(
+            "SELECT violation_count FROM user_violations "
+            "WHERE user_id = ? AND chat_id = ?", (52, -502),
+        ).fetchone()
+        self.assertEqual(row["violation_count"], 0)
 
     async def test_stale_handler_cannot_claim_after_newer_strike(self):
         await self.db.increment_violation_count(51, -501)
