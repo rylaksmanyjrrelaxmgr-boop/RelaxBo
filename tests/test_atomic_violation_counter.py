@@ -31,6 +31,8 @@ class _SQLiteCounterDB(GroupsMixin):
                 chat_id INTEGER NOT NULL,
                 violation_count INTEGER DEFAULT 0,
                 last_violation_time TEXT,
+                penalty_claimed INTEGER DEFAULT 0,
+                penalty_claimed_threshold INTEGER DEFAULT 0,
                 PRIMARY KEY (user_id, chat_id)
             )
             """
@@ -58,6 +60,11 @@ class _SQLiteCounterDB(GroupsMixin):
     async def _fetchval_with_conn(self, conn, query, *args, default=None):
         row = conn.execute(query, args).fetchone()
         return row[0] if row else default
+
+    async def execute(self, query, params=()):
+        cursor = self._conn.execute(query, params)
+        self._conn.commit()
+        return cursor.rowcount
 
     def close(self):
         self._conn.close()
@@ -123,6 +130,89 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
             (30, -300),
         ).fetchone()[0]
         self.assertEqual(stored, 1)
+
+
+    async def test_penalty_claim_is_single_winner_across_clients(self):
+        for _ in range(3):
+            await self.db.increment_violation_count(40, -400)
+        clients = [
+            _SQLiteCounterDB(Path(self.temp_dir.name) / "counter.db")
+            for _ in range(2)
+        ]
+        try:
+            claims = await asyncio.gather(*[
+                client.claim_violation_penalty(40, -400, 3)
+                for client in clients
+            ])
+            self.assertEqual(sorted(claims), [False, True])
+        finally:
+            for client in clients:
+                client.close()
+
+    async def test_successful_claim_consumes_only_claimed_strikes(self):
+        for _ in range(3):
+            await self.db.increment_violation_count(41, -410)
+        self.assertTrue(
+            await self.db.claim_violation_penalty(41, -410, 3)
+        )
+        # A fourth strike arrives while the third-strike penalty is applying.
+        self.assertEqual(
+            await self.db.increment_violation_count(41, -410), 4
+        )
+        self.assertFalse(
+            await self.db.claim_violation_penalty(41, -410, 3)
+        )
+        self.assertTrue(
+            await self.db.finish_violation_penalty(
+                41, -410, success=True
+            )
+        )
+        stored = self.db._conn.execute(
+            "SELECT violation_count, penalty_claimed "
+            "FROM user_violations WHERE user_id = ? AND chat_id = ?",
+            (41, -410),
+        ).fetchone()
+        self.assertEqual(stored, (1, 0))
+
+    async def test_failed_claim_can_be_retried_without_losing_strikes(self):
+        for _ in range(3):
+            await self.db.increment_violation_count(42, -420)
+        self.assertTrue(
+            await self.db.claim_violation_penalty(42, -420, 3)
+        )
+        self.assertTrue(
+            await self.db.finish_violation_penalty(
+                42, -420, success=False
+            )
+        )
+        self.assertTrue(
+            await self.db.claim_violation_penalty(42, -420, 3)
+        )
+
+    async def test_24_hour_reset_clears_stale_claim(self):
+        old_time = datetime.now(timezone.utc) - timedelta(hours=25)
+        self.db._conn.execute(
+            "INSERT INTO user_violations "
+            "(user_id, chat_id, violation_count, last_violation_time, "
+            "penalty_claimed, penalty_claimed_threshold) "
+            "VALUES (?, ?, ?, ?, 1, 3)",
+            (43, -430, 3, old_time),
+        )
+        self.db._conn.commit()
+        self.assertEqual(
+            await self.db.increment_violation_count(43, -430), 1
+        )
+        self.assertTrue(
+            await self.db.claim_violation_penalty(43, -430, 3)
+            is False
+        )
+        row = self.db._conn.execute(
+            "SELECT penalty_claimed, penalty_claimed_threshold "
+            "FROM user_violations WHERE user_id = ? AND chat_id = ?",
+            (43, -430),
+        ).fetchone()
+        self.assertEqual(row, (0, 0))
+
 
 
 if __name__ == "__main__":
