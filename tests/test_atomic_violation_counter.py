@@ -117,6 +117,32 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.db.increment_violation_count(10, -100), 2)
         self.assertEqual(await self.db.increment_violation_count(10, -100), 3)
 
+    async def test_sqlite_24h_cutoff_compares_datetime_not_text_format(self):
+        # A legacy SQLite datetime adapter stores timestamps with a space,
+        # while cutoff.isoformat() uses 'T'. A 22-hour-old strike on the
+        # previous calendar day must not be reset by lexical text comparison.
+        fixed_now = datetime(2026, 12, 21, 20, 0, 0)
+
+        class FixedTimeUtils(_TimeUtils):
+            @staticmethod
+            def utc_now():
+                return fixed_now
+
+        self.db.TimeUtils = FixedTimeUtils
+        previous_strike = fixed_now - timedelta(hours=22)
+        self.db._conn.execute(
+            "INSERT INTO user_violations "
+            "(user_id, chat_id, violation_count, counter_version, last_violation_time) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (11, -110, 1, 1, previous_strike),
+        )
+        self.db._conn.commit()
+
+        snapshot = await self.db.increment_violation_count(
+            11, -110, return_generation=True
+        )
+        self.assertEqual(snapshot, (2, 2))
+
     async def test_concurrent_calls_from_separate_db_clients_do_not_lose_increments(self):
         # Each call owns its own SQLite connection and event loop, modelling
         # independent workers without sharing a connection across threads.
