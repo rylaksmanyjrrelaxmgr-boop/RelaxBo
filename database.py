@@ -5009,12 +5009,17 @@ class Database(
             violation_columns = await self._fetch_all_columns_map(
                 conn, ["user_violations"]
             )
-            if "counter_version" not in violation_columns.get(
-                "user_violations", set()
-            ):
+            required_violation_columns = {
+                "counter_version", "penalty_cycle_claimed"
+            }
+            missing_violation_columns = (
+                required_violation_columns
+                - violation_columns.get("user_violations", set())
+            )
+            if missing_violation_columns:
                 raise RuntimeError(
-                    "Required moderation counter migration missing: "
-                    "user_violations.counter_version"
+                    "Required moderation counter migrations missing: "
+                    f"user_violations.{sorted(missing_violation_columns)}"
                 )
 
             # Legacy rows did not store term snapshots. Preserve the best
