@@ -2773,6 +2773,44 @@ class GroupsMixin:
         )
         return affected == 1
 
+    async def complete_violation_penalty(
+        self, user_id: int, chat_id: int,
+        expected_cycle_id: int, threshold: int
+    ) -> bool:
+        """Consume one penalty threshold while preserving strikes that arrived later.
+
+        A successful penalty may be followed by more violations before its
+        background reset runs. Subtracting the claimed threshold from the
+        current count (only while the same cycle is still claimed) preserves
+        those newer strikes and advances the next cycle token.
+        """
+        try:
+            cycle_id = int(expected_cycle_id)
+            limit = int(threshold)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if (isinstance(expected_cycle_id, bool)
+                or isinstance(threshold, bool)
+                or cycle_id < 0 or limit < 1):
+            return False
+
+        query = (
+            "UPDATE user_violations SET "
+            "violation_count = COALESCE(violation_count, 0) - ?, "
+            "last_violation_time = CASE "
+            "WHEN COALESCE(violation_count, 0) - ? <= 0 THEN NULL "
+            "ELSE last_violation_time END "
+            "WHERE user_id = ? AND chat_id = ? "
+            "AND COALESCE(violation_count, 0) >= ? "
+            "AND COALESCE(counter_version, 0) - COALESCE(violation_count, 0) = ? "
+            "AND penalty_cycle_claimed = ?"
+        )
+        affected = await self.execute(
+            self._prepare_query(query),
+            (limit, limit, user_id, chat_id, limit, cycle_id, cycle_id),
+        )
+        return affected > 0
+
     async def reset_violation_count(
         self, user_id: int, chat_id: int,
         expected_count=None, expected_generation=None
