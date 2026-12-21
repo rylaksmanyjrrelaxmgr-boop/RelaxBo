@@ -2710,7 +2710,11 @@ class GroupsMixin:
                             "END, last_violation_time = excluded.last_violation_time "
                             "RETURNING violation_count"
                         ),
-                        user_id, chat_id, now, cutoff, default=0,
+                        # SQLite stores these timestamps as ISO text. Keep
+                        # the same 'T' separator as stored values; sqlite's
+                        # default datetime adapter uses a space and breaks
+                        # lexical comparison for timestamps on the same date.
+                        user_id, chat_id, now, cutoff.isoformat(), default=0,
                     )
 
                 return int(current or 0)
