@@ -58,6 +58,7 @@ import asyncio
 import logging
 import time
 import json
+import uuid
 from datetime import timedelta
 from typing import Dict, List, Optional, Tuple, Any
 
@@ -2742,29 +2743,30 @@ class GroupsMixin:
 
     async def claim_violation_penalty(
         self, user_id: int, chat_id: int, threshold: int
-    ) -> bool:
-        """Atomically claim one threshold crossing across all bot workers."""
+    ) -> Optional[str]:
+        """Atomically claim a threshold crossing and return its owner token."""
         threshold = max(1, int(threshold))
+        claim_token = uuid.uuid4().hex
         changed = await self.execute(
             self._prepare_query(
                 "UPDATE user_violations "
-                "SET penalty_claimed = 1, penalty_claimed_threshold = ? "
+                "SET penalty_claimed = 1, penalty_claimed_threshold = ?, "
+                "penalty_claim_token = ? "
                 "WHERE user_id = ? AND chat_id = ? "
                 "AND COALESCE(violation_count, 0) >= ? "
                 "AND COALESCE(penalty_claimed, 0) = 0"
             ),
-            (threshold, user_id, chat_id, threshold),
+            (threshold, claim_token, user_id, chat_id, threshold),
         )
-        return changed > 0
+        return claim_token if changed > 0 else None
 
     async def finish_violation_penalty(
-        self, user_id: int, chat_id: int, *, success: bool
+        self, user_id: int, chat_id: int, *, claim_token: str,
+        success: bool
     ) -> bool:
-        """Release a failed claim or consume only the strikes it covered.
-
-        Any violations received while the penalty was being applied remain
-        counted for the next cycle instead of being erased by a blind reset.
-        """
+        """Finish only the exact claim owned by this worker."""
+        if not claim_token:
+            return False
         if success:
             query = (
                 "UPDATE user_violations SET "
@@ -2776,19 +2778,23 @@ class GroupsMixin:
                 "WHEN COALESCE(violation_count, 0) > "
                 "COALESCE(penalty_claimed_threshold, 0) "
                 "THEN violation_count - penalty_claimed_threshold ELSE 0 END, "
-                "penalty_claimed = 0, penalty_claimed_threshold = 0 "
+                "penalty_claimed = 0, penalty_claimed_threshold = 0, "
+                "penalty_claim_token = NULL "
                 "WHERE user_id = ? AND chat_id = ? "
-                "AND COALESCE(penalty_claimed, 0) = 1"
+                "AND COALESCE(penalty_claimed, 0) = 1 "
+                "AND penalty_claim_token = ?"
             )
         else:
             query = (
                 "UPDATE user_violations SET "
-                "penalty_claimed = 0, penalty_claimed_threshold = 0 "
+                "penalty_claimed = 0, penalty_claimed_threshold = 0, "
+                "penalty_claim_token = NULL "
                 "WHERE user_id = ? AND chat_id = ? "
-                "AND COALESCE(penalty_claimed, 0) = 1"
+                "AND COALESCE(penalty_claimed, 0) = 1 "
+                "AND penalty_claim_token = ?"
             )
         changed = await self.execute(
-            self._prepare_query(query), (user_id, chat_id)
+            self._prepare_query(query), (user_id, chat_id, claim_token)
         )
         return changed > 0
 
