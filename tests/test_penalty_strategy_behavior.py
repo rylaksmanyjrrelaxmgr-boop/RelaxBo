@@ -82,6 +82,14 @@ class PenaltyStrategyBehaviorTests(unittest.IsolatedAsyncioTestCase):
         bot.ban_chat_member.assert_awaited_once_with(-100123, 456)
         bot.unban_chat_member.assert_awaited_once_with(-100123, 456)
 
+    async def test_apply_penalty_propagates_definitive_rejection(self):
+        bot = _FakeBot()
+        bot.ban_chat_member.side_effect = utils.Forbidden("not enough rights")
+        with self.assertRaises(utils.PenaltyRejected):
+            await utils.apply_penalty(
+                bot, -100123, 456, "ban", duration=0
+            )
+
     async def test_ban_timeout_is_reported_as_unknown(self):
         bot = _FakeBot()
         bot.ban_chat_member.side_effect = utils.TimedOut("response timed out")
