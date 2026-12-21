@@ -237,11 +237,13 @@ class AtomicViolationCounterPostgresIntegrationTests(
         ))
         async with self.pool.acquire() as conn:
             row = await conn.fetchrow(
-                "SELECT violation_count, counter_version, penalty_cycle_claimed "
-                "FROM user_violations WHERE user_id=$1 AND chat_id=$2",
+                "SELECT violation_count, counter_version, penalty_cycle_claimed, "
+                "last_violation_time FROM user_violations "
+                "WHERE user_id=$1 AND chat_id=$2",
                 206, -206,
             )
-        self.assertEqual(tuple(row), (1, 4, 0))
+        self.assertEqual(tuple(row)[:3], (1, 4, 0))
+        self.assertIsNotNone(row["last_violation_time"])
 
     async def test_postgres_penalty_cycle_claim_is_atomic_and_idempotent(self):
         for _ in range(3):
@@ -442,12 +444,14 @@ class AtomicViolationCounterMySQLIntegrationTests(
         async with self.pool.acquire() as conn:
             async with conn.cursor() as cursor:
                 await cursor.execute(
-                    "SELECT violation_count, counter_version, penalty_cycle_claimed "
-                    "FROM user_violations WHERE user_id=%s AND chat_id=%s",
+                    "SELECT violation_count, counter_version, penalty_cycle_claimed, "
+                    "last_violation_time FROM user_violations "
+                    "WHERE user_id=%s AND chat_id=%s",
                     (206, -206),
                 )
                 row = await cursor.fetchone()
-        self.assertEqual(tuple(row), (1, 4, 0))
+        self.assertEqual(tuple(row)[:3], (1, 4, 0))
+        self.assertIsNotNone(row[3])
 
     async def test_mysql_penalty_cycle_claim_is_atomic_and_idempotent(self):
         for _ in range(3):
