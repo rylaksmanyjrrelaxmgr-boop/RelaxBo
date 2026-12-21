@@ -243,14 +243,25 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(snapshot, (3, 3))
 
-        claims = await asyncio.gather(*[
-            self.db.claim_violation_penalty(
-                50, -500, expected_count=3,
-                expected_generation=3, threshold=3,
-            )
+        claim_clients = [
+            _SQLiteCounterDB(Path(self.temp_dir.name) / "counter.db")
             for _ in range(2)
-        ])
-        self.assertEqual(sum(claims), 1)
+        ]
+        try:
+            claims = await asyncio.gather(*[
+                asyncio.to_thread(
+                    asyncio.run,
+                    client.claim_violation_penalty(
+                        50, -500, expected_count=3,
+                        expected_generation=3, threshold=3,
+                    ),
+                )
+                for client in claim_clients
+            ])
+            self.assertEqual(sum(claims), 1)
+        finally:
+            for client in claim_clients:
+                client.close()
 
         # A fourth strike is still the same penalty cycle.
         self.assertEqual(
