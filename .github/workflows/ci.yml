@@ -2,7 +2,7 @@ name: RelaxBo CI
 
 on:
   push:
-    branches: [main, fix/conditional-penalty-counter-reset]
+    branches: [main]
   pull_request:
     # Include the base branch used by stacked payment PRs so their CI runs too.
     branches: [main, fix/payment-idempotency-atomic-gifts, fix/atomic-violation-counter, test/atomic-violation-counter-live-db]
