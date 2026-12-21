@@ -120,12 +120,10 @@ class PenaltyStrategyBehaviorTests(unittest.IsolatedAsyncioTestCase):
         bot = _FakeBot()
         bot.ban_chat_member.side_effect = RuntimeError("Telegram unavailable")
 
-        ok, message = await utils.BanPenalty().apply(
-            bot, -100123, 456, duration=0
-        )
-
-        self.assertFalse(ok)
-        self.assertIn("Telegram unavailable", message)
+        with self.assertRaises(utils.PenaltyOutcomeUnknown):
+            await utils.BanPenalty().apply(
+                bot, -100123, 456, duration=0
+            )
 
 
 if __name__ == "__main__":
