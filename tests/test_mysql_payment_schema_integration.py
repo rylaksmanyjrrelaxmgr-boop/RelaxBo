@@ -54,6 +54,9 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 ("invoice_number", "VARCHAR(128)"),
                 ("duration_days", "INTEGER DEFAULT NULL"),
             ],
+            "user_violations": [
+                ("counter_version", "BIGINT DEFAULT 0"),
+            ],
         }
 
         self.conn = await asyncmy.connect(
@@ -89,6 +92,7 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self._execute("DROP TABLE IF EXISTS invoice_requests")
         await self._execute("DROP TABLE IF EXISTS gift_codes")
         await self._execute("DROP TABLE IF EXISTS invoices")
+        await self._execute("DROP TABLE IF EXISTS user_violations")
         await self._execute(
             """
             CREATE TABLE gift_codes (
@@ -109,6 +113,19 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
                 invoiceXnumber VARCHAR(128),
                 invoice_number_extra VARCHAR(128)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """
+        )
+        # Simulate an existing deployment before the counter-generation
+        # migration: the table exists, but the additive column does not.
+        await self._execute(
+            """
+            CREATE TABLE user_violations (
+                user_id BIGINT NOT NULL,
+                chat_id BIGINT NOT NULL,
+                violation_count INT DEFAULT 0,
+                last_violation_time DATETIME NULL,
+                PRIMARY KEY (user_id, chat_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
             """
         )
@@ -143,6 +160,7 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 await self._execute("DROP TABLE IF EXISTS invoice_requests")
                 await self._execute("DROP TABLE IF EXISTS gift_codes")
                 await self._execute("DROP TABLE IF EXISTS invoices")
+                await self._execute("DROP TABLE IF EXISTS user_violations")
             finally:
                 await self.conn.ensure_closed()
         if getattr(self, "database_module", None) is not None:
@@ -163,6 +181,24 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
             return await cursor.fetchone()
         finally:
             await cursor.close()
+
+    async def test_mysql_adds_counter_version_to_existing_violation_table(self):
+        await self.db._migrate_schema(self.conn)
+
+        self.assertTrue(
+            await self.db._column_exists(
+                self.conn, "user_violations", "counter_version"
+            )
+        )
+        # Re-running the additive migration must remain idempotent.
+        await self.db._migrate_schema(self.conn)
+        row = await self._fetchone(
+            "SELECT COUNT(*) FROM information_schema.COLUMNS "
+            "WHERE TABLE_SCHEMA = DATABASE() "
+            "AND TABLE_NAME = %s AND COLUMN_NAME = %s",
+            ("user_violations", "counter_version"),
+        )
+        self.assertEqual(int(row[0]), 1)
 
     async def test_mysql_gift_payment_is_atomic_and_idempotent(self):
         await self.db._migrate_schema(self.conn)

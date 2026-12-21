@@ -320,6 +320,10 @@ _MIGRATIONS_TYPES: Dict[str, List[Tuple[str, str]]] = {
     "bot_groups": [
         ("log_channel_id", "BIGINT DEFAULT NULL"),
     ],
+    # Additive token prevents stale moderation resets from matching a new cycle.
+    "user_violations": [
+        ("counter_version", "BIGINT DEFAULT 0"),
+    ],
     "auto_replies": [
         ("usage_count", "INTEGER DEFAULT 0")
     ],

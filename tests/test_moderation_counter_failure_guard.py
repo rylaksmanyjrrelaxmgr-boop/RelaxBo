@@ -1,0 +1,96 @@
+""""Runtime regression test for moderation counter failures."""
+import sys
+import types
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import database
+
+_handlers_package = types.ModuleType("handlers")
+_handlers_package.__path__ = [
+    str(Path(__file__).resolve().parents[1] / "handlers")
+]
+_previous_handlers_modules = {
+    name: module for name, module in sys.modules.items()
+    if name == "handlers" or name.startswith("handlers.")
+}
+sys.modules["handlers"] = _handlers_package
+try:
+    from handlers.handlers_message import MessageHandlers
+    _message_module = sys.modules["handlers.handlers_message"]
+finally:
+    for name in list(sys.modules):
+        if name == "handlers" or name.startswith("handlers."):
+            if name not in _previous_handlers_modules:
+                sys.modules.pop(name, None)
+    sys.modules.update(_previous_handlers_modules)
+
+
+class _FakeMessage:
+    message_id = 501
+    text = "blocked phrase"
+    caption = None
+
+
+class _FakeUser:
+    id = 77
+    first_name = "Test"
+    username = "test_user"
+
+
+class _FakeUpdate:
+    effective_message = _FakeMessage()
+    effective_user = _FakeUser()
+
+
+class _FakeBot:
+    id = 900
+
+
+class _FakeContext:
+    bot = _FakeBot()
+
+
+class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_db_counter_failure_warns_but_never_applies_penalty(self):
+        spawned = []
+
+        def capture_task(coro, label=None):
+            spawned.append(coro)
+            return None
+
+        with (
+            patch.object(_message_module, "_ensure_lang",
+                         new=AsyncMock(return_value="ar")),
+            patch.object(_message_module, "_check_bot_can_delete",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "_safe_delete_message",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "FEATURE_LOG_DELETIONS", False),
+            patch.object(database.DB, "increment_violation_count",
+                         new=AsyncMock(side_effect=RuntimeError("db unavailable"))),
+            patch.object(MessageHandlers, "_resolve_penalty",
+                         new=AsyncMock(return_value=("mute", 600))),
+            patch.object(MessageHandlers, "_send_user_warning",
+                         new=AsyncMock()) as send_warning,
+            patch.object(_message_module, "apply_violation_penalty",
+                         new=AsyncMock(return_value=(True, "muted"))) as apply,
+            patch.object(_message_module, "_spawn_tracked_task",
+                         side_effect=capture_task),
+        ):
+            # Threshold=1 makes a fabricated fallback count of 1 dangerous:
+            # the handler would immediately mute if the failure guard regressed.
+            await MessageHandlers._delete_and_warn(
+                _FakeUpdate(), _FakeContext(), -100123, 77,
+                "banned_word", {"violation_strikes": 1},
+            )
+
+        send_warning.assert_awaited_once()
+        self.assertIsNone(send_warning.await_args.args[-1])
+        apply.assert_not_awaited()
+        self.assertEqual(spawned, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

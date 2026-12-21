@@ -5190,10 +5190,13 @@ class MessageHandlers:
                 'violation_count_label', lang, "📊")
             delete_notice = await _trans(
                 'violation_delete_notice', lang, "⏳")
+            count_display = (
+                str(violation_count) if violation_count is not None
+                else "غير متاح")
             sent_msg = await safe_send(
                 context.bot, chat_id,
                 f"{warn_title}\n{vm}\n👤 {user_name}\n"
-                f"{count_label}: {violation_count}\n{delete_notice}",
+                f"{count_label}: {count_display}\n{delete_notice}",
                 parse_mode='HTML')
             if sent_msg and getattr(sent_msg, 'message_id', None):
                 _spawn_delete_after_delay(
@@ -5444,19 +5447,34 @@ class MessageHandlers:
 
         # 🆕 v5.7.50 FIX-VIOLATION-COUNT: اجلب violation_count من DB
         # قبل _warn_branch و _penalty_branch. كان مفقوداً → NameError.
+        violation_generation = None
         try:
             _stage_started = time.monotonic()
-            violation_count = await DB.increment_violation_count(
-                user_id, chat_id)
+            violation_result = await DB.increment_violation_count(
+                user_id, chat_id, return_generation=True)
+            if (not isinstance(violation_result, tuple)
+                    or len(violation_result) != 2):
+                raise ValueError(
+                    "increment_violation_count returned invalid snapshot")
+            violation_count, violation_generation = violation_result
             _log_moderation_stage(
                 "violation_count_db", _stage_started,
                 chat_id, violation_type)
-            if not violation_count:
-                violation_count = 1
+            if (isinstance(violation_count, bool)
+                    or not isinstance(violation_count, int)
+                    or violation_count < 1
+                    or isinstance(violation_generation, bool)
+                    or not isinstance(violation_generation, int)
+                    or violation_generation < 1):
+                raise ValueError(
+                    "increment_violation_count returned invalid snapshot")
         except Exception as _vc_err:
-            logger.warning(
-                "⚠️ increment_violation_count failed: %s", _vc_err)
-            violation_count = 1
+            logger.error(
+                "MODERATION-COUNT-FAILED | chat=%s user=%s violation=%s: %s",
+                chat_id, user_id, violation_type, _vc_err)
+            # The warning is still sent, but no penalty decision may use
+            # a fabricated count when the durable counter is unavailable.
+            violation_count = None
 
         # 🆕 v5.7.82 FIX: اجلب penalty_type و duration_seconds من DB
         # _resolve_penalty() لم يكن مستدعىً → penalty_type غير معرَّف
@@ -5504,6 +5522,12 @@ class MessageHandlers:
 
         async def _penalty_branch():
             try:
+                if violation_count is None:
+                    logger.warning(
+                        "MODERATION-PENALTY-SKIPPED-COUNT-UNAVAILABLE "
+                        "| chat=%s user=%s violation=%s",
+                        chat_id, user_id, violation_type)
+                    return
                 if duration_seconds is None:
                     logger.warning(
                         "⚠️ penalty resolution unavailable; preserving strikes "
@@ -5512,7 +5536,10 @@ class MessageHandlers:
                     return
                 if not penalty_type:
                     try:
-                        await DB.reset_violation_count(user_id, chat_id)
+                        await DB.reset_violation_count(
+                            user_id, chat_id,
+                            expected_count=violation_count,
+                            expected_generation=violation_generation)
                     except Exception as _rvc:
                         logger.debug(
                             "reset_violation_count (no penalty): %s", _rvc)
@@ -5578,7 +5605,10 @@ class MessageHandlers:
                     except Exception:
                         pass
                     try:
-                        await DB.reset_violation_count(user_id, chat_id)
+                        await DB.reset_violation_count(
+                            user_id, chat_id,
+                            expected_count=violation_count,
+                            expected_generation=violation_generation)
                     except Exception:
                         pass
                 _spawn_tracked_task(
