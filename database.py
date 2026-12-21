@@ -5003,6 +5003,25 @@ class Database(
                     f"{missing_payment_columns}"
                 )
 
+            required_moderation_columns = {
+                "user_violations": {
+                    "penalty_claimed", "penalty_claimed_threshold"
+                },
+            }
+            moderation_columns = await self._fetch_all_columns_map(
+                conn, list(required_moderation_columns)
+            )
+            missing_moderation_columns = {
+                table: sorted(columns - moderation_columns.get(table, set()))
+                for table, columns in required_moderation_columns.items()
+                if columns - moderation_columns.get(table, set())
+            }
+            if missing_moderation_columns:
+                raise RuntimeError(
+                    "Required moderation claim migrations missing: "
+                    f"{missing_moderation_columns}"
+                )
+
             # Legacy rows did not store term snapshots. Preserve the best
             # available terms at migration time; subsequent plan edits cannot
             # change an existing invoice or gift code.
