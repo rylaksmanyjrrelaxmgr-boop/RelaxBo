@@ -61,7 +61,7 @@ class ModerationPipelineScenarioTests(unittest.IsolatedAsyncioTestCase):
                              apply_result=(True, "muted"),
                              delete_permission=True, delete_success=True,
                              warning_error=None, strikes=3,
-                             claim_result=True):
+                             claim_result="claim-token-test"):
         spawned = []
 
         def capture_task(coro, label=None):
@@ -137,7 +137,7 @@ class ModerationPipelineScenarioTests(unittest.IsolatedAsyncioTestCase):
         result["apply"].assert_awaited_once()
         self.assertEqual(result["apply"].await_args.args[5:7], ("mute", 600))
         result["finish_claim"].assert_awaited_once_with(
-            77, -100123, success=True
+            77, -100123, claim_token="claim-token-test", success=True
         )
         result["reset"].assert_not_awaited()
 
@@ -164,7 +164,7 @@ class ModerationPipelineScenarioTests(unittest.IsolatedAsyncioTestCase):
         )
         result["apply"].assert_awaited_once()
         result["finish_claim"].assert_awaited_once_with(
-            77, -100123, success=False
+            77, -100123, claim_token="claim-token-test", success=False
         )
         result["reset"].assert_not_awaited()
 
