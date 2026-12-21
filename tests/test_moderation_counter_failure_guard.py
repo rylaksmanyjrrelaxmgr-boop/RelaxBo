@@ -92,5 +92,44 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(spawned, [])
 
 
+    async def test_penalty_resolution_db_failure_preserves_strikes(self):
+        spawned = []
+
+        def capture_task(coro, label=None):
+            spawned.append(coro)
+            return None
+
+        reset = AsyncMock(return_value=True)
+        apply = AsyncMock(return_value=(True, "muted"))
+        with (
+            patch.object(_message_module, "_ensure_lang",
+                         new=AsyncMock(return_value="ar")),
+            patch.object(_message_module, "_check_bot_can_delete",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "_safe_delete_message",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "FEATURE_LOG_DELETIONS", False),
+            patch.object(database.DB, "increment_violation_count",
+                         new=AsyncMock(return_value=(3, 3))),
+            patch.object(database.DB, "reset_violation_count", new=reset),
+            patch.object(MessageHandlers, "_resolve_penalty",
+                         new=AsyncMock(side_effect=RuntimeError("db unavailable"))),
+            patch.object(MessageHandlers, "_send_user_warning",
+                         new=AsyncMock()) as send_warning,
+            patch.object(_message_module, "apply_violation_penalty", new=apply),
+            patch.object(_message_module, "_spawn_tracked_task",
+                         side_effect=capture_task),
+        ):
+            await MessageHandlers._delete_and_warn(
+                _FakeUpdate(), _FakeContext(), -100123, 77,
+                "banned_word", {"violation_strikes": 3},
+            )
+
+        send_warning.assert_awaited_once()
+        apply.assert_not_awaited()
+        reset.assert_not_awaited()
+        self.assertEqual(spawned, [])
+
+
 if __name__ == "__main__":
     unittest.main()

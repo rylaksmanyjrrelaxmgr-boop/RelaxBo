@@ -5488,7 +5488,9 @@ class MessageHandlers:
                 chat_id, violation_type)
         except Exception as _rp_err:
             logger.warning("⚠️ _resolve_penalty failed: %s", _rp_err)
-            penalty_type, duration_seconds = None, 0
+            # Configuration lookup failure is not equivalent to 'no penalty'.
+            # Preserve the strike counter until the penalty setting is readable.
+            penalty_type, duration_seconds = None, None
 
         # ═════════════════════════════════════════════════════════════
         # 🆕 v5.7.31 PERF-WARN-PARALLEL:
