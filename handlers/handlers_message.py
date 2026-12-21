@@ -5452,10 +5452,19 @@ class MessageHandlers:
                 "violation_count_db", _stage_started,
                 chat_id, violation_type)
             if not violation_count:
+                logger.error(
+                    "MODERATION-COUNT-INVALID | chat=%s user=%s "
+                    "violation=%s value=%r",
+                    chat_id, user_id, violation_type, violation_count)
                 violation_count = 1
-        except Exception as _vc_err:
-            logger.warning(
-                "⚠️ increment_violation_count failed: %s", _vc_err)
+            else:
+                logger.info(
+                    "MODERATION-COUNT | chat=%s user=%s violation=%s count=%s",
+                    chat_id, user_id, violation_type, violation_count)
+        except Exception:
+            logger.exception(
+                "MODERATION-COUNT-FAILED | chat=%s user=%s violation=%s",
+                chat_id, user_id, violation_type)
             violation_count = 1
 
         # 🆕 v5.7.82 FIX: اجلب penalty_type و duration_seconds من DB
@@ -5468,8 +5477,17 @@ class MessageHandlers:
             _log_moderation_stage(
                 "penalty_resolution_db", _stage_started,
                 chat_id, violation_type)
-        except Exception as _rp_err:
-            logger.warning("⚠️ _resolve_penalty failed: %s", _rp_err)
+            logger.info(
+                "MODERATION-PENALTY-RESOLVED | chat=%s user=%s "
+                "violation=%s type=%s duration=%s strikes=%s",
+                chat_id, user_id, violation_type, penalty_type,
+                duration_seconds, settings.get(
+                    "violation_strikes", settings.get("max_warnings", 3)))
+        except Exception:
+            logger.exception(
+                "MODERATION-PENALTY-RESOLUTION-FAILED | "
+                "chat=%s user=%s violation=%s",
+                chat_id, user_id, violation_type)
             penalty_type, duration_seconds = None, 0
 
         # ═════════════════════════════════════════════════════════════
@@ -5513,9 +5531,11 @@ class MessageHandlers:
                 if not penalty_type:
                     try:
                         await DB.reset_violation_count(user_id, chat_id)
-                    except Exception as _rvc:
-                        logger.debug(
-                            "reset_violation_count (no penalty): %s", _rvc)
+                    except Exception:
+                        logger.exception(
+                            "MODERATION-COUNT-RESET-FAILED | "
+                            "chat=%s user=%s reason=no_penalty",
+                            chat_id, user_id)
                     return
                 try:
                     max_strikes = int(
