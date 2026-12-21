@@ -75,14 +75,33 @@ class PenaltyStrategyBehaviorTests(unittest.IsolatedAsyncioTestCase):
             "Telegram response lost during unban"
         )
 
-        ok, message = await utils.KickPenalty().apply(
-            bot, -100123, 456, duration=0
-        )
-
-        self.assertFalse(ok)
-        self.assertIn("Telegram response lost", message)
+        with self.assertRaises(utils.PenaltyOutcomeUnknown):
+            await utils.KickPenalty().apply(
+                bot, -100123, 456, duration=0
+            )
         bot.ban_chat_member.assert_awaited_once_with(-100123, 456)
         bot.unban_chat_member.assert_awaited_once_with(-100123, 456)
+
+    async def test_ban_timeout_is_reported_as_unknown(self):
+        bot = _FakeBot()
+        bot.ban_chat_member.side_effect = utils.TimedOut("response timed out")
+        with self.assertRaises(utils.PenaltyOutcomeUnknown):
+            await utils.BanPenalty().apply(bot, -100123, 456, duration=0)
+
+    async def test_ban_forbidden_is_a_definitive_rejection(self):
+        bot = _FakeBot()
+        bot.ban_chat_member.side_effect = utils.Forbidden("not enough rights")
+        ok, message = await utils.BanPenalty().apply(bot, -100123, 456, duration=0)
+        self.assertFalse(ok)
+        self.assertIn("not enough rights", message)
+
+    async def test_kick_unban_failure_is_unknown_after_successful_ban(self):
+        bot = _FakeBot()
+        bot.unban_chat_member.side_effect = utils.Forbidden("unban rejected")
+        with self.assertRaises(utils.PenaltyOutcomeUnknown):
+            await utils.KickPenalty().apply(bot, -100123, 456, duration=0)
+        bot.ban_chat_member.assert_awaited_once()
+        bot.unban_chat_member.assert_awaited_once()
 
     async def test_warn_records_warning_without_telegram_restriction(self):
         bot = _FakeBot()
@@ -101,12 +120,10 @@ class PenaltyStrategyBehaviorTests(unittest.IsolatedAsyncioTestCase):
         bot = _FakeBot()
         bot.ban_chat_member.side_effect = RuntimeError("Telegram unavailable")
 
-        ok, message = await utils.BanPenalty().apply(
-            bot, -100123, 456, duration=0
-        )
-
-        self.assertFalse(ok)
-        self.assertIn("Telegram unavailable", message)
+        with self.assertRaises(utils.PenaltyOutcomeUnknown):
+            await utils.BanPenalty().apply(
+                bot, -100123, 456, duration=0
+            )
 
 
 if __name__ == "__main__":
