@@ -3457,6 +3457,9 @@ async def apply_violation_penalty(
     except asyncio.CancelledError:
         raise
     except Exception as e:
+        from utils import PenaltyOutcomeUnknown
+        if isinstance(e, PenaltyOutcomeUnknown):
+            raise
         logger.error("❌ apply_violation_penalty: %s", e)
         return False, str(e)[:100]
 
