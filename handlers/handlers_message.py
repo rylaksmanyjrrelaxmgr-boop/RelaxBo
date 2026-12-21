@@ -5512,7 +5512,8 @@ class MessageHandlers:
                     return
                 if not penalty_type:
                     try:
-                        await DB.reset_violation_count(user_id, chat_id)
+                        await DB.reset_violation_count(
+                            user_id, chat_id, expected_count=violation_count)
                     except Exception as _rvc:
                         logger.debug(
                             "reset_violation_count (no penalty): %s", _rvc)
@@ -5578,7 +5579,8 @@ class MessageHandlers:
                     except Exception:
                         pass
                     try:
-                        await DB.reset_violation_count(user_id, chat_id)
+                        await DB.reset_violation_count(
+                            user_id, chat_id, expected_count=violation_count)
                     except Exception:
                         pass
                 _spawn_tracked_task(
