@@ -265,15 +265,20 @@ class AtomicViolationCounterPostgresIntegrationTests(
             try:
                 database_migrations_module.USE_POSTGRES = True
                 added = await _MigrationDB()._execute_batch_migrations(
-                    conn, table, [("counter_version", "BIGINT DEFAULT 0")]
+                    conn, table, [
+                        ("counter_version", "BIGINT DEFAULT 0"),
+                        ("penalty_cycle_claimed", "BIGINT DEFAULT NULL"),
+                    ]
                 )
-                self.assertEqual(added, 1)
+                self.assertEqual(added, 2)
                 columns = await conn.fetch(
                     "SELECT column_name FROM information_schema.columns "
                     "WHERE table_schema = current_schema() AND table_name = $1",
                     table,
                 )
-                self.assertIn("counter_version", {row["column_name"] for row in columns})
+                column_names = {row["column_name"] for row in columns}
+                self.assertIn("counter_version", column_names)
+                self.assertIn("penalty_cycle_claimed", column_names)
                 row = await conn.fetchrow(
                     f'SELECT violation_count, last_violation_time, counter_version '
                     f'FROM "{table}" WHERE user_id = $1 AND chat_id = $2',
@@ -285,15 +290,18 @@ class AtomicViolationCounterPostgresIntegrationTests(
 
                 # PostgreSQL ADD COLUMN IF NOT EXISTS must be safe to repeat.
                 await _MigrationDB()._execute_batch_migrations(
-                    conn, table, [("counter_version", "BIGINT DEFAULT 0")]
+                    conn, table, [
+                        ("counter_version", "BIGINT DEFAULT 0"),
+                        ("penalty_cycle_claimed", "BIGINT DEFAULT NULL"),
+                    ]
                 )
                 count = await conn.fetchval(
                     "SELECT COUNT(*) FROM information_schema.columns "
                     "WHERE table_schema = current_schema() AND table_name = $1 "
-                    "AND column_name = 'counter_version'",
+                    "AND column_name IN ('counter_version', 'penalty_cycle_claimed')",
                     table,
                 )
-                self.assertEqual(count, 1)
+                self.assertEqual(count, 2)
             finally:
                 database_migrations_module.USE_POSTGRES = previous
 
