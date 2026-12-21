@@ -3457,8 +3457,8 @@ async def apply_violation_penalty(
     except asyncio.CancelledError:
         raise
     except Exception as e:
-        from utils import PenaltyOutcomeUnknown
-        if isinstance(e, PenaltyOutcomeUnknown):
+        from utils import PenaltyOutcomeUnknown, PenaltyRejected
+        if isinstance(e, (PenaltyOutcomeUnknown, PenaltyRejected)):
             raise
         logger.error("❌ apply_violation_penalty: %s", e)
         return False, str(e)[:100]
@@ -5586,6 +5586,27 @@ class MessageHandlers:
                         update, context, chat_id, user_id,
                         violation_type, penalty_type, duration_seconds,
                         lang=lang)
+                except Exception as _penalty_rejected:
+                    from utils import PenaltyRejected
+                    if not isinstance(_penalty_rejected, PenaltyRejected):
+                        raise
+                    # Telegram explicitly rejected the request. No remote
+                    # penalty was applied, so release only this worker's claim.
+                    try:
+                        _released = await _finish_penalty_claim(
+                            user_id, chat_id, claim_token=_claim_token,
+                            success=False)
+                        logger.warning(
+                            "MODERATION-PENALTY-REJECTED | chat=%s user=%s "
+                            "violation=%s released=%s reason=%r",
+                            chat_id, user_id, violation_type,
+                            int(bool(_released)), str(_penalty_rejected)[:100])
+                    except Exception:
+                        logger.exception(
+                            "MODERATION-PENALTY-REJECT-RELEASE-FAILED | "
+                            "chat=%s user=%s violation=%s",
+                            chat_id, user_id, violation_type)
+                    return
                 except asyncio.CancelledError:
                     # The Telegram request may have reached Telegram before
                     # cancellation. Keep the claim so another worker cannot

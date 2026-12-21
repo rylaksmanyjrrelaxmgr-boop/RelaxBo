@@ -61,7 +61,8 @@ class ModerationPipelineScenarioTests(unittest.IsolatedAsyncioTestCase):
                              apply_result=(True, "muted"),
                              delete_permission=True, delete_success=True,
                              warning_error=None, strikes=3,
-                             claim_result="claim-token-test"):
+                             claim_result="claim-token-test",
+                             apply_exception=None):
         spawned = []
 
         def capture_task(coro, label=None):
@@ -89,7 +90,10 @@ class ModerationPipelineScenarioTests(unittest.IsolatedAsyncioTestCase):
             patch.object(MessageHandlers, "_send_user_warning",
                          new=AsyncMock(side_effect=warning_error)) as send_warning,
             patch.object(_message_module, "apply_violation_penalty",
-                         new=AsyncMock(return_value=apply_result)) as apply,
+                         new=AsyncMock(
+                             side_effect=apply_exception,
+                             return_value=apply_result,
+                         )) as apply,
             patch.object(_message_module, "_notify_group_log_penalty",
                          new=AsyncMock()),
             patch.object(_message_module, "_spawn_tracked_task",
@@ -168,10 +172,21 @@ class ModerationPipelineScenarioTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_ambiguous_penalty_exception_retains_claim(self):
         result = await self._run_violation(
-            3, apply_result=RuntimeError("network timeout after request")
+            3, apply_exception=RuntimeError("network timeout after request")
         )
         result["apply"].assert_awaited_once()
         result["finish_claim"].assert_not_awaited()
+        result["reset"].assert_not_awaited()
+
+    async def test_definitive_rejection_releases_exact_claim(self):
+        from utils import PenaltyRejected
+        result = await self._run_violation(
+            3, apply_exception=PenaltyRejected("not enough rights")
+        )
+        result["apply"].assert_awaited_once()
+        result["finish_claim"].assert_awaited_once_with(
+            77, -100123, claim_token="claim-token-test", success=False
+        )
         result["reset"].assert_not_awaited()
 
     async def test_anonymous_violation_does_not_increment_or_apply_user_penalty(self):
