@@ -4665,6 +4665,7 @@ async def create_tables_sqlite(conn, logger, TimeUtils):
             last_violation_time TEXT,
             penalty_claimed INTEGER DEFAULT 0,
             penalty_claimed_threshold INTEGER DEFAULT 0,
+            penalty_claim_token VARCHAR(64),
             PRIMARY KEY (user_id, chat_id)
         )
     """)
