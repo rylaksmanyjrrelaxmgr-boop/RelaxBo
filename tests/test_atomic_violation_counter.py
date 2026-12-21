@@ -190,7 +190,7 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
             await self.db.claim_violation_penalty(42, -420, 3)
         )
 
-    async def test_explicit_counter_reset_clears_claim_state(self):
+    async def test_counter_reset_preserves_in_flight_penalty_claim(self):
         for _ in range(3):
             await self.db.increment_violation_count(44, -440)
         self.assertTrue(
@@ -199,8 +199,22 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(
             await self.db.reset_violation_count(44, -440)
         )
+        # A no-penalty path may clear strikes, but must not release another
+        # worker's in-flight claim and permit a duplicate Telegram action.
         self.assertFalse(
             await self.db.claim_violation_penalty(44, -440, 3)
+        )
+        row = self.db._conn.execute(
+            "SELECT violation_count, penalty_claimed, "
+            "penalty_claimed_threshold FROM user_violations "
+            "WHERE user_id = ? AND chat_id = ?",
+            (44, -440),
+        ).fetchone()
+        self.assertEqual(row, (0, 1, 3))
+        self.assertTrue(
+            await self.db.finish_violation_penalty(
+                44, -440, success=True
+            )
         )
         row = self.db._conn.execute(
             "SELECT violation_count, penalty_claimed, "
