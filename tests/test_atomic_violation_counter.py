@@ -240,9 +240,9 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
         self.db._conn.execute(
             "INSERT INTO user_violations "
             "(user_id, chat_id, violation_count, last_violation_time, "
-            "penalty_claimed, penalty_claimed_threshold) "
-            "VALUES (?, ?, ?, ?, 1, 3)",
-            (43, -430, 3, old_time),
+            "penalty_claimed, penalty_claimed_threshold, penalty_claim_token) "
+            "VALUES (?, ?, ?, ?, 1, 3, ?)",
+            (43, -430, 3, old_time, "stale-worker-token"),
         )
         self.db._conn.commit()
         self.assertEqual(
