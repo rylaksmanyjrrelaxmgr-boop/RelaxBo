@@ -252,11 +252,12 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
             await self.db.claim_violation_penalty(43, -430, 3)
         )
         row = self.db._conn.execute(
-            "SELECT penalty_claimed, penalty_claimed_threshold "
-            "FROM user_violations WHERE user_id = ? AND chat_id = ?",
+            "SELECT penalty_claimed, penalty_claimed_threshold, "
+            "penalty_claim_token FROM user_violations "
+            "WHERE user_id = ? AND chat_id = ?",
             (43, -430),
         ).fetchone()
-        self.assertEqual(row, (0, 0))
+        self.assertEqual(row, (0, 0, None))
 
 
 
