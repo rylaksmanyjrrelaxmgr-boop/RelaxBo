@@ -90,6 +90,58 @@ class PenaltyStrategyBehaviorTests(unittest.IsolatedAsyncioTestCase):
                 bot, -100123, 456, "ban", duration=0
             )
 
+    async def test_invalid_penalty_is_a_definitive_rejection(self):
+        bot = _FakeBot()
+        with self.assertRaises(utils.PenaltyRejected):
+            await utils.apply_penalty(
+                bot, -100123, 456, "not-a-penalty", duration=0
+            )
+
+    async def test_bot_target_is_a_definitive_rejection(self):
+        bot = _FakeBot()
+        with self.assertRaises(utils.PenaltyRejected):
+            await utils.apply_penalty(
+                bot, -100123, bot.id, "ban", duration=0
+            )
+        bot.ban_chat_member.assert_not_awaited()
+
+    async def test_developer_target_is_a_definitive_rejection(self):
+        bot = _FakeBot()
+        with patch.object(utils.CONFIG, "is_developer", return_value=True):
+            with self.assertRaises(utils.PenaltyRejected):
+                await utils.apply_penalty(
+                    bot, -100123, 456, "ban", duration=0,
+                    moderator=bot.id,
+                )
+        bot.ban_chat_member.assert_not_awaited()
+
+    async def test_warning_database_error_is_outcome_unknown(self):
+        bot = _FakeBot()
+        with patch.object(
+            utils.DB, "add_user_warning",
+            new=AsyncMock(side_effect=RuntimeError("connection lost")),
+        ):
+            with self.assertRaises(utils.PenaltyOutcomeUnknown):
+                await utils.apply_penalty(
+                    bot, -100123, 456, "warn", duration=0
+                )
+
+    async def test_unban_forbidden_is_a_definitive_rejection(self):
+        bot = _FakeBot()
+        bot.unban_chat_member.side_effect = utils.Forbidden("not enough rights")
+        with self.assertRaises(utils.PenaltyRejected):
+            await utils.apply_penalty(
+                bot, -100123, 456, "unban", duration=0
+            )
+
+    async def test_unban_timeout_is_outcome_unknown(self):
+        bot = _FakeBot()
+        bot.unban_chat_member.side_effect = utils.TimedOut("response timed out")
+        with self.assertRaises(utils.PenaltyOutcomeUnknown):
+            await utils.apply_penalty(
+                bot, -100123, 456, "unban", duration=0
+            )
+
     async def test_ban_timeout_is_reported_as_unknown(self):
         bot = _FakeBot()
         bot.ban_chat_member.side_effect = utils.TimedOut("response timed out")
