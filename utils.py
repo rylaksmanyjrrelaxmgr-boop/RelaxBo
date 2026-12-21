@@ -2991,6 +2991,8 @@ async def apply_penalty(bot, chat_id, user_id, penalty_type,
                     user_id, penalty_type, moderator_id)
                 raise PenaltyRejected(
                     _penalty_t(lang, "cannot_penalize_dev"))
+        except PenaltyRejected:
+            raise
         except Exception as _dev_e:
             logger.debug("apply_penalty dev check: %s", _dev_e)
         try:
@@ -2998,6 +3000,8 @@ async def apply_penalty(bot, chat_id, user_id, penalty_type,
             if bot_id is not None and int(user_id) == int(bot_id):
                 raise PenaltyRejected(
                     _penalty_t(lang, "cannot_penalize_bot"))
+        except PenaltyRejected:
+            raise
         except Exception:
             pass
         strategy = PenaltyFactory.get_strategy(penalty_type)
