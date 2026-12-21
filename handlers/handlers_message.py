@@ -5536,7 +5536,8 @@ class MessageHandlers:
                         "| chat=%s user=%s violation=%s",
                         chat_id, user_id, violation_type)
                     return
-                if not penalty_type:
+                if (not penalty_type
+                        or str(penalty_type).strip().lower() == "none"):
                     try:
                         # No Telegram penalty was applied. Keep the legacy
                         # reset behavior, guarded by the exact counter snapshot.
