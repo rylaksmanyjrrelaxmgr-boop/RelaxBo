@@ -3460,8 +3460,10 @@ async def apply_violation_penalty(
         from utils import PenaltyOutcomeUnknown, PenaltyRejected
         if isinstance(e, (PenaltyOutcomeUnknown, PenaltyRejected)):
             raise
-        logger.error("❌ apply_violation_penalty: %s", e)
-        return False, str(e)[:100]
+        logger.error("❌ apply_violation_penalty: %s", e, exc_info=True)
+        # The wrapper cannot prove that no side effect occurred before failure.
+        raise PenaltyOutcomeUnknown(
+            f"violation penalty outcome unknown: {str(e)[:100]}") from e
 
 
 _BLOCKED_HOST_PATTERNS = (
