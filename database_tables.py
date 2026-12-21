@@ -4666,6 +4666,7 @@ async def create_tables_sqlite(conn, logger, TimeUtils):
             penalty_claimed INTEGER DEFAULT 0,
             penalty_claimed_threshold INTEGER DEFAULT 0,
             penalty_claim_token VARCHAR(64),
+            penalty_claim_token VARCHAR(64),
             PRIMARY KEY (user_id, chat_id)
         )
     """)
@@ -5420,6 +5421,7 @@ async def create_tables_postgres(
             last_violation_time TIMESTAMP,
             penalty_claimed INTEGER DEFAULT 0,
             penalty_claimed_threshold INTEGER DEFAULT 0,
+            penalty_claim_token VARCHAR(64),
             PRIMARY KEY (user_id, chat_id)
         )
     """)
@@ -6170,6 +6172,7 @@ async def create_tables_mysql(conn, logger, TimeUtils):
                 last_violation_time DATETIME,
                 penalty_claimed INTEGER DEFAULT 0,
                 penalty_claimed_threshold INTEGER DEFAULT 0,
+            penalty_claim_token VARCHAR(64),
                 PRIMARY KEY (user_id, chat_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         """)
