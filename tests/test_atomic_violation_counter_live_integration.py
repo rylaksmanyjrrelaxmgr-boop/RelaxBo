@@ -145,6 +145,20 @@ class AtomicViolationCounterPostgresIntegrationTests(
         self.assertEqual(await self.db.increment_violation_count(101, -101), 1)
         self.assertEqual(await self.db.increment_violation_count(101, -101), 2)
         self.assertEqual(await self.db.increment_violation_count(101, -101), 3)
+        self.assertEqual(
+            await self.db.increment_violation_count(
+                101, -101, return_generation=True
+            ),
+            (4, 4),
+        )
+        self.assertTrue(await self.db.reset_violation_count(
+            101, -101, expected_count=4, expected_generation=4
+        ))
+        self.assertEqual(await self.db.increment_violation_count(101, -101), 1)
+        stale_reset = await self.db.reset_violation_count(
+            101, -101, expected_count=4, expected_generation=4
+        )
+        self.assertFalse(stale_reset)
 
         async with self.pool.acquire() as conn:
             await conn.execute(
@@ -225,6 +239,20 @@ class AtomicViolationCounterMySQLIntegrationTests(
         self.assertEqual(await self.db.increment_violation_count(201, -201), 1)
         self.assertEqual(await self.db.increment_violation_count(201, -201), 2)
         self.assertEqual(await self.db.increment_violation_count(201, -201), 3)
+        self.assertEqual(
+            await self.db.increment_violation_count(
+                201, -201, return_generation=True
+            ),
+            (4, 4),
+        )
+        self.assertTrue(await self.db.reset_violation_count(
+            201, -201, expected_count=4, expected_generation=4
+        ))
+        self.assertEqual(await self.db.increment_violation_count(201, -201), 1)
+        stale_reset = await self.db.reset_violation_count(
+            201, -201, expected_count=4, expected_generation=4
+        )
+        self.assertFalse(stale_reset)
 
         async with self.pool.acquire() as conn:
             async with conn.cursor() as cursor:
