@@ -5576,6 +5576,7 @@ class MessageHandlers:
                         violation_count, max_strikes)
                     return
 
+                _claim_token = _claimed
                 _stage_started = time.monotonic()
                 try:
                     _success, _msg = await apply_violation_penalty(
@@ -5585,7 +5586,7 @@ class MessageHandlers:
                 except asyncio.CancelledError:
                     try:
                         await _finish_penalty_claim(
-                            user_id, chat_id, success=False)
+                            user_id, chat_id, claim_token=_claim_token, success=False)
                     except Exception:
                         logger.exception(
                             "MODERATION-PENALTY-CLAIM-RELEASE-FAILED | "
@@ -5629,7 +5630,7 @@ class MessageHandlers:
                 # remain as the next cycle's count.
                 try:
                     _claim_finished = await _finish_penalty_claim(
-                        user_id, chat_id, success=True)
+                        user_id, chat_id, claim_token=_claim_token, success=True)
                     if not _claim_finished:
                         logger.error(
                             "MODERATION-PENALTY-CLAIM-COMPLETE-NOT-APPLIED | "
