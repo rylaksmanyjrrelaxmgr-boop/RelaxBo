@@ -2657,7 +2657,18 @@ class GroupsMixin:
                         "WHEN user_violations.last_violation_time IS NOT NULL "
                         "AND user_violations.last_violation_time < $4 "
                         "THEN 1 ELSE COALESCE(user_violations.violation_count, 0) + 1 "
-                        "END, last_violation_time = EXCLUDED.last_violation_time",
+                        "END,
+                        penalty_claimed = CASE
+                        WHEN user_violations.last_violation_time IS NOT NULL
+                        AND user_violations.last_violation_time < $4
+                        THEN 0 ELSE COALESCE(user_violations.penalty_claimed, 0)
+                        END,
+                        penalty_claimed_threshold = CASE
+                        WHEN user_violations.last_violation_time IS NOT NULL
+                        AND user_violations.last_violation_time < $4
+                        THEN 0 ELSE COALESCE(user_violations.penalty_claimed_threshold, 0)
+                        END,
+                        last_violation_time = EXCLUDED.last_violation_time",
                         user_id, chat_id, now, cutoff,
                     )
                 elif getattr(self, "USE_MYSQL", False):
@@ -2672,7 +2683,18 @@ class GroupsMixin:
                         "WHEN last_violation_time IS NOT NULL "
                         "AND last_violation_time < ? "
                         "THEN 1 ELSE COALESCE(violation_count, 0) + 1 "
-                        "END, last_violation_time = VALUES(last_violation_time)",
+                        "END,
+                        penalty_claimed = CASE
+                        WHEN last_violation_time IS NOT NULL
+                        AND last_violation_time < ?
+                        THEN 0 ELSE COALESCE(penalty_claimed, 0)
+                        END,
+                        penalty_claimed_threshold = CASE
+                        WHEN last_violation_time IS NOT NULL
+                        AND last_violation_time < ?
+                        THEN 0 ELSE COALESCE(penalty_claimed_threshold, 0)
+                        END,
+                        last_violation_time = VALUES(last_violation_time)",
                         user_id, chat_id, now, cutoff,
                     )
                 else:
@@ -2689,7 +2711,18 @@ class GroupsMixin:
                             "WHEN user_violations.last_violation_time IS NOT NULL "
                             "AND user_violations.last_violation_time < ? "
                             "THEN 1 ELSE COALESCE(user_violations.violation_count, 0) + 1 "
-                            "END, last_violation_time = excluded.last_violation_time"
+                            "END,
+                            penalty_claimed = CASE
+                            WHEN user_violations.last_violation_time IS NOT NULL
+                            AND user_violations.last_violation_time < ?
+                            THEN 0 ELSE COALESCE(user_violations.penalty_claimed, 0)
+                            END,
+                            penalty_claimed_threshold = CASE
+                            WHEN user_violations.last_violation_time IS NOT NULL
+                            AND user_violations.last_violation_time < ?
+                            THEN 0 ELSE COALESCE(user_violations.penalty_claimed_threshold, 0)
+                            END,
+                            last_violation_time = excluded.last_violation_time"
                         ),
                         user_id, chat_id, now, cutoff,
                     )
