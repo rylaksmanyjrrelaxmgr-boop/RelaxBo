@@ -54,6 +54,42 @@ class _FakeContext:
 
 
 class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_no_penalty_configuration_uses_guarded_reset(self):
+        reset = AsyncMock(return_value=True)
+        complete = AsyncMock(return_value=True)
+        with (
+            patch.object(_message_module, "_ensure_lang",
+                         new=AsyncMock(return_value="ar")),
+            patch.object(_message_module, "_check_bot_can_delete",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "_safe_delete_message",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "FEATURE_LOG_DELETIONS", False),
+            patch.object(database.DB, "increment_violation_count",
+                         new=AsyncMock(return_value=(1, 1))),
+            patch.object(database.DB, "reset_violation_count", new=reset),
+            patch.object(database.DB, "complete_violation_penalty",
+                         new=complete),
+            patch.object(MessageHandlers, "_resolve_penalty",
+                         new=AsyncMock(return_value=("none", 0))),
+            patch.object(MessageHandlers, "_send_user_warning",
+                         new=AsyncMock()) as send_warning,
+            patch.object(_message_module, "apply_violation_penalty",
+                         new=AsyncMock()) as apply,
+        ):
+            await MessageHandlers._delete_and_warn(
+                _FakeUpdate(), _FakeContext(), -100123, 77,
+                "banned_word", {"violation_strikes": 3},
+            )
+
+        send_warning.assert_awaited_once()
+        reset.assert_awaited_once_with(
+            77, -100123, expected_count=1, expected_generation=1
+        )
+        complete.assert_not_awaited()
+        apply.assert_not_awaited()
+
+
     async def test_db_counter_failure_warns_but_never_applies_penalty(self):
         spawned = []
 
