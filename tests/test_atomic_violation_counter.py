@@ -289,6 +289,48 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
             expected_generation=7, threshold=3,
         ))
 
+    async def test_successful_penalty_consumes_threshold_and_preserves_late_strikes(self):
+        for expected in (1, 2):
+            self.assertEqual(await self.db.increment_violation_count(53, -503), expected)
+        first = await self.db.increment_violation_count(
+            53, -503, return_generation=True
+        )
+        self.assertEqual(first, (3, 3))
+        self.assertTrue(await self.db.claim_violation_penalty(
+            53, -503, expected_count=3, expected_generation=3, threshold=3
+        ))
+
+        # A fourth violation arrives after claim but before the success reset.
+        self.assertEqual(
+            await self.db.increment_violation_count(
+                53, -503, return_generation=True
+            ),
+            (4, 4),
+        )
+        self.assertTrue(await self.db.complete_violation_penalty(
+            53, -503, expected_cycle_id=0, threshold=3
+        ))
+        row = self.db._conn.execute(
+            "SELECT violation_count, counter_version, penalty_cycle_claimed, "
+            "last_violation_time FROM user_violations "
+            "WHERE user_id = ? AND chat_id = ?", (53, -503),
+        ).fetchone()
+        self.assertEqual(row["violation_count"], 1)
+        self.assertEqual(row["counter_version"], 4)
+        self.assertEqual(row["penalty_cycle_claimed"], 0)
+        self.assertIsNotNone(row["last_violation_time"])
+
+        # The preserved strike joins the next cycle; the next two strikes
+        # reach its threshold and can claim a distinct cycle token.
+        self.assertEqual(await self.db.increment_violation_count(53, -503), 2)
+        next_snapshot = await self.db.increment_violation_count(
+            53, -503, return_generation=True
+        )
+        self.assertEqual(next_snapshot, (3, 6))
+        self.assertTrue(await self.db.claim_violation_penalty(
+            53, -503, expected_count=3, expected_generation=6, threshold=3
+        ))
+
     async def test_legacy_counter_with_generation_offset_can_claim(self):
         self.db._conn.execute(
             "INSERT INTO user_violations "
