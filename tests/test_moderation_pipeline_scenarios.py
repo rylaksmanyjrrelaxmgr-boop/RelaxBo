@@ -163,9 +163,15 @@ class ModerationPipelineScenarioTests(unittest.IsolatedAsyncioTestCase):
             3, apply_result=(False, "Telegram rejected restriction")
         )
         result["apply"].assert_awaited_once()
-        result["finish_claim"].assert_awaited_once_with(
-            77, -100123, claim_token="claim-token-test", success=False
+        result["finish_claim"].assert_not_awaited()
+        result["reset"].assert_not_awaited()
+
+    async def test_ambiguous_penalty_exception_retains_claim(self):
+        result = await self._run_violation(
+            3, apply_result=RuntimeError("network timeout after request")
         )
+        result["apply"].assert_awaited_once()
+        result["finish_claim"].assert_not_awaited()
         result["reset"].assert_not_awaited()
 
     async def test_anonymous_violation_does_not_increment_or_apply_user_penalty(self):
