@@ -1,96 +1,95 @@
-"""Regression guard: a failed durable strike counter must never trigger a penalty."""
-import ast
+""""Runtime regression test for moderation counter failures."""
+import sys
+import types
 import unittest
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import database
+
+_handlers_package = types.ModuleType("handlers")
+_handlers_package.__path__ = [
+    str(Path(__file__).resolve().parents[1] / "handlers")
+]
+_previous_handlers_modules = {
+    name: module for name, module in sys.modules.items()
+    if name == "handlers" or name.startswith("handlers.")
+}
+sys.modules["handlers"] = _handlers_package
+try:
+    from handlers.handlers_message import MessageHandlers
+    _message_module = sys.modules["handlers.handlers_message"]
+finally:
+    for name in list(sys.modules):
+        if name == "handlers" or name.startswith("handlers."):
+            if name not in _previous_handlers_modules:
+                sys.modules.pop(name, None)
+    sys.modules.update(_previous_handlers_modules)
 
 
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "handlers" / "handlers_message.py").read_text(encoding="utf-8")
-TREE = ast.parse(SOURCE)
+class _FakeMessage:
+    message_id = 501
+    text = "blocked phrase"
+    caption = None
 
 
-def _find_delete_and_warn():
-    for node in ast.walk(TREE):
-        if isinstance(node, ast.AsyncFunctionDef) and node.name == "_delete_and_warn":
-            return node
-    raise AssertionError("_delete_and_warn was not found")
+class _FakeUser:
+    id = 77
+    first_name = "Test"
+    username = "test_user"
 
 
-class ModerationCounterFailureGuardTests(unittest.TestCase):
-    def test_database_failure_marks_count_unavailable_not_one(self):
-        function = _find_delete_and_warn()
-        assignments = [
-            node for node in ast.walk(function)
-            if isinstance(node, ast.Assign)
-            and any(
-                isinstance(target, ast.Name) and target.id == "violation_count"
-                for target in node.targets
+class _FakeUpdate:
+    effective_message = _FakeMessage()
+    effective_user = _FakeUser()
+
+
+class _FakeBot:
+    id = 900
+
+
+class _FakeContext:
+    bot = _FakeBot()
+
+
+class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_db_counter_failure_warns_but_never_applies_penalty(self):
+        spawned = []
+
+        def capture_task(coro, label=None):
+            spawned.append(coro)
+            return None
+
+        with (
+            patch.object(_message_module, "_ensure_lang",
+                         new=AsyncMock(return_value="ar")),
+            patch.object(_message_module, "_check_bot_can_delete",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "_safe_delete_message",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "FEATURE_LOG_DELETIONS", False),
+            patch.object(database.DB, "increment_violation_count",
+                         new=AsyncMock(side_effect=RuntimeError("db unavailable"))),
+            patch.object(MessageHandlers, "_resolve_penalty",
+                         new=AsyncMock(return_value=("mute", 600))),
+            patch.object(MessageHandlers, "_send_user_warning",
+                         new=AsyncMock()) as send_warning,
+            patch.object(_message_module, "apply_violation_penalty",
+                         new=AsyncMock(return_value=(True, "muted"))) as apply,
+            patch.object(_message_module, "_spawn_tracked_task",
+                         side_effect=capture_task),
+        ):
+            # Threshold=1 makes a fabricated fallback count of 1 dangerous:
+            # the handler would immediately mute if the failure guard regressed.
+            await MessageHandlers._delete_and_warn(
+                _FakeUpdate(), _FakeContext(), -100123, 77,
+                "banned_word", {"violation_strikes": 1},
             )
-        ]
-        self.assertTrue(any(
-            isinstance(node.value, ast.Constant) and node.value.value is None
-            for node in assignments
-        ), "DB failure must mark violation_count as unavailable")
 
-    def test_penalty_branch_returns_before_penalty_when_count_unavailable(self):
-        function = _find_delete_and_warn()
-        penalty_branch = next(
-            node for node in ast.walk(function)
-            if isinstance(node, ast.AsyncFunctionDef)
-            and node.name == "_penalty_branch"
-        )
-        statements = penalty_branch.body
-        guard_index = next(
-            index for index, node in enumerate(statements)
-            if isinstance(node, ast.Try)
-            and any(
-                isinstance(child, ast.If)
-                and isinstance(child.test, ast.Compare)
-                and isinstance(child.test.left, ast.Name)
-                and child.test.left.id == "violation_count"
-                and any(
-                    isinstance(op, ast.Is)
-                    for op in child.test.ops
-                )
-                and any(
-                    isinstance(value, ast.Constant) and value.value is None
-                    for value in child.test.comparators
-                )
-                and any(isinstance(item, ast.Return) for item in child.body)
-                for child in ast.walk(node)
-            )
-        )
-        apply_calls = [
-            node for node in ast.walk(penalty_branch)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "apply_violation_penalty"
-        ]
-        self.assertTrue(apply_calls, "penalty call must remain covered")
-        guard = statements[guard_index]
-        self.assertTrue(
-            any(
-                isinstance(item, ast.Return)
-                for child in ast.walk(guard)
-                if isinstance(child, ast.If)
-                for item in child.body
-            ),
-            "unavailable counter guard must return without applying penalty",
-        )
-
-    def test_warning_branch_still_receives_the_counter_value(self):
-        function = _find_delete_and_warn()
-        warning_calls = [
-            node for node in ast.walk(function)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "_send_user_warning"
-        ]
-        self.assertTrue(warning_calls)
-        self.assertTrue(any(
-            isinstance(arg, ast.Name) and arg.id == "violation_count"
-            for call in warning_calls for arg in call.args
-        ), "warning branch must still receive count/None and continue")
+        send_warning.assert_awaited_once()
+        self.assertIsNone(send_warning.await_args.args[-1])
+        apply.assert_not_awaited()
+        self.assertEqual(spawned, [])
 
 
 if __name__ == "__main__":
