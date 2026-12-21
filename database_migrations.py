@@ -307,6 +307,7 @@ _MIGRATIONS_TYPES: Dict[str, List[Tuple[str, str]]] = {
     "user_violations": [
         ("penalty_claimed", "INTEGER DEFAULT 0"),
         ("penalty_claimed_threshold", "INTEGER DEFAULT 0"),
+        ("penalty_claim_token", "VARCHAR(64)"),
     ],
     "users": [
         ("active_channel", "INTEGER DEFAULT NULL")
