@@ -2733,6 +2733,46 @@ class GroupsMixin:
                 )
                 return count, int(generation or 0)
 
+    async def claim_violation_penalty(
+        self, user_id: int, chat_id: int, expected_count: int,
+        expected_generation: int, threshold: int
+    ) -> bool:
+        """Atomically claim the current strike cycle for one auto-penalty.
+
+        The cycle token is counter_version - violation_count. Both values are
+        checked against the exact increment snapshot, so a delayed handler
+        cannot claim a newer cycle. Exactly one concurrent UPDATE can change
+        penalty_cycle_claimed to this cycle token.
+        """
+        try:
+            count = int(expected_count)
+            generation = int(expected_generation)
+            limit = int(threshold)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if (isinstance(expected_count, bool)
+                or isinstance(expected_generation, bool)
+                or isinstance(threshold, bool)
+                or count < 1 or generation < count or limit < 1
+                or count < limit):
+            return False
+
+        cycle_id = generation - count
+        query = (
+            "UPDATE user_violations SET penalty_cycle_claimed = ? "
+            "WHERE user_id = ? AND chat_id = ? "
+            "AND COALESCE(violation_count, 0) = ? "
+            "AND COALESCE(counter_version, 0) = ? "
+            "AND COALESCE(violation_count, 0) >= ? "
+            "AND (penalty_cycle_claimed IS NULL "
+            "OR penalty_cycle_claimed <> ?)"
+        )
+        affected = await self.execute(
+            self._prepare_query(query),
+            (cycle_id, user_id, chat_id, count, generation, limit, cycle_id),
+        )
+        return affected == 1
+
     async def reset_violation_count(
         self, user_id: int, chat_id: int,
         expected_count=None, expected_generation=None
