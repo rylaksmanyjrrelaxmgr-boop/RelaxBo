@@ -2796,10 +2796,12 @@ class GroupsMixin:
 
         query = (
             "UPDATE user_violations SET "
-            "violation_count = COALESCE(violation_count, 0) - ?, "
+            # MySQL evaluates single-table assignments left-to-right. Update
+            # the timestamp first so its CASE sees the pre-consumption count.
             "last_violation_time = CASE "
             "WHEN COALESCE(violation_count, 0) - ? <= 0 THEN NULL "
-            "ELSE last_violation_time END "
+            "ELSE last_violation_time END, "
+            "violation_count = COALESCE(violation_count, 0) - ? "
             "WHERE user_id = ? AND chat_id = ? "
             "AND COALESCE(violation_count, 0) >= ? "
             "AND COALESCE(counter_version, 0) - COALESCE(violation_count, 0) = ? "
