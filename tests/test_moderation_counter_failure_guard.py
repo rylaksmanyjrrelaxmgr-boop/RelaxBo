@@ -178,6 +178,8 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_concurrent_handlers_apply_only_one_penalty_per_cycle(self):
         spawned = []
         claim_lock = asyncio.Lock()
+        both_claims_arrived = asyncio.Event()
+        claim_arrivals = 0
         cycle_claimed = False
 
         def capture_task(coro, label=None):
@@ -185,7 +187,11 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
             return None
 
         async def atomic_claim(*args, **kwargs):
-            nonlocal cycle_claimed
+            nonlocal claim_arrivals, cycle_claimed
+            claim_arrivals += 1
+            if claim_arrivals == 2:
+                both_claims_arrived.set()
+            await both_claims_arrived.wait()
             async with claim_lock:
                 if cycle_claimed:
                     return False
@@ -226,6 +232,8 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(claim.await_count, 2)
         self.assertEqual(apply.await_count, 1)
         self.assertEqual(len(spawned), 1)
+        for coro in spawned:
+            coro.close()
 
 
     async def test_claim_database_failure_skips_automatic_penalty(self):
