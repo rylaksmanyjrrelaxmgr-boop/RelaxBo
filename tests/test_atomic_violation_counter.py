@@ -33,6 +33,7 @@ class _SQLiteCounterDB(GroupsMixin):
                 last_violation_time TEXT,
                 penalty_claimed INTEGER DEFAULT 0,
                 penalty_claimed_threshold INTEGER DEFAULT 0,
+                penalty_claim_token VARCHAR(64),
                 PRIMARY KEY (user_id, chat_id)
             )
             """
@@ -144,7 +145,8 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
                 client.claim_violation_penalty(40, -400, 3)
                 for client in clients
             ])
-            self.assertEqual(sorted(claims), [False, True])
+            self.assertEqual(sum(bool(token) for token in claims), 1)
+            self.assertEqual(len({token for token in claims if token}), 1)
         finally:
             for client in clients:
                 client.close()
@@ -152,9 +154,8 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
     async def test_successful_claim_consumes_only_claimed_strikes(self):
         for _ in range(3):
             await self.db.increment_violation_count(41, -410)
-        self.assertTrue(
-            await self.db.claim_violation_penalty(41, -410, 3)
-        )
+        claim_token = await self.db.claim_violation_penalty(41, -410, 3)
+        self.assertTrue(claim_token)
         # A fourth strike arrives while the third-strike penalty is applying.
         self.assertEqual(
             await self.db.increment_violation_count(41, -410), 4
@@ -164,7 +165,7 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(
             await self.db.finish_violation_penalty(
-                41, -410, success=True
+                41, -410, claim_token=claim_token, success=True
             )
         )
         stored = self.db._conn.execute(
@@ -178,24 +179,33 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
     async def test_failed_claim_can_be_retried_without_losing_strikes(self):
         for _ in range(3):
             await self.db.increment_violation_count(42, -420)
-        self.assertTrue(
-            await self.db.claim_violation_penalty(42, -420, 3)
-        )
+        first_token = await self.db.claim_violation_penalty(42, -420, 3)
+        self.assertTrue(first_token)
         self.assertTrue(
             await self.db.finish_violation_penalty(
-                42, -420, success=False
+                42, -420, claim_token=first_token, success=False
+            )
+        )
+        second_token = await self.db.claim_violation_penalty(42, -420, 3)
+        self.assertTrue(second_token)
+        self.assertNotEqual(first_token, second_token)
+        # A delayed worker cannot finish a newer worker's claim.
+        self.assertFalse(
+            await self.db.finish_violation_penalty(
+                42, -420, claim_token=first_token, success=False
             )
         )
         self.assertTrue(
-            await self.db.claim_violation_penalty(42, -420, 3)
+            await self.db.finish_violation_penalty(
+                42, -420, claim_token=second_token, success=True
+            )
         )
 
     async def test_counter_reset_preserves_in_flight_penalty_claim(self):
         for _ in range(3):
             await self.db.increment_violation_count(44, -440)
-        self.assertTrue(
-            await self.db.claim_violation_penalty(44, -440, 3)
-        )
+        claim_token = await self.db.claim_violation_penalty(44, -440, 3)
+        self.assertTrue(claim_token)
         self.assertTrue(
             await self.db.reset_violation_count(44, -440)
         )
@@ -206,14 +216,15 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
         )
         row = self.db._conn.execute(
             "SELECT violation_count, penalty_claimed, "
-            "penalty_claimed_threshold FROM user_violations "
+            "penalty_claimed_threshold, penalty_claim_token FROM user_violations "
             "WHERE user_id = ? AND chat_id = ?",
             (44, -440),
         ).fetchone()
-        self.assertEqual(row, (0, 1, 3))
+        self.assertEqual(row[:3], (0, 1, 3))
+        self.assertEqual(row[3], claim_token)
         self.assertTrue(
             await self.db.finish_violation_penalty(
-                44, -440, success=True
+                44, -440, claim_token=claim_token, success=True
             )
         )
         row = self.db._conn.execute(
@@ -222,7 +233,7 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
             "WHERE user_id = ? AND chat_id = ?",
             (44, -440),
         ).fetchone()
-        self.assertEqual(row, (0, 0, 0))
+        self.assertEqual(row, (0, 0, 0, None))
 
     async def test_24_hour_reset_clears_stale_claim(self):
         old_time = datetime.now(timezone.utc) - timedelta(hours=25)
