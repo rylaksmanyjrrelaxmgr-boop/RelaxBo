@@ -5555,6 +5555,35 @@ class MessageHandlers:
                 max_strikes = max(1, max_strikes)
                 if violation_count < max_strikes:
                     return
+                if violation_generation is None:
+                    logger.warning(
+                        "MODERATION-PENALTY-SKIPPED-GENERATION-UNAVAILABLE "
+                        "| chat=%s user=%s violation=%s",
+                        chat_id, user_id, violation_type)
+                    return
+                _stage_started = time.monotonic()
+                try:
+                    claimed = await DB.claim_violation_penalty(
+                        user_id, chat_id,
+                        expected_count=violation_count,
+                        expected_generation=violation_generation,
+                        threshold=max_strikes)
+                except Exception as _claim_error:
+                    logger.error(
+                        "MODERATION-PENALTY-CLAIM-FAILED "
+                        "| chat=%s user=%s violation=%s error=%s",
+                        chat_id, user_id, violation_type, _claim_error)
+                    return
+                _log_moderation_stage(
+                    "penalty_claim_db", _stage_started,
+                    chat_id, violation_type)
+                if not claimed:
+                    logger.info(
+                        "MODERATION-PENALTY-CLAIM-SKIPPED "
+                        "| chat=%s user=%s violation=%s count=%s generation=%s",
+                        chat_id, user_id, violation_type,
+                        violation_count, violation_generation)
+                    return
                 _stage_started = time.monotonic()
                 _success, _msg = await apply_violation_penalty(
                     update, context, chat_id, user_id,
