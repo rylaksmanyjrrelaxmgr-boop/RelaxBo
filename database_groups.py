@@ -2753,7 +2753,7 @@ class GroupsMixin:
         if (isinstance(expected_count, bool)
                 or isinstance(expected_generation, bool)
                 or isinstance(threshold, bool)
-                or count < 1 or generation < count or limit < 1
+                or count < 1 or generation < 0 or limit < 1
                 or count < limit):
             return False
 
