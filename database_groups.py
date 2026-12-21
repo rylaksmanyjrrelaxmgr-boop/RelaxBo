@@ -2768,14 +2768,14 @@ class GroupsMixin:
         if success:
             query = (
                 "UPDATE user_violations SET "
-                "violation_count = CASE "
-                "WHEN COALESCE(violation_count, 0) > "
-                "COALESCE(penalty_claimed_threshold, 0) "
-                "THEN violation_count - penalty_claimed_threshold ELSE 0 END, "
                 "last_violation_time = CASE "
                 "WHEN COALESCE(violation_count, 0) > "
                 "COALESCE(penalty_claimed_threshold, 0) "
                 "THEN last_violation_time ELSE NULL END, "
+                "violation_count = CASE "
+                "WHEN COALESCE(violation_count, 0) > "
+                "COALESCE(penalty_claimed_threshold, 0) "
+                "THEN violation_count - penalty_claimed_threshold ELSE 0 END, "
                 "penalty_claimed = 0, penalty_claimed_threshold = 0 "
                 "WHERE user_id = ? AND chat_id = ? "
                 "AND COALESCE(penalty_claimed, 0) = 1"
