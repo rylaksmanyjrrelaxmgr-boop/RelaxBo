@@ -82,6 +82,22 @@ class PenaltyStrategyBehaviorTests(unittest.IsolatedAsyncioTestCase):
         bot.ban_chat_member.assert_awaited_once_with(-100123, 456)
         bot.unban_chat_member.assert_not_awaited()
 
+    async def test_apply_penalty_propagates_definitive_rejection(self):
+        bot = _FakeBot()
+        bot.ban_chat_member.side_effect = utils.BadRequest("not enough rights")
+        with self.assertRaises(utils.PenaltyRejected):
+            await utils.apply_penalty(
+                bot, -100123, 456, "ban", duration=0
+            )
+
+    async def test_apply_penalty_propagates_ambiguous_outcome(self):
+        bot = _FakeBot()
+        bot.ban_chat_member.side_effect = RuntimeError("network timeout")
+        with self.assertRaises(utils.PenaltyOutcomeUnknown):
+            await utils.apply_penalty(
+                bot, -100123, 456, "ban", duration=0
+            )
+
     async def test_definitive_telegram_rejection_is_distinguished(self):
         bot = _FakeBot()
         bot.ban_chat_member.side_effect = utils.BadRequest("not enough rights")
