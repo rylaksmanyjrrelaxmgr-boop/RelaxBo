@@ -56,6 +56,7 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
             ],
             "user_violations": [
                 ("counter_version", "BIGINT DEFAULT 0"),
+                ("penalty_cycle_claimed", "BIGINT DEFAULT NULL"),
             ],
         }
 
@@ -188,6 +189,11 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(
             await self.db._column_exists(
                 self.conn, "user_violations", "counter_version"
+            )
+        )
+        self.assertTrue(
+            await self.db._column_exists(
+                self.conn, "user_violations", "penalty_cycle_claimed"
             )
         )
         # Re-running the additive migration must remain idempotent.
