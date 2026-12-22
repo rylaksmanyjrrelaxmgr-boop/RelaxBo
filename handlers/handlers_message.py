@@ -3453,7 +3453,7 @@ async def apply_violation_penalty(
             f"violation: {violation_type}",
             moderator=context.bot.id,
             username=username, first_name=first_name, chat_name=chat_name,
-            lang=lang)
+            lang=lang, raise_on_outcome=True)
     except asyncio.CancelledError:
         raise
     except Exception as e:
