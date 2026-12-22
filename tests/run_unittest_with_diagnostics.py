@@ -121,5 +121,7 @@ aiosqlite.core.Connection.close = _tracked_close
 # Preserve unittest's standard CLI, e.g. "discover -s tests -v".
 # exit=False lets us print connection ownership BEFORE Python waits for
 # non-daemon aiosqlite worker threads during interpreter shutdown.
-main(module=None, exit=False)
+result = main(module=None, exit=False)
 _report_open_aiosqlite()
+if not result.result.wasSuccessful():
+    raise SystemExit(1)
