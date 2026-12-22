@@ -69,6 +69,20 @@ class PenaltyStrategyBehaviorTests(unittest.IsolatedAsyncioTestCase):
         bot.ban_chat_member.assert_awaited_once_with(-100123, 456)
         bot.unban_chat_member.assert_awaited_once_with(-100123, 456)
 
+
+    async def test_kick_reports_failure_when_unban_fails_after_successful_ban(self):
+        bot = _FakeBot()
+        bot.unban_chat_member.side_effect = RuntimeError("Telegram unavailable")
+
+        ok, message = await utils.KickPenalty().apply(
+            bot, -100123, 456, duration=0
+        )
+
+        self.assertFalse(ok)
+        self.assertIn("Telegram unavailable", message)
+        bot.ban_chat_member.assert_awaited_once_with(-100123, 456)
+        bot.unban_chat_member.assert_awaited_once_with(-100123, 456)
+
     async def test_warn_records_warning_without_telegram_restriction(self):
         bot = _FakeBot()
         with patch.object(utils.DB, "add_user_warning", new=AsyncMock(return_value=2)) as add_warning:
