@@ -109,6 +109,20 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
         self.db.close()
         self.temp_dir.cleanup()
 
+    async def test_increment_awaits_async_penalty_lock_provider(self):
+        calls = []
+
+        async def get_penalty_lock(user_id, chat_id):
+            calls.append((user_id, chat_id))
+            return asyncio.Lock()
+
+        self.db._get_penalty_lock = get_penalty_lock
+        result = await self.db.increment_violation_count(
+            77, -777, return_generation=True
+        )
+        self.assertEqual(result, (1, 1))
+        self.assertEqual(calls, [(77, -777)])
+
     async def test_counter_advances_one_two_three(self):
         self.assertEqual(
             [await self.db.increment_violation_count(10, -100)],
