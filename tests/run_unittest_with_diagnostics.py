@@ -81,8 +81,42 @@ def _report_open_aiosqlite():
             flush=True,
         )
         print(item["created_at"], flush=True)
+    reported = set()
+    for record in _thread_start_records.values():
+        thread = record["thread"]
+        if thread.is_alive():
+            reported.add(id(thread))
+            print(
+                "AIOSQLITE-WORKER-ALIVE "
+                f"thread={thread.name} ident={thread.ident} "
+                f"target={record['target']}",
+                flush=True,
+            )
+            print(record["created_at"], flush=True)
 
 
+# Capture the thread creation site independently of Connection tracking.
+# This also catches aiosqlite worker threads created through an imported alias
+# or before the Connection constructor hook observes the object.
+_thread_start_records = {}
+_original_thread_start = threading.Thread.start
+
+
+def _tracked_thread_start(thread, *args, **kwargs):
+    target = getattr(thread, "_target", None)
+    owner = getattr(target, "__self__", None)
+    if (getattr(target, "__name__", None) == "run"
+            and owner is not None
+            and owner.__class__.__module__.startswith("aiosqlite")):
+        _thread_start_records[id(thread)] = {
+            "thread": thread,
+            "target": repr(target),
+            "created_at": "".join(traceback.format_stack(limit=20)),
+        }
+    return _original_thread_start(thread, *args, **kwargs)
+
+
+threading.Thread.start = _tracked_thread_start
 aiosqlite.core.Connection.__init__ = _tracked_connection_init
 aiosqlite.core.Connection.close = _tracked_close
 # Preserve unittest's standard CLI, e.g. "discover -s tests -v".
