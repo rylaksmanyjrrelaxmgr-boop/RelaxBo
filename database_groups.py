@@ -2648,6 +2648,11 @@ class GroupsMixin:
             get_plock = getattr(self, "_get_penalty_lock", None)
             if callable(get_plock):
                 lock = get_plock(user_id, chat_id)
+                # Database._get_penalty_lock is async because it protects
+                # the bounded lock registry with its own asyncio.Lock.
+                # Await it before using the returned per-user lock.
+                if asyncio.iscoroutine(lock):
+                    lock = await lock
         except Exception as e:
             logger.debug(f"_get_penalty_lock fallback: {e}")
 
