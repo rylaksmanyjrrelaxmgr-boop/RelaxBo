@@ -24,17 +24,18 @@ import traceback
 import aiosqlite
 
 _open_aiosqlite = {}
-_original_connect = aiosqlite.connect
+_original_connection_init = aiosqlite.core.Connection.__init__
 _original_close = aiosqlite.core.Connection.close
 
 
-def _tracked_connect(*args, **kwargs):
-    connection = _original_connect(*args, **kwargs)
-    _open_aiosqlite[id(connection)] = {
-        "connection": connection,
-        "created_at": "".join(traceback.format_stack(limit=12)),
+def _tracked_connection_init(self, *args, **kwargs):
+    # Track at the constructor, not only aiosqlite.connect(): code may retain
+    # an earlier imported factory or construct Connection objects directly.
+    _original_connection_init(self, *args, **kwargs)
+    _open_aiosqlite[id(self)] = {
+        "connection": self,
+        "created_at": "".join(traceback.format_stack(limit=16)),
     }
-    return connection
 
 
 async def _tracked_close(connection):
@@ -82,7 +83,7 @@ def _report_open_aiosqlite():
         print(item["created_at"], flush=True)
 
 
-aiosqlite.connect = _tracked_connect
+aiosqlite.core.Connection.__init__ = _tracked_connection_init
 aiosqlite.core.Connection.close = _tracked_close
 # Preserve unittest's standard CLI, e.g. "discover -s tests -v".
 # exit=False lets us print connection ownership BEFORE Python waits for
