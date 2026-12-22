@@ -103,14 +103,13 @@ _original_thread_start = threading.Thread.start
 
 
 def _tracked_thread_start(thread, *args, **kwargs):
-    target = getattr(thread, "_target", None)
-    owner = getattr(target, "__self__", None)
-    if (getattr(target, "__name__", None) == "run"
-            and owner is not None
-            and owner.__class__.__module__.startswith("aiosqlite")):
+    # aiosqlite.Connection subclasses threading.Thread and overrides run();
+    # Thread.__init__ therefore stores no _target for these workers. Detect
+    # the worker by its concrete class instead of inspecting _target/__self__.
+    if thread.__class__.__module__.startswith("aiosqlite"):
         _thread_start_records[id(thread)] = {
             "thread": thread,
-            "target": repr(target),
+            "target": f"{thread.__class__.__module__}.{thread.__class__.__name__}.run",
             "created_at": "".join(traceback.format_stack(limit=20)),
         }
     return _original_thread_start(thread, *args, **kwargs)
