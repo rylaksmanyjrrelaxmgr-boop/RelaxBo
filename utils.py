@@ -2975,12 +2975,14 @@ def _format_duration(seconds, lang: str = "ar") -> str:
 async def apply_penalty(bot, chat_id, user_id, penalty_type,
                         duration=0, reason="", *, moderator=None,
                         username="", first_name="", chat_name="",
-                        lang="ar"):
+                        lang="ar", raise_on_outcome=False):
     try:
         if penalty_type not in (
             "ban", "mute", "kick", "restrict", "warn", "unban"):
-            return False, _penalty_t(
-                lang, "unknown_penalty", ptype=penalty_type)
+            message = _penalty_t(lang, "unknown_penalty", ptype=penalty_type)
+            if raise_on_outcome:
+                raise PenaltyRejected(message)
+            return False, message
         try:
             moderator_id = moderator or getattr(bot, "id", 0) or 0
             is_dev_target = CONFIG.is_developer(user_id)
@@ -2989,24 +2991,40 @@ async def apply_penalty(bot, chat_id, user_id, penalty_type,
                 logger.warning(
                     "👑 رفض معاقبة المطور %s بـ %s (moderator=%s)",
                     user_id, penalty_type, moderator_id)
-                return False, _penalty_t(lang, "cannot_penalize_dev")
+                message = _penalty_t(lang, "cannot_penalize_dev")
+                if raise_on_outcome:
+                    raise PenaltyRejected(message)
+                return False, message
         except Exception as _dev_e:
             logger.debug("apply_penalty dev check: %s", _dev_e)
         try:
             bot_id = getattr(bot, "id", None)
             if bot_id is not None and int(user_id) == int(bot_id):
-                return False, _penalty_t(lang, "cannot_penalize_bot")
+                message = _penalty_t(lang, "cannot_penalize_bot")
+                if raise_on_outcome:
+                    raise PenaltyRejected(message)
+                return False, message
         except Exception:
             pass
         strategy = PenaltyFactory.get_strategy(penalty_type)
         if strategy is None:
-            return False, _penalty_t(
-                lang, "unknown_penalty", ptype=penalty_type)
+            message = _penalty_t(lang, "unknown_penalty", ptype=penalty_type)
+            if raise_on_outcome:
+                raise PenaltyRejected(message)
+            return False, message
         try:
             ok, result_msg = await strategy.apply(
                 bot, chat_id, user_id, duration=duration)
         except asyncio.CancelledError:
             raise
+        except (PenaltyOutcomeUnknown, PenaltyRejected) as e:
+            if raise_on_outcome:
+                raise
+            logger.warning(
+                "apply_penalty strategy | %s chat=%s user=%s: %s",
+                penalty_type, chat_id, user_id, e)
+            ok = False
+            result_msg = str(e)[:100]
         except Exception as e:
             logger.warning(
                 "apply_penalty strategy | %s chat=%s user=%s: %s",
@@ -3041,6 +3059,8 @@ async def apply_penalty(bot, chat_id, user_id, penalty_type,
                 msg = f"{msg} — {result_msg[:80]}"
         return ok, msg
     except asyncio.CancelledError:
+        raise
+    except (PenaltyOutcomeUnknown, PenaltyRejected):
         raise
     except Exception as e:
         logger.error(
