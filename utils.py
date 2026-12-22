@@ -2737,24 +2737,37 @@ class PenaltyStrategy(ABC):
         pass
 
 
+class PenaltyRejected(Exception):
+    """Telegram definitively rejected the penalty request; safe to release claim."""
+
+
+class PenaltyOutcomeUnknown(Exception):
+    """The remote penalty may have been applied; do not retry blindly."""
+
+
 class BanPenalty(PenaltyStrategy):
     async def apply(self, bot, chat_id, user_id, **kwargs):
         if user_id == bot.id:
-            return False, "لا يمكن حظر البوت"
+            raise PenaltyRejected("cannot ban the bot")
         duration = kwargs.get('duration', 0)
         until_date = (TimeUtils.utc_now() + timedelta(seconds=duration)
                       if duration > 0 else None)
         try:
             await bot.ban_chat_member(chat_id, user_id, until_date=until_date)
             return True, "✅ تم الحظر"
+        except (BadRequest, Forbidden, RetryAfter, ChatMigrated) as e:
+            raise PenaltyRejected(str(e)[:100]) from e
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
-            return False, str(e)[:100]
+            raise PenaltyOutcomeUnknown(
+                f"ban outcome unknown: {str(e)[:100]}") from e
 
 
 class MutePenalty(PenaltyStrategy):
     async def apply(self, bot, chat_id, user_id, **kwargs):
         if user_id == bot.id:
-            return False, "لا يمكن كتم البوت"
+            raise PenaltyRejected("cannot mute the bot")
         duration = kwargs.get('duration', 60)
         until_date = (TimeUtils.utc_now() + timedelta(seconds=duration)
                       if duration > 0 else None)
@@ -2770,37 +2783,59 @@ class MutePenalty(PenaltyStrategy):
             await bot.restrict_chat_member(
                 chat_id, user_id, permissions, until_date=until_date)
             return True, "✅ تم الكتم"
+        except (BadRequest, Forbidden, RetryAfter, ChatMigrated) as e:
+            raise PenaltyRejected(str(e)[:100]) from e
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
-            return False, str(e)[:100]
+            raise PenaltyOutcomeUnknown(
+                f"mute outcome unknown: {str(e)[:100]}") from e
 
 
 class KickPenalty(PenaltyStrategy):
     async def apply(self, bot, chat_id, user_id, **kwargs):
         if user_id == bot.id:
-            return False, "لا يمكن طرد البوت"
+            raise PenaltyRejected("cannot kick the bot")
         try:
             await bot.ban_chat_member(chat_id, user_id)
+        except (BadRequest, Forbidden, RetryAfter, ChatMigrated) as e:
+            raise PenaltyRejected(str(e)[:100]) from e
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            raise PenaltyOutcomeUnknown(
+                f"kick ban outcome unknown: {str(e)[:100]}") from e
+        # The ban is confirmed. Any unban failure leaves a partial operation:
+        # the member may still be banned, even if Telegram rejected the unban.
+        try:
             await bot.unban_chat_member(chat_id, user_id)
             return True, "✅ تم الطرد"
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
-            return False, str(e)[:100]
+            raise PenaltyOutcomeUnknown(
+                f"kick partially applied; unban failed: {str(e)[:100]}") from e
 
 
 class WarnPenalty(PenaltyStrategy):
     async def apply(self, bot, chat_id, user_id, **kwargs):
         if user_id == bot.id:
-            return False, "لا يمكن تحذير البوت"
+            raise PenaltyRejected("cannot warn the bot")
         try:
             w = await DB.add_user_warning(user_id, chat_id)
             return True, f"⚠️ تحذير {w}"
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
-            return False, str(e)[:100]
+            # A DB connection can fail after the warning was committed.
+            raise PenaltyOutcomeUnknown(
+                f"warning outcome unknown: {str(e)[:100]}") from e
 
 
 class RestrictPenalty(PenaltyStrategy):
     async def apply(self, bot, chat_id, user_id, **kwargs):
         if user_id == bot.id:
-            return False, "لا يمكن تقييد البوت"
+            raise PenaltyRejected("cannot restrict the bot")
         duration = kwargs.get('duration', 0)
         until_date = (TimeUtils.utc_now() + timedelta(seconds=duration)
                       if duration > 0 else None)
@@ -2816,8 +2851,13 @@ class RestrictPenalty(PenaltyStrategy):
             await bot.restrict_chat_member(
                 chat_id, user_id, permissions, until_date=until_date)
             return True, "✅ تم التقييد"
+        except (BadRequest, Forbidden, RetryAfter, ChatMigrated) as e:
+            raise PenaltyRejected(str(e)[:100]) from e
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
-            return False, str(e)[:100]
+            raise PenaltyOutcomeUnknown(
+                f"restrict outcome unknown: {str(e)[:100]}") from e
 
 
 class UnbanPenalty(PenaltyStrategy):
@@ -2825,8 +2865,13 @@ class UnbanPenalty(PenaltyStrategy):
         try:
             await bot.unban_chat_member(chat_id, user_id)
             return True, "✅ تم إلغاء الحظر"
+        except (BadRequest, Forbidden, RetryAfter, ChatMigrated) as e:
+            raise PenaltyRejected(str(e)[:100]) from e
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
-            return False, str(e)[:100]
+            raise PenaltyOutcomeUnknown(
+                f"unban outcome unknown: {str(e)[:100]}") from e
 
 
 class PenaltyFactory:
