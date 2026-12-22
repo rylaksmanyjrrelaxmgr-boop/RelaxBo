@@ -96,7 +96,8 @@ class PenaltyStrategyBehaviorTests(unittest.IsolatedAsyncioTestCase):
         bot.ban_chat_member.side_effect = RuntimeError("network timeout")
         with self.assertRaises(utils.PenaltyOutcomeUnknown):
             await utils.apply_penalty(
-                bot, -100123, 456, "ban", duration=0
+                bot, -100123, 456, "ban", duration=0,
+                raise_on_outcome=True,
             )
 
     async def test_manual_apply_penalty_preserves_false_result_contract(self):
