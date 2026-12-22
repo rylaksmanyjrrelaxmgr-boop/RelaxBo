@@ -2772,6 +2772,33 @@ class GroupsMixin:
         )
         return affected == 1
 
+    async def release_violation_penalty(
+        self, user_id: int, chat_id: int, expected_cycle_id: int
+    ) -> bool:
+        """Release a claim only after a definitive remote rejection.
+
+        The cycle predicate prevents a stale handler from releasing a newer
+        penalty claim for the same user and chat.
+        """
+        try:
+            cycle_id = int(expected_cycle_id)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if isinstance(expected_cycle_id, bool):
+            return False
+        query = (
+            "UPDATE user_violations SET penalty_cycle_claimed = NULL "
+            "WHERE user_id = ? AND chat_id = ? "
+            "AND COALESCE(counter_version, 0) - "
+            "COALESCE(violation_count, 0) = ? "
+            "AND penalty_cycle_claimed = ?"
+        )
+        affected = await self.execute(
+            self._prepare_query(query),
+            (user_id, chat_id, cycle_id, cycle_id),
+        )
+        return affected > 0
+
     async def complete_violation_penalty(
         self, user_id: int, chat_id: int,
         expected_cycle_id: int, threshold: int
