@@ -64,6 +64,8 @@ jobs:
         run: |
           python3 fix_pool_headroom_v9738.py
           python3 fix_trial_20days_v9740.py
+      - name: Isolate SQLite migration test lifecycle
+        run: timeout --signal=TERM --kill-after=5s 60s python -m unittest discover -s tests -p "test_sqlite_violation_counter_migration.py" -v
       - name: Test trial migration against SQLite
         run: timeout --signal=TERM --kill-after=5s 180s python tests/run_unittest_with_diagnostics.py discover -s tests -v
       - name: Test live MySQL payment schema migration
