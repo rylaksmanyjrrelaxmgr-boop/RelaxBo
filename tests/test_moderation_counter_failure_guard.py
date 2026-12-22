@@ -336,7 +336,8 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(send_warning.await_count, 2)
         self.assertEqual(claim.await_count, 2)
         self.assertEqual(apply.await_count, 1)
-        complete.assert_awaited_once_with(
+        self.assertEqual(complete.await_count, 3)
+        complete.assert_awaited_with(
             77, -100123, expected_cycle_id=0, threshold=3
         )
 
@@ -457,7 +458,7 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
                          new=complete),
             patch.object(MessageHandlers, "_resolve_penalty",
                          new=AsyncMock(return_value=("mute", 600))),
-            patch.object(_message_module, "_send_user_warning",
+            patch.object(MessageHandlers, "_send_user_warning",
                          new=AsyncMock()),
             patch.object(_message_module, "apply_violation_penalty",
                          new=apply),
