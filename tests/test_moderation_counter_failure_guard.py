@@ -54,6 +54,16 @@ class _FakeContext:
 
 
 class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        # These tests exercise moderation/counter behavior, not asynchronous
+        # group-log delivery. Keep the real dispatcher from opening SQLite
+        # connections in detached tasks that outlive the isolated event loop.
+        self._dispatch_log_patch = patch.object(
+            _message_module, "_dispatch_log", new=AsyncMock()
+        )
+        self._dispatch_log_patch.start()
+        self.addCleanup(self._dispatch_log_patch.stop)
+
     async def test_no_penalty_configuration_uses_guarded_reset(self):
         reset = AsyncMock(return_value=True)
         complete = AsyncMock(return_value=True)
