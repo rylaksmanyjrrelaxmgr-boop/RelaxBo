@@ -122,6 +122,17 @@ class PenaltyStrategyBehaviorTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ok)
         self.assertIn("network timeout", message)
 
+    async def test_developer_protection_rejection_propagates_for_automatic_penalty(self):
+        bot = _FakeBot()
+        with patch.object(utils.CONFIG, "is_developer", return_value=True):
+            with self.assertRaises(utils.PenaltyRejected):
+                await utils.apply_penalty(
+                    bot, -100123, 456, "ban", duration=0,
+                    moderator=123, raise_on_outcome=True,
+                )
+
+        bot.ban_chat_member.assert_not_awaited()
+
     async def test_definitive_telegram_rejection_is_distinguished(self):
         bot = _FakeBot()
         bot.ban_chat_member.side_effect = utils.BadRequest("not enough rights")
