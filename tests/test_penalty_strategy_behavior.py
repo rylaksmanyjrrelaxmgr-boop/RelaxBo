@@ -124,7 +124,7 @@ class PenaltyStrategyBehaviorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_developer_protection_rejection_propagates_for_automatic_penalty(self):
         bot = _FakeBot()
-        with patch.object(utils.CONFIG, "is_developer", return_value=True):
+        with patch.object(type(utils.CONFIG), "is_developer", return_value=True):
             with self.assertRaises(utils.PenaltyRejected):
                 await utils.apply_penalty(
                     bot, -100123, 456, "ban", duration=0,
