@@ -104,9 +104,10 @@ class PenaltyStrategyBehaviorTests(unittest.IsolatedAsyncioTestCase):
         bot = _FakeBot()
         bot.ban_chat_member.side_effect = utils.BadRequest("not enough rights")
 
-        ok, message = await utils.apply_penalty(
-            bot, -100123, 456, "ban", duration=0
-        )
+        with patch.object(utils.DB, "add_admin_log", new=AsyncMock(return_value=True)):
+            ok, message = await utils.apply_penalty(
+                bot, -100123, 456, "ban", duration=0
+            )
 
         self.assertFalse(ok)
         self.assertIn("not enough rights", message)
@@ -115,9 +116,10 @@ class PenaltyStrategyBehaviorTests(unittest.IsolatedAsyncioTestCase):
         bot = _FakeBot()
         bot.ban_chat_member.side_effect = RuntimeError("network timeout")
 
-        ok, message = await utils.apply_penalty(
-            bot, -100123, 456, "ban", duration=0
-        )
+        with patch.object(utils.DB, "add_admin_log", new=AsyncMock(return_value=True)):
+            ok, message = await utils.apply_penalty(
+                bot, -100123, 456, "ban", duration=0
+            )
 
         self.assertFalse(ok)
         self.assertIn("network timeout", message)
