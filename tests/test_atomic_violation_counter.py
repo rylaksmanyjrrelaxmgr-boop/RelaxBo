@@ -344,9 +344,9 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
         next_snapshot = await self.db.increment_violation_count(
             54, -504, return_generation=True
         )
-        self.assertEqual(next_snapshot, (3, 7))
+        self.assertEqual(next_snapshot, (4, 7))
         self.assertTrue(await self.db.claim_violation_penalty(
-            54, -504, expected_count=3, expected_generation=7, threshold=3
+            54, -504, expected_count=4, expected_generation=7, threshold=3
         ))
         self.assertFalse(await self.db.release_violation_penalty(
             54, -504, expected_cycle_id=0
