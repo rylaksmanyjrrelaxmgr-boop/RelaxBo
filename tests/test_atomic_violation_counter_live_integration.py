@@ -280,6 +280,35 @@ class AtomicViolationCounterPostgresIntegrationTests(
         ))
 
 
+    async def test_postgres_definitive_rejection_releases_claim(self):
+        for _ in range(3):
+            snapshot = await self.db.increment_violation_count(
+                207, -207, return_generation=True
+            )
+        self.assertEqual(snapshot, (3, 3))
+        self.assertTrue(await self.db.claim_violation_penalty(
+            207, -207, expected_count=3, expected_generation=3, threshold=3
+        ))
+        self.assertEqual(
+            await self.db.increment_violation_count(
+                207, -207, return_generation=True
+            ),
+            (4, 4),
+        )
+        self.assertTrue(await self.db.release_violation_penalty(
+            207, -207, expected_cycle_id=0
+        ))
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT violation_count, counter_version, penalty_cycle_claimed "
+                "FROM user_violations WHERE user_id=$1 AND chat_id=$2",
+                207, -207,
+            )
+        self.assertEqual(tuple(row), (4, 4, None))
+        self.assertTrue(await self.db.claim_violation_penalty(
+            207, -207, expected_count=4, expected_generation=4, threshold=3
+        ))
+
     async def test_postgres_legacy_counter_schema_migration_preserves_data(self):
         class _MigrationDB(MigrationsMixin):
             pass
@@ -485,6 +514,37 @@ class AtomicViolationCounterMySQLIntegrationTests(
         self.assertTrue(await self.db.claim_violation_penalty(
             204, -204, expected_count=3,
             expected_generation=7, threshold=3,
+        ))
+
+    async def test_mysql_definitive_rejection_releases_claim(self):
+        for _ in range(3):
+            snapshot = await self.db.increment_violation_count(
+                207, -207, return_generation=True
+            )
+        self.assertEqual(snapshot, (3, 3))
+        self.assertTrue(await self.db.claim_violation_penalty(
+            207, -207, expected_count=3, expected_generation=3, threshold=3
+        ))
+        self.assertEqual(
+            await self.db.increment_violation_count(
+                207, -207, return_generation=True
+            ),
+            (4, 4),
+        )
+        self.assertTrue(await self.db.release_violation_penalty(
+            207, -207, expected_cycle_id=0
+        ))
+        async with self.pool.acquire() as conn:
+            async with conn.cursor() as cursor:
+                await cursor.execute(
+                    "SELECT violation_count, counter_version, penalty_cycle_claimed "
+                    "FROM user_violations WHERE user_id=%s AND chat_id=%s",
+                    (207, -207),
+                )
+                row = await cursor.fetchone()
+        self.assertEqual(tuple(row), (4, 4, None))
+        self.assertTrue(await self.db.claim_violation_penalty(
+            207, -207, expected_count=4, expected_generation=4, threshold=3
         ))
 
     async def test_mysql_counter_sequence_reset_and_concurrency(self):
