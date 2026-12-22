@@ -38,13 +38,24 @@ def _tracked_connect(*args, **kwargs):
 
 
 async def _tracked_close(connection):
+    item = _open_aiosqlite.get(id(connection))
+    if item is not None:
+        item["close_started"] = True
     try:
-        return await _original_close(connection)
-    finally:
-        _open_aiosqlite.pop(id(connection), None)
+        result = await _original_close(connection)
+        if item is not None:
+            item["close_completed"] = True
+        return result
+    except BaseException as exc:
+        if item is not None:
+            item["close_error"] = repr(exc)
+        raise
 
 
 def _report_open_aiosqlite():
+    # Keep closed connections in the registry until this report. aiosqlite.close()
+    # queues worker shutdown but does not synchronously join the worker thread;
+    # dropping the registry entry in close() hid workers that were still alive.
     alive = [
         item for item in _open_aiosqlite.values()
         if getattr(item["connection"], "_thread", None) is not None
@@ -62,7 +73,10 @@ def _report_open_aiosqlite():
         print(
             "AIOSQLITE-OPEN "
             f"thread={getattr(thread, 'name', None)} "
-            f"ident={getattr(thread, 'ident', None)}",
+            f"ident={getattr(thread, 'ident', None)} "
+            f"close_started={item.get('close_started', False)} "
+            f"close_completed={item.get('close_completed', False)} "
+            f"close_error={item.get('close_error')}",
             flush=True,
         )
         print(item["created_at"], flush=True)
