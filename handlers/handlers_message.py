@@ -3457,8 +3457,12 @@ async def apply_violation_penalty(
     except asyncio.CancelledError:
         raise
     except Exception as e:
-        logger.error("❌ apply_violation_penalty: %s", e)
-        return False, str(e)[:100]
+        from utils import PenaltyOutcomeUnknown, PenaltyRejected
+        if isinstance(e, (PenaltyOutcomeUnknown, PenaltyRejected)):
+            raise
+        logger.error("❌ apply_violation_penalty: %s", e, exc_info=True)
+        raise PenaltyOutcomeUnknown(
+            f"automatic penalty outcome unknown: {str(e)[:100]}") from e
 
 
 _BLOCKED_HOST_PATTERNS = (
@@ -5588,14 +5592,54 @@ class MessageHandlers:
                         violation_count, violation_generation)
                     return
                 _stage_started = time.monotonic()
-                _success, _msg = await apply_violation_penalty(
-                    update, context, chat_id, user_id,
-                    violation_type, penalty_type, duration_seconds,
-                    lang=lang)
+                try:
+                    _success, _msg = await apply_violation_penalty(
+                        update, context, chat_id, user_id,
+                        violation_type, penalty_type, duration_seconds,
+                        lang=lang)
+                except asyncio.CancelledError:
+                    # The request may have reached Telegram; retain the claim.
+                    logger.warning(
+                        "MODERATION-PENALTY-OUTCOME-UNCERTAIN "
+                        "| chat=%s user=%s violation=%s reason=cancelled claim_retained=1",
+                        chat_id, user_id, violation_type)
+                    raise
+                except Exception as _penalty_error:
+                    from utils import PenaltyRejected
+                    if isinstance(_penalty_error, PenaltyRejected):
+                        try:
+                            _released = await DB.release_violation_penalty(
+                                user_id, chat_id,
+                                expected_cycle_id=(
+                                    violation_generation - violation_count))
+                            logger.warning(
+                                "MODERATION-PENALTY-REJECTED "
+                                "| chat=%s user=%s violation=%s released=%s reason=%r",
+                                chat_id, user_id, violation_type,
+                                int(bool(_released)), str(_penalty_error)[:100])
+                        except Exception:
+                            logger.exception(
+                                "MODERATION-PENALTY-REJECT-RELEASE-FAILED "
+                                "| chat=%s user=%s violation=%s",
+                                chat_id, user_id, violation_type)
+                        return
+                    # Transport failures and other ambiguous outcomes retain
+                    # the claim to avoid repeating a possibly-applied action.
+                    logger.exception(
+                        "MODERATION-PENALTY-OUTCOME-UNCERTAIN "
+                        "| chat=%s user=%s violation=%s claim_retained=1",
+                        chat_id, user_id, violation_type)
+                    return
                 _log_moderation_stage(
                     "apply_penalty", _stage_started,
                     chat_id, violation_type)
                 if not _success:
+                    # A false result without a definitive rejection is
+                    # ambiguous; never release the claim automatically.
+                    logger.warning(
+                        "MODERATION-PENALTY-OUTCOME-UNCERTAIN "
+                        "| chat=%s user=%s violation=%s result=%r claim_retained=1",
+                        chat_id, user_id, violation_type, _msg)
                     return
                 # 🆕 v5.7.31: إشعار log القناة (يستخدم _spawn_tracked_task
                 # داخلياً عبر _dispatch_log → غير معطّل).
