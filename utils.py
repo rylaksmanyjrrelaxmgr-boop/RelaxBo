@@ -2996,6 +2996,8 @@ async def apply_penalty(bot, chat_id, user_id, penalty_type,
                 if raise_on_outcome:
                     raise PenaltyRejected(message)
                 return False, message
+        except PenaltyRejected:
+            raise
         except Exception as _dev_e:
             logger.debug("apply_penalty dev check: %s", _dev_e)
         try:
@@ -3005,6 +3007,8 @@ async def apply_penalty(bot, chat_id, user_id, penalty_type,
                 if raise_on_outcome:
                     raise PenaltyRejected(message)
                 return False, message
+        except PenaltyRejected:
+            raise
         except Exception:
             pass
         strategy = PenaltyFactory.get_strategy(penalty_type)
