@@ -2105,7 +2105,10 @@ async def get_latency_verdict() -> Dict[str, Any]:
 
 async def _probe_network_to(host: str, port: int, *, with_tls: bool = False,
                             timeout: float = 5.0) -> Dict[str, Any]:
-    result: Dict[str, Any] = {"host": host, "port": port, "ok": False}
+    result: Dict[str, Any] = {
+        "host": host, "port": port, "ok": False,
+        "tls_status": "not_tested", "tls_ms": None,
+    }
     if not host or host == "?" or port <= 0:
         return result
     try:
@@ -2161,20 +2164,25 @@ async def _probe_network_to(host: str, port: int, *, with_tls: bool = False,
         try:
             tls_ms = await asyncio.wait_for(_do_tls_async(), timeout=timeout + 0.5)
             result["tls_ms"] = round(tls_ms, 2)
+            result["tls_status"] = "handshake_only"
+            result["tls_certificate_verified"] = False
         except asyncio.TimeoutError:
             result["tls_ms"] = -1.0
+            result["tls_status"] = "failed"
             tls_error = f"TimeoutError (>{timeout + 0.5:.1f}s)"
         except asyncio.CancelledError:
             result["tls_ms"] = -1.0
+            result["tls_status"] = "failed"
             tls_error = "cancelled"
             raise
         except Exception as e:
             result["tls_ms"] = -1.0
+            result["tls_status"] = "failed"
             msg = str(e)[:80] if str(e) else type(e).__name__
             tls_error = f"{type(e).__name__}: {msg}"
         if tls_error:
             result["tls_error"] = tls_error
-    result["ok"] = True
+    result["ok"] = result.get("tls_status") != "failed"
     return result
 
 
@@ -2519,7 +2527,8 @@ async def _probe_full_health(*, force: bool = False) -> Dict[str, Any]:
         result["network_db"] = {"ok": True,
                                 "host": db_latency_result.get("host", db_host),
                                 "port": db_latency_result.get("port", db_port),
-                                "tcp_ms": tcp_from_latency, "dns_ms": 0, "tls_ms": 0,
+                                "tcp_ms": tcp_from_latency, "dns_ms": 0,
+                                "tls_ms": None, "tls_status": "not_tested",
                                 "_source": "reused_from_latency_probe"}
     elif db_host != "?" and db_port > 0:
         try:
@@ -2624,7 +2633,7 @@ def format_full_health_report(data: Dict[str, Any]) -> str:
     lines.append("📋 <b>القياسات الكاملة:</b>")
     lines.append("")
     net_db = data.get("network_db") or {}
-    if net_db.get("ok"):
+    if net_db:
         lines.append("🌐 <b>الشبكة → DB</b>")
         source = net_db.get("_source", "")
         if source == "reused_from_latency_probe":
@@ -2633,18 +2642,24 @@ def format_full_health_report(data: Dict[str, Any]) -> str:
             lines.append(f"   DNS: <b>{net_db['dns_ms']:.0f}ms</b>")
         if net_db.get("tcp_ms", 0) > 0:
             lines.append(f"   TCP: <b>{net_db['tcp_ms']:.0f}ms</b>")
-        if net_db.get("tls_ms", 0) > 0:
-            lines.append(f"   TLS: <b>{net_db['tls_ms']:.0f}ms</b> <i>(setup — لمرة واحدة)</i>")
+        if net_db.get("tls_status") == "handshake_only" and net_db.get("tls_ms") is not None:
+            lines.append(f"   TLS handshake: <b>{net_db['tls_ms']:.0f}ms</b> "
+                         f"<i>(الشهادة غير متحقق منها)</i>")
+        elif net_db.get("tls_status") == "not_tested":
+            lines.append("   TLS: <i>لم يتم اختباره</i>")
         if net_db.get("tls_error"):
             lines.append(f"   ⚠️ TLS: <i>{_esc(net_db['tls_error'])}</i>")
         lines.append("")
     net_tg = data.get("network_telegram") or {}
-    if net_tg.get("ok"):
+    if net_tg:
         lines.append("📨 <b>الشبكة → Telegram</b>")
         if net_tg.get("tcp_ms", 0) > 0:
             lines.append(f"   TCP: <b>{net_tg['tcp_ms']:.0f}ms</b>")
-        if net_tg.get("tls_ms", 0) > 0:
-            lines.append(f"   TLS: <b>{net_tg['tls_ms']:.0f}ms</b>")
+        if net_tg.get("tls_status") == "handshake_only" and net_tg.get("tls_ms") is not None:
+            lines.append(f"   TLS handshake: <b>{net_tg['tls_ms']:.0f}ms</b> "
+                         f"<i>(الشهادة غير متحقق منها)</i>")
+        elif net_tg.get("tls_status") == "not_tested":
+            lines.append("   TLS: <i>لم يتم اختباره</i>")
         if net_tg.get("tls_error"):
             lines.append(f"   ⚠️ TLS: <i>{_esc(net_tg['tls_error'])}</i>")
         lines.append("")
