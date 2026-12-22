@@ -118,6 +118,17 @@ class PenaltyStrategyBehaviorTests(unittest.IsolatedAsyncioTestCase):
         bot.ban_chat_member.assert_not_awaited()
         bot.restrict_chat_member.assert_not_awaited()
 
+    async def test_manual_apply_penalty_preserves_false_result_contract(self):
+        bot = _FakeBot()
+        bot.ban_chat_member.side_effect = utils.BadRequest("not enough rights")
+
+        ok, message = await utils.apply_penalty(
+            bot, -100123, 456, "ban", duration=0
+        )
+
+        self.assertFalse(ok)
+        self.assertIn("not enough rights", message)
+
     async def test_strategy_transport_failure_is_outcome_unknown(self):
         bot = _FakeBot()
         bot.ban_chat_member.side_effect = RuntimeError("Telegram unavailable")
