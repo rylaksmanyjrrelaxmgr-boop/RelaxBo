@@ -315,6 +315,43 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
             expected_generation=7, threshold=3,
         ))
 
+    async def test_definitive_rejection_releases_only_its_own_cycle_claim(self):
+        for expected in (1, 2):
+            await self.db.increment_violation_count(54, -504)
+        snapshot = await self.db.increment_violation_count(
+            54, -504, return_generation=True
+        )
+        self.assertEqual(snapshot, (3, 3))
+        self.assertTrue(await self.db.claim_violation_penalty(
+            54, -504, expected_count=3, expected_generation=3, threshold=3
+        ))
+
+        # A newer strike must not prevent release of the same claimed cycle.
+        await self.db.increment_violation_count(54, -504)
+        self.assertTrue(await self.db.release_violation_penalty(
+            54, -504, expected_cycle_id=0
+        ))
+        self.assertTrue(await self.db.claim_violation_penalty(
+            54, -504, expected_count=4, expected_generation=4, threshold=3
+        ))
+
+        # Once completed, a stale rejection handler cannot release a later cycle.
+        self.assertTrue(await self.db.complete_violation_penalty(
+            54, -504, expected_cycle_id=0, threshold=3
+        ))
+        await self.db.increment_violation_count(54, -504)
+        await self.db.increment_violation_count(54, -504)
+        next_snapshot = await self.db.increment_violation_count(
+            54, -504, return_generation=True
+        )
+        self.assertEqual(next_snapshot, (3, 7))
+        self.assertTrue(await self.db.claim_violation_penalty(
+            54, -504, expected_count=3, expected_generation=7, threshold=3
+        ))
+        self.assertFalse(await self.db.release_violation_penalty(
+            54, -504, expected_cycle_id=0
+        ))
+
     async def test_successful_penalty_consumes_threshold_and_preserves_late_strikes(self):
         for expected in (1, 2):
             self.assertEqual(await self.db.increment_violation_count(53, -503), expected)
