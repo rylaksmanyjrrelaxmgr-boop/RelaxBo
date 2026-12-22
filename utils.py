@@ -3007,6 +3007,9 @@ async def apply_penalty(bot, chat_id, user_id, penalty_type,
                 bot, chat_id, user_id, duration=duration)
         except asyncio.CancelledError:
             raise
+        except (PenaltyRejected, PenaltyOutcomeUnknown):
+            # Preserve outcome classification for the moderation claim owner.
+            raise
         except Exception as e:
             logger.warning(
                 "apply_penalty strategy | %s chat=%s user=%s: %s",
@@ -3041,6 +3044,8 @@ async def apply_penalty(bot, chat_id, user_id, penalty_type,
                 msg = f"{msg} — {result_msg[:80]}"
         return ok, msg
     except asyncio.CancelledError:
+        raise
+    except (PenaltyRejected, PenaltyOutcomeUnknown):
         raise
     except Exception as e:
         logger.error(
