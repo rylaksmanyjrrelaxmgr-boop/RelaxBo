@@ -65,7 +65,7 @@ jobs:
           python3 fix_pool_headroom_v9738.py
           python3 fix_trial_20days_v9740.py
       - name: Test trial migration against SQLite
-        run: python -m unittest discover -s tests -v
+        run: timeout --signal=TERM --kill-after=5s 180s python tests/run_unittest_with_diagnostics.py discover -s tests -v
       - name: Test live MySQL payment schema migration
         env:
           DATABASE_URL: mysql://relaxbo_test:relaxbo_test_only@127.0.0.1:3306/relaxbo_test
