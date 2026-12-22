@@ -1214,7 +1214,7 @@ def _format_pool_line(active: Dict[str, Any]) -> str:
     if max_size <= 0 and current <= 0:
         return "🏊 Pool: — (غير متاح)"
     display_max = max_size if max_size > 0 else current
-    util_pct = round((current / display_max) * 100, 0) if display_max > 0 else 0
+    util_pct = round((in_use / display_max) * 100, 0) if display_max > 0 else 0
     if display_max > 0:
         real_util = (in_use / display_max) * 100
         if real_util < 50:
