@@ -5638,26 +5638,45 @@ class MessageHandlers:
                                 context=context)
                     except Exception:
                         pass
-                    try:
-                        completed = await DB.complete_violation_penalty(
-                            user_id, chat_id,
-                            expected_cycle_id=(
-                                violation_generation - violation_count),
-                            threshold=max_strikes)
+                    # Retry only the idempotent database completion. Never
+                    # call Telegram again here: the external penalty already
+                    # succeeded, and an ambiguous DB response must not cause
+                    # a duplicate mute/ban/kick.
+                    for _complete_attempt in range(3):
+                        try:
+                            completed = await DB.complete_violation_penalty(
+                                user_id, chat_id,
+                                expected_cycle_id=(
+                                    violation_generation - violation_count),
+                                threshold=max_strikes)
+                        except Exception as _complete_error:
+                            if _complete_attempt < 2:
+                                _retry_delay = 0.25 * (_complete_attempt + 1)
+                                logger.warning(
+                                    "MODERATION-PENALTY-COMPLETE-RETRY "
+                                    "| chat=%s user=%s violation=%s cycle=%s "
+                                    "attempt=%s delay=%.2fs error=%s",
+                                    chat_id, user_id, violation_type,
+                                    violation_generation - violation_count,
+                                    _complete_attempt + 1, _retry_delay,
+                                    _complete_error)
+                                await asyncio.sleep(_retry_delay)
+                                continue
+                            logger.exception(
+                                "MODERATION-PENALTY-COMPLETE-FAILED "
+                                "| chat=%s user=%s violation=%s cycle=%s threshold=%s",
+                                chat_id, user_id, violation_type,
+                                violation_generation - violation_count,
+                                max_strikes,
+                            )
+                            break
                         if not completed:
                             logger.warning(
                                 "MODERATION-PENALTY-COMPLETE-SKIPPED "
                                 "| chat=%s user=%s violation=%s cycle=%s",
                                 chat_id, user_id, violation_type,
                                 violation_generation - violation_count)
-                    except Exception as _complete_error:
-                        logger.exception(
-                            "MODERATION-PENALTY-COMPLETE-FAILED "
-                            "| chat=%s user=%s violation=%s cycle=%s threshold=%s",
-                            chat_id, user_id, violation_type,
-                            violation_generation - violation_count,
-                            max_strikes,
-                        )
+                        break
                 _spawn_tracked_task(
                     _send_penalty_msg_and_reset(),
                     label="penalty-msg-bg")
