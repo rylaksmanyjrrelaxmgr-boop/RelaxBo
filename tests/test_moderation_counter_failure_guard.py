@@ -336,8 +336,9 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(send_warning.await_count, 2)
         self.assertEqual(claim.await_count, 2)
         self.assertEqual(apply.await_count, 1)
-        self.assertEqual(complete.await_count, 3)
-        complete.assert_awaited_with(
+        # One handler wins the atomic claim; only that handler schedules
+        # the idempotent completion task (which retries internally).
+        complete.assert_awaited_once_with(
             77, -100123, expected_cycle_id=0, threshold=3
         )
 
@@ -417,7 +418,10 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(*spawned)
 
         apply.assert_awaited_once()
-        complete.assert_awaited_once_with(
+        # Completion is an idempotent DB-only operation and retries three
+        # times after persistent failure; the Telegram penalty is not retried.
+        self.assertEqual(complete.await_count, 3)
+        complete.assert_awaited_with(
             77, -100123, expected_cycle_id=0, threshold=3
         )
         log_exception.assert_called_once()
