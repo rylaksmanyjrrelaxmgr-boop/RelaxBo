@@ -19,7 +19,6 @@ faulthandler.dump_traceback_later(30, repeat=True)
 
 # Test-only lifecycle diagnostics: identify aiosqlite connections whose
 # worker threads remain alive after unittest discovery completes.
-import atexit
 import threading
 import traceback
 import aiosqlite
@@ -71,7 +70,8 @@ def _report_open_aiosqlite():
 
 aiosqlite.connect = _tracked_connect
 aiosqlite.core.Connection.close = _tracked_close
-atexit.register(_report_open_aiosqlite)
-
 # Preserve unittest's standard CLI, e.g. "discover -s tests -v".
-main(module=None)
+# exit=False lets us print connection ownership BEFORE Python waits for
+# non-daemon aiosqlite worker threads during interpreter shutdown.
+main(module=None, exit=False)
+_report_open_aiosqlite()
