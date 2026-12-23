@@ -2244,38 +2244,22 @@ def _identify_bottleneck(data: Dict[str, Any]) -> Dict[str, Any]:
                       "weight": round(float(weight), 2)})
     db_p = data.get("database") or {}
     cross = db_p.get("cross_region") or {}
-    same_region_confirmed = (cross.get("cross_region") is False
-                             and cross.get("inferred_from_rtt") is True)
     loop_p = data.get("event_loop") or {}
     in_startup = bool(loop_p.get("_startup_window", False))
-    net_db = data.get("network_db") or {}
-    db_tcp = float(net_db.get("tcp_ms") or 0)
-    if same_region_confirmed:
-        db_tcp = 0.0
-    if db_tcp > 0:
-        if db_tcp < _NET_DB_RTT_LOW_SAME_DC:
-            sev = "low"
-        elif db_tcp < _NET_DB_RTT_LOW_SAME_REGION:
-            sev = "low"
-        elif db_tcp < _NET_DB_RTT_MEDIUM:
-            sev = "medium"
-        elif db_tcp < _NET_DB_RTT_HIGH:
-            sev = "high"
-        else:
-            sev = "critical"
-        _add("network_db", "time", db_tcp, "ms", sev, db_tcp * 3.0)
+    # TCP connect is a one-off new-socket measurement. It is not paid for
+    # every query on an already-acquired pool connection, so do not rank it
+    # as per-query latency or subtract it from the warm-query duration.
     warm = float(db_p.get("warm_median_ms") or 0)
     if warm > 0:
-        internal_ms = max(0.0, warm - db_tcp) if db_tcp > 0 else warm
-        if internal_ms < _INTERNAL_DB_LOW:
+        if warm < _INTERNAL_DB_LOW:
             sev = "low"
-        elif internal_ms < _INTERNAL_DB_MEDIUM:
+        elif warm < _INTERNAL_DB_MEDIUM:
             sev = "medium"
-        elif internal_ms < _INTERNAL_DB_HIGH:
+        elif warm < _INTERNAL_DB_HIGH:
             sev = "high"
         else:
             sev = "critical"
-        _add("database_internal", "time", internal_ms, "ms", sev, internal_ms * 3.0)
+        _add("database_query", "time", warm, "ms", sev, warm * 3.0)
     lag = float(loop_p.get("p90_ms") or loop_p.get("median_ms") or 0)
     if lag > 0 and not in_startup:
         if lag < 20: sev = "low"
@@ -2333,9 +2317,8 @@ def _identify_bottleneck(data: Dict[str, Any]) -> Dict[str, Any]:
     tv = top["value"]
     tu = top["unit"]
     explanations = {
-        "network_db": (f"🟠 الشبكة بين البوت و DB تُضيف ~{tv:.0f}{tu} لكل استعلام (TCP RTT)."),
-        "database_internal": (f"🟠 DB نفسه بطيء: زمن داخلي = {tv:.0f}{tu} "
-                              f"(بعد خصم RTT الشبكة — المتوقع < {_INTERNAL_DB_LOW:.0f}ms)."),
+        "database_query": (f"🟠 زمن الاستعلام الدافئ عبر الاتصال الحالي = {tv:.0f}{tu} "
+                           f"(قياس شامل للشبكة والخادم؛ لا يفصل بينهما)."),
         "event_loop": (f"🟠 Event loop lag (p90) = {tv:.0f}{tu} — البوت مشبع."),
         "filesystem": f"🟠 كتابة 1MB تستغرق {tv:.0f}{tu}.",
         "cpu": f"🟠 CPU = {tv:.0f}{tu} — الخادم مشبع.",
@@ -2343,11 +2326,8 @@ def _identify_bottleneck(data: Dict[str, Any]) -> Dict[str, Any]:
         "network_telegram": f"🟡 RTT إلى Telegram = {tv:.0f}{tu}.",
     }
     recommendations = {
-        "network_db": ("✅ انقل البوت و DB إلى نفس المنطقة الجغرافية. "
-                       "استخدم PgBouncer قريباً من البوت لتقليل round-trips. "
-                       "قلّل عدد الاستعلامات في المسارات الساخنة (N+1 patterns)."),
-        "database_internal": ("✅ راجع pg_stat_activity، شغّل VACUUM ANALYZE، "
-                              "اضبط shared_buffers (≥ 25% RAM)."),
+        "database_query": ("✅ قِس الاستعلامات الفعلية وسجلاتها أولاً، وراجع "
+                           "عدد round-trips وN+1 وخطط EXPLAIN قبل أي تغيير للبنية."),
         "event_loop": ("✅ ابحث عن استدعاءات sync في async code: requests، "
                        "time.sleep، psycopg2، file I/O."),
         "filesystem": "✅ تجنّب كتابة ملفات كبيرة. استخدم /tmp فقط.",
@@ -2357,30 +2337,6 @@ def _identify_bottleneck(data: Dict[str, Any]) -> Dict[str, Any]:
         "network_telegram": ("✅ عادةً لا يحتاج إجراءً. تحقّق من status.telegram.org "
                              "فقط إذا تجاوز 600ms."),
     }
-    if top_name == "network_db" and cross.get("cross_region") is True:
-        bot_r_raw = cross.get("bot_region", "?")
-        db_r_raw = cross.get("db_region", "?")
-        bot_r = _esc(bot_r_raw)
-        db_r = _esc(db_r_raw)
-        inferred = cross.get("inferred_from_rtt", False)
-        note = " (مُستنتَج من RTT)" if inferred else ""
-        recommendations["network_db"] = (
-            f"🚨 <b>Cross-Region مؤكّد{note}</b>: "
-            f"البوت في <code>{bot_r}</code>، DB في <code>{db_r}</code>.\n"
-            f"✅ <b>الحل الجذري</b>: انقل البوت إلى <code>{db_r}</code> "
-            f"أو DB إلى <code>{bot_r}</code> → RTT ينخفض من "
-            f"{tv:.0f}ms إلى 1-3ms (تسريع 10-40×).\n"
-            f"⚡ <b>حل مؤقت</b>: PgBouncer قد يوفّر 30-50%.")
-        explanations["network_db"] = (
-            f"🚨 Cross-Region{note}: البوت ({bot_r}) و DB ({db_r}) في "
-            f"منطقتين مختلفتين. RTT = {tv:.0f}{tu}.")
-    elif top_name == "network_db" and cross.get("cross_region") is False:
-        recommendations["network_db"] = (
-            f"✅ <b>البوت و DB في نفس المنطقة</b>"
-            f"{' (مُستنتَج من RTT)' if cross.get('inferred_from_rtt') else ''}. "
-            f"RTT={tv:.0f}ms طبيعي للشبكة الداخلية.\n"
-            f"💡 لتحسين أكثر: قلّل عدد الاستعلامات في المسارات الساخنة "
-            f"(N+1 patterns).")
     return {"primary": top_name, "severity": max_sev,
             "explanation": explanations.get(top_name, ""),
             "recommendation": recommendations.get(top_name, ""),
