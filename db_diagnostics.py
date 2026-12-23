@@ -1805,89 +1805,34 @@ def _verdict_from_warm(warm_ms: float) -> str:
 
 def _compute_latency_verdict(result: Dict[str, Any]) -> Tuple[str, str, str]:
     tcp = float(result.get("tcp_connect_ms") or 0)
-    conn = float(result.get("asyncpg_connect_ms") or 0)
     warm = float(result.get("warm_median_ms") or 0)
     first = float(result.get("first_query_ms") or 0)
     pk = float(result.get("pk_select_ms") or 0)
     used_pool = bool(result.get("used_pool", False))
-    cross = result.get("cross_region") or {}
-    internal_db = max(0.0, warm - tcp) if tcp > 0 else warm
     if tcp < 0:
-        return ("critical",
-                "🔴 لا يمكن قياس TCP — الشبكة مقطوعة أو DB غير متاح.",
-                "تحقّق من DATABASE_URL، حالة DB، وأي firewall.")
-    if warm > 200 and tcp < 80:
-        return ("critical",
-                f"🔴 DB بطيء ({warm:.0f}ms) رغم شبكة ممتازة ({tcp:.0f}ms). "
-                f"المشكلة داخل PostgreSQL نفسه — ليس في الشبكة.",
-                "شغّل VACUUM ANALYZE فورًا، راجع pg_stat_statements، "
-                "افحص CPU/RAM على الخادم.")
-    if cross.get("cross_region") is True and tcp > 30:
-        bot_r = cross.get("bot_region", "?")
-        db_r = cross.get("db_region", "?")
-        inferred = cross.get("inferred_from_rtt", False)
-        inferred_note = ("\n   🆕 مُستنتَج من RTT (env vars غائبة)." if inferred else "")
-        return ("acceptable",
-                f"🚨 <b>Cross-Region مؤكّد</b>: "
-                f"البوت في <code>{_esc(bot_r)}</code>، "
-                f"DB في <code>{_esc(db_r)}</code>. "
-                f"كل استعلام يقطع ~{tcp:.0f}ms RTT. "
-                f"DB داخلياً سريع (~{internal_db:.0f}ms).{inferred_note}",
-                f"✅ <b>الحل الجذري</b>: انقل البوت إلى <code>{_esc(db_r)}</code> "
-                f"أو انقل DB إلى <code>{_esc(bot_r)}</code>. "
-                f"النتيجة المتوقعة: 43ms → 1-3ms (تسريع 10-40×).\n"
-                f"⚡ <b>حل مؤقت</b>: فعّل PgBouncer على DB لتقليل round-trips "
-                f"(قد يوفّر 30-50% من التأخير).")
-    if tcp > 30 and warm < 50 and internal_db < 15:
-        inferred_note = ""
-        if cross.get("inferred_from_rtt"):
-            inferred_note = f"\n   💡 الاستنتاج: {cross.get('inference_reason', '')}"
-        return ("acceptable",
-                f"🟡 الشبكة بين البوت و DB تُضيف ~{tcp:.0f}ms لكل "
-                f"استعلام (RTT). DB داخلياً سريع جداً "
-                f"(~{internal_db:.0f}ms). المشكلة في المسافة الجغرافية.{inferred_note}",
-                f"مع {tcp:.0f}ms ذهاب-وإياب، كل استعلام معقّد (3-5 RTTs) "
-                f"يستغرق ~{tcp*3:.0f}-{tcp*5:.0f}ms. "
-                "انقل البوت وDB إلى نفس المنطقة، أو قلّل عدد الاستعلامات "
-                "في المسارات الساخنة (N+1).")
-    if tcp > 300 and warm < 50:
-        return ("slow",
-                f"🟠 زمن TCP ({tcp:.0f}ms) مرتفع جداً، لكن DB يستجيب "
-                f"بسرعة (warm={warm:.0f}ms). المشكلة في الشبكة، لا DB.",
-                "انقل البوت أو DB إلى نفس المنطقة الجغرافية. "
-                "أو استخدم connection pooler (PgBouncer) قريباً منك.")
-    if tcp > 150 and warm < 30:
-        return ("acceptable",
-                f"🟡 TCP={tcp:.0f}ms (مقبول)، DB={warm:.0f}ms. "
-                f"هذا يطابق نمط: كل استعلام +{tcp:.0f}ms.",
-                f"مع {tcp:.0f}ms ذهاب-وإياب، كل استعلام معقّد (3-5 "
-                f"round-trips) يستغرق ~{tcp*3:.0f}-{tcp*5:.0f}ms. "
-                "قلّل عدد الاستعلامات أو انقل DB أقرب.")
+        return ("critical", "🔴 فشل اختبار فتح اتصال TCP جديد بقاعدة البيانات.",
+                "تحقّق من إعدادات الاتصال والشبكة؛ هذا الاختبار منفصل عن قياس الاستعلامات عبر pool.")
     if warm > 500:
-        return ("critical",
-                f"🔴 DB بطيء حتى على SELECT 1 ({warm:.0f}ms). "
-                "الخادم مُشبع أو مشاكل hardware.",
-                "راجع CPU/RAM/disk I/O على خادم PostgreSQL. "
-                "جرّب pg_stat_statements لكشف استعلامات ثقيلة.")
+        return ("critical", f"🔴 زمن SELECT 1 عبر الاتصال المستخدم مرتفع ({warm:.0f}ms).",
+                "تحقق من الاستعلامات الفعلية وpg_stat_activity وموارد PostgreSQL قبل تغيير الإعدادات.")
+    if warm > 200:
+        return ("critical", f"🔴 زمن SELECT 1 عبر الاتصال المستخدم مرتفع ({warm:.0f}ms).",
+                "قِس الاستعلامات الفعلية وافحص انتظار الاتصالات وموارد PostgreSQL؛ لا تفترض أن السبب جغرافي.")
     if warm > 100:
-        return ("slow",
-                f"🟠 DB يستجيب بـ {warm:.0f}ms لـ SELECT 1 — بطء داخلي. "
-                "ربما autovacuum يجري، أو replication lag.",
-                "شغّل VACUUM ANALYZE، راجع pg_stat_activity، "
-                "تحقّق من shared_buffers (يجب ≥ 25% RAM).")
-    if warm < 20 and tcp < 50:
+        return ("slow", f"🟠 زمن SELECT 1 المرصود عبر الاتصال المستخدم {warm:.0f}ms.",
+                "راجع قياسات الاستعلامات الفعلية وpg_stat_activity قبل إجراء صيانة أو تغيير إعدادات.")
+    if warm < 20:
         pool_note = " (pool warm)" if used_pool else ""
-        same_region_hint = ""
-        if tcp < _RTT_SAME_REGION_HIGH:
-            same_region_hint = " — نفس المنطقة (RTT منخفض)"
         return ("excellent",
-                f"🟢 ممتاز{pool_note} — TCP={tcp:.0f}ms، DB={warm:.0f}ms{same_region_hint}.",
-                "لا حاجة لأي تغيير.")
-    if warm < 50 and tcp < 100:
-        return ("good", f"🟢 جيد — TCP={tcp:.0f}ms، DB={warm:.0f}ms.", "الأداء سليم.")
+                f"🟢 زمن الاستعلام الدافئ ممتاز{pool_note}: {warm:.0f}ms. فتح اتصال TCP جديد: {tcp:.0f}ms (قياس منفصل).",
+                "لا حاجة لأي تغيير بناءً على هذه القياسات.")
+    if warm < 50:
+        return ("good",
+                f"🟢 زمن الاستعلام الدافئ جيد: {warm:.0f}ms. فتح اتصال TCP جديد: {tcp:.0f}ms (قياس منفصل).",
+                "الأداء المقاس سليم؛ راقب الاستعلامات الفعلية.")
     return ("acceptable",
-            f"🟡 TCP={tcp:.0f}ms، DB={warm:.0f}ms، first={first:.0f}ms، PK={pk:.0f}ms.",
-            "راقب الأداء — قد يحتاج ضبطاً لاحقاً.")
+            f"🟡 SELECT 1={warm:.0f}ms، first={first:.0f}ms، PK={pk:.0f}ms. TCP connect={tcp:.0f}ms (فتح اتصال جديد، وليس تكلفة كل استعلام).",
+            "راقب الاستعلامات الفعلية وكرّر القياس في أوقات مختلفة.")
 
 
 def format_latency_report(probe: Dict[str, Any]) -> str:
