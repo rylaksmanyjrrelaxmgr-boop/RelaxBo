@@ -55,6 +55,7 @@ logger = logging.getLogger(__name__)
 # ═══════════════════════════════════════════════════════════════════════
 
 VERSION = "7.3.1"
+# DB-LATENCY-DIAGNOSTICS-V1: source-owned semantics; do not rewrite via legacy build patch.
 
 
 def _compute_process_start_monotonic() -> float:
