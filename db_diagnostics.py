@@ -4656,21 +4656,14 @@ async def _get_render_region_from_api() -> Dict[str, Any]:
 
 
 def _normalize_aiven_cloud_region(raw: str) -> Optional[str]:
+    """Return an AWS region only; other Aiven clouds are not comparable to Render regions."""
     value = (raw or "").strip().lower()
-    if not value:
+    if not value.startswith("aws-"):
         return None
-    # Aiven cloud_name examples: aws-ap-southeast-1, google-europe-west3.
-    match = _re_sql_fix.search(r"((?:us|eu|ap|ca|sa|af|me)-[a-z0-9-]+\d)$", value)
-    if match:
-        return match.group(1)
-    aliases = {
-        "aws-eu-central-1": "eu-central-1",
-        "aws-ap-southeast-1": "ap-southeast-1",
-        "aws-us-east-1": "us-east-1",
-        "aws-us-west-2": "us-west-2",
-        "aws-ap-southeast-2": "ap-southeast-2",
-    }
-    return aliases.get(value)
+    match = _re_sql_fix.fullmatch(
+        r"aws-((?:us|eu|ap|ca|sa|af|me)-[a-z0-9-]+\\d)", value
+    )
+    return match.group(1) if match else None
 
 
 async def _get_aiven_region_from_api() -> Dict[str, Any]:
