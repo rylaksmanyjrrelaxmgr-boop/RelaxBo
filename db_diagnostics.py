@@ -4661,7 +4661,7 @@ def _normalize_aiven_cloud_region(raw: str) -> Optional[str]:
     if not value.startswith("aws-"):
         return None
     match = _re_sql_fix.fullmatch(
-        r"aws-((?:us|eu|ap|ca|sa|af|me)-[a-z0-9-]+\\d)", value
+        r"aws-((?:us|eu|ap|ca|sa|af|me)-[a-z0-9-]+[0-9])", value
     )
     return match.group(1) if match else None
 
