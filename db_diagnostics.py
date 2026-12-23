@@ -1408,31 +1408,9 @@ def _guess_db_region(db_host: str) -> Dict[str, Any]:
             "source": "provider_hostname_only"}
 
 def _infer_region_from_rtt(tcp_ms, bot_info, db_info) -> Dict[str, Any]:
-    out = {"cross_region": None, "confidence": "low", "reason": "", "inferred": False}
-    if tcp_ms is None or tcp_ms <= 0:
-        return out
-    t = float(tcp_ms)
-    if t < _RTT_SAME_REGION_HIGH:
-        out["cross_region"] = False
-        out["confidence"] = "high"
-        out["inferred"] = True
-        out["reason"] = f"RTT={t:.0f}ms < {_RTT_SAME_REGION_HIGH:.0f}ms → نفس المنطقة (استنتاج من RTT)"
-    elif t < _RTT_SAME_REGION_MEDIUM:
-        out["cross_region"] = False
-        out["confidence"] = "medium"
-        out["inferred"] = True
-        out["reason"] = f"RTT={t:.0f}ms في نطاق {_RTT_SAME_REGION_HIGH:.0f}-{_RTT_SAME_REGION_MEDIUM:.0f}ms → نفس المنطقة (احتمال مرتفع)"
-    elif t < _RTT_CROSS_REGION_MIN:
-        out["cross_region"] = None
-        out["confidence"] = "medium"
-        out["inferred"] = True
-        out["reason"] = f"RTT={t:.0f}ms في نطاق {_RTT_SAME_REGION_MEDIUM:.0f}-{_RTT_CROSS_REGION_MIN:.0f}ms → احتمال cross-region"
-    else:
-        out["cross_region"] = True
-        out["confidence"] = "high"
-        out["inferred"] = True
-        out["reason"] = f"RTT={t:.0f}ms ≥ {_RTT_CROSS_REGION_MIN:.0f}ms → مناطق مختلفة قطعياً"
-    return out
+    """Connection timing cannot establish geographic location."""
+    return {"cross_region": None, "confidence": "none",
+            "reason": "زمن الاتصال لا يثبت الموقع الجغرافي.", "inferred": False}
 
 
 def _detect_cross_region(bot_info, db_info, tcp_ms=None) -> Dict[str, Any]:
@@ -1901,7 +1879,7 @@ def format_latency_report(probe: Dict[str, Any]) -> str:
     tcp = float(probe.get("tcp_connect_ms", 0) or 0)
     if tcp > 0:
         tcp_icon = ("🟢" if tcp < 5 else "🟢" if tcp < 15 else "🟡" if tcp < 50 else "🟠" if tcp < 150 else "🔴")
-        lines.append(f"🌐 TCP connect: {tcp_icon} <b>{tcp:.0f}ms</b>")
+        lines.append(f"🌐 TCP connect (فتح اتصال جديد): {tcp_icon} <b>{tcp:.0f}ms</b>")
     conn = float(probe.get("asyncpg_connect_ms", 0) or 0)
     if conn > 0:
         conn_icon = ("🟢" if conn < 100 else "🟡" if conn < 300 else "🔴")
@@ -2411,8 +2389,8 @@ def format_full_health_report(data: Dict[str, Any]) -> str:
         lines.append(f"🚨 <b>تحذير Cross-Region{note}:</b>\n"
                      f"   🤖 البوت: <code>{_esc(bot_r)}</code>\n"
                      f"   🗄️ DB: <code>{_esc(db_r)}</code>\n"
-                     f"   ⚠️ منطقتان مختلفتان — كل استعلام يقطع مسافة "
-                     f"جغرافية (~500-5000km).")
+                     f"   ℹ️ بيانات المزودين تؤكد اختلاف منطقتي الاستضافة؛ "
+                     f"هذا وحده لا يثبت أن الشبكة هي سبب البطء.")
         lines.append("")
     elif cross.get("cross_region") is False and cross.get("inferred_from_rtt"):
         reason_txt = _esc(cross.get("inference_reason", ""))
