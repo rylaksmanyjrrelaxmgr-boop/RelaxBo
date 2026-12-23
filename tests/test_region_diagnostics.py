@@ -54,6 +54,23 @@ class RegionDiagnosticsTests(unittest.TestCase):
         self.assertFalse(result["verified"])
 
 
+    def test_active_aiven_db_uses_environment_hint_as_unverified(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        fake_db = SimpleNamespace(
+            DATABASE_URL="postgresql://user:pass@pg-example.aivencloud.com:25673/defaultdb",
+            DB_TYPE="postgres",
+            USE_POSTGRES=True,
+            USE_MYSQL=False,
+            _pool=None,
+        )
+        with patch.dict("os.environ", {"DB_REGION": "ap-southeast-1"}):
+            result = diag._detect_active_db_source(fake_db)
+        self.assertEqual(result["region"], "ap-southeast-1")
+        self.assertEqual(result["region_source"], "environment_hint")
+        self.assertIn("unverified", result["region_confidence"])
+
     def test_valid_db_region_environment_hint_is_unverified(self):
         result = diag._apply_aiven_region_hint(
             {"provider": "aiven", "region": "unknown",
