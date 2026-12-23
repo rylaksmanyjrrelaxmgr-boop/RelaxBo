@@ -166,9 +166,7 @@ class PaymentNotificationOutboxLoopTests(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(side_effect=asyncio.CancelledError),
             ),
         )
-        with patches:
-            with self.assertRaises(asyncio.CancelledError):
-                await worker.payment_notification_outbox_loop(object())
+        await self._run_until_next_sleep(patches)
 
         mark_sent.assert_not_awaited()
         retry.assert_not_awaited()
