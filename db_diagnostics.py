@@ -2520,14 +2520,15 @@ def format_full_health_report(data: Dict[str, Any]) -> str:
     lines.append("")
     net_db = data.get("network_db") or {}
     if net_db:
-        lines.append("🌐 <b>الشبكة → DB</b>")
+        lines.append("🌐 <b>الشبكة → DB (فتح اتصال جديد)</b>")
         source = net_db.get("_source", "")
         if source == "reused_from_latency_probe":
             lines.append("   <i>(قياس موحّد من latency probe)</i>")
         if net_db.get("dns_ms", 0) > 0:
             lines.append(f"   DNS: <b>{net_db['dns_ms']:.0f}ms</b>")
         if net_db.get("tcp_ms", 0) > 0:
-            lines.append(f"   TCP: <b>{net_db['tcp_ms']:.0f}ms</b>")
+            lines.append(f"   TCP connect: <b>{net_db['tcp_ms']:.0f}ms</b> "
+                         "<i>(فتح اتصال جديد؛ لا يُضاف لكل استعلام على pool دافئ)</i>")
         if net_db.get("tls_status") == "handshake_only" and net_db.get("tls_ms") is not None:
             lines.append(f"   TLS handshake: <b>{net_db['tls_ms']:.0f}ms</b> "
                          f"<i>(الشهادة غير متحقق منها)</i>")
@@ -2551,7 +2552,8 @@ def format_full_health_report(data: Dict[str, Any]) -> str:
         lines.append("")
     db_p = data.get("database") or {}
     if db_p.get("ok"):
-        lines.append("🗄️ <b>DB Internal</b>")
+        lines.append("🗄️ <b>زمن الاستعلام عبر الاتصال الحالي</b>")
+        lines.append("   <i>القياس شامل للشبكة والخادم؛ لا يمثل زمناً داخلياً خالصاً لـ PostgreSQL.</i>")
         if db_p.get("used_pool"):
             pool_ms = db_p.get("pool_acquire_ms", 0)
             lines.append(f"   pool acquire: <b>{pool_ms:.0f}ms</b> <i>(pool warm)</i>")
