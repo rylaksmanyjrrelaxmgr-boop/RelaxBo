@@ -54,6 +54,62 @@ class RegionDiagnosticsTests(unittest.TestCase):
         self.assertFalse(result["verified"])
 
 
+    def test_active_db_summary_does_not_override_verified_region_lookup(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        fake_db = SimpleNamespace(
+            DATABASE_URL="postgresql://user:pass@pg-example.aivencloud.com:25673/defaultdb",
+            DB_TYPE="postgres",
+            USE_POSTGRES=True,
+            USE_MYSQL=False,
+            _pool=None,
+        )
+        with patch.dict("os.environ", {"DB_REGION": "ap-southeast-1"}):
+            result = diag._detect_active_db_source(fake_db)
+        self.assertEqual(result["region"], "unknown")
+        self.assertNotEqual(result.get("region_source"), "environment_hint")
+
+    def test_valid_db_region_environment_hint_is_unverified(self):
+        result = diag._apply_aiven_region_hint(
+            {"provider": "aiven", "region": "unknown",
+             "verified": False, "confidence": "none",
+             "source": "aiven_api_not_configured"},
+            "ap-southeast-1",
+        )
+        self.assertEqual(result["region"], "ap-southeast-1")
+        self.assertFalse(result["verified"])
+        self.assertEqual(result["source"], "environment_hint")
+
+    def test_aws_prefixed_db_region_is_normalized(self):
+        result = diag._normalize_aiven_region_hint("aws-ap-southeast-1")
+        self.assertEqual(result, "ap-southeast-1")
+
+    def test_ambiguous_or_invalid_db_region_hint_is_ignored(self):
+        self.assertIsNone(diag._normalize_aiven_region_hint("europe"))
+        self.assertIsNone(diag._normalize_aiven_region_hint("unknown"))
+        self.assertIsNone(diag._normalize_aiven_region_hint("https://example.com"))
+
+    def test_verified_aiven_api_region_overrides_environment_hint(self):
+        api = {"provider": "aiven", "region": "eu-central-1",
+               "verified": True, "confidence": "high", "source": "aiven_api"}
+        result = diag._apply_aiven_region_hint(api, "ap-southeast-1")
+        self.assertIs(result, api)
+        self.assertEqual(result["region"], "eu-central-1")
+        self.assertTrue(result["verified"])
+
+    def test_environment_hint_never_confirms_cross_region(self):
+        db = diag._apply_aiven_region_hint(
+            {"provider": "aiven", "region": "unknown",
+             "verified": False, "source": "aiven_api_not_configured"},
+            "ap-southeast-1",
+        )
+        bot = {"provider": "render", "region": "ap-southeast-1",
+               "verified": True}
+        result = diag._detect_cross_region(bot, db)
+        self.assertIsNone(result["cross_region"])
+        self.assertFalse(result["db_verified"])
+
     def test_tcp_connect_is_not_ranked_as_per_query_latency(self):
         result = diag._identify_bottleneck({
             "database": {"warm_median_ms": 42.0,
