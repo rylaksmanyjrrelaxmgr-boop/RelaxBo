@@ -161,5 +161,72 @@ class RegionDiagnosticsTests(unittest.TestCase):
         self.assertEqual(verdict, "good")
         self.assertIn("12ms", diagnosis)
 
+
+
+class LatencyRegionContextTests(unittest.IsolatedAsyncioTestCase):
+    async def test_latency_context_uses_db_region_hint_from_region_lookup(self):
+        from unittest.mock import AsyncMock, patch
+
+        region_info = {
+            "bot": {"provider": "render", "region": "ap-southeast-1",
+                    "verified": False, "source": "render_api_not_configured"},
+            "db": {"provider": "aiven", "region": "ap-southeast-1",
+                   "verified": False, "confidence": "configured",
+                   "source": "environment_hint"},
+        }
+        bot_hint = {"provider": "render", "region": "ap-southeast-1",
+                    "confidence": "high"}
+        with patch.object(diag, "get_region_info",
+                          new=AsyncMock(return_value=region_info)):
+            with patch.object(diag, "_detect_bot_cloud", return_value=bot_hint):
+                bot, db = await diag._get_latency_region_context(
+                    "pg-example.aivencloud.com"
+                )
+
+        self.assertEqual(db["region"], "ap-southeast-1")
+        self.assertEqual(db["source"], "environment_hint")
+        self.assertFalse(db["verified"])
+        self.assertEqual(bot["region"], "ap-southeast-1")
+
+    async def test_latency_context_prefers_verified_provider_metadata(self):
+        from unittest.mock import AsyncMock, patch
+
+        verified_bot = {"provider": "render", "region": "ap-southeast-1",
+                        "verified": True, "source": "render_api"}
+        verified_db = {"provider": "aiven", "region": "eu-central-1",
+                       "verified": True, "source": "aiven_api"}
+        with patch.object(
+            diag, "get_region_info",
+            new=AsyncMock(return_value={"bot": verified_bot, "db": verified_db}),
+        ):
+            with patch.object(diag, "_detect_bot_cloud") as detect_bot:
+                bot, db = await diag._get_latency_region_context(
+                    "pg-example.aivencloud.com"
+                )
+
+        self.assertIs(bot, verified_bot)
+        self.assertIs(db, verified_db)
+        detect_bot.assert_not_called()
+
+    async def test_latency_context_falls_back_to_unverified_db_region_hint(self):
+        from unittest.mock import AsyncMock, patch
+
+        bot_hint = {"provider": "render", "region": "ap-southeast-1"}
+        with patch.object(
+            diag, "get_region_info",
+            new=AsyncMock(side_effect=RuntimeError("provider lookup unavailable")),
+        ):
+            with patch.object(diag, "_detect_bot_cloud", return_value=bot_hint):
+                with patch.dict("os.environ", {"DB_REGION": "ap-southeast-1"}):
+                    bot, db = await diag._get_latency_region_context(
+                        "pg-example.aivencloud.com"
+                    )
+
+        self.assertEqual(db["region"], "ap-southeast-1")
+        self.assertEqual(db["source"], "environment_hint")
+        self.assertFalse(db["verified"])
+        self.assertEqual(bot, bot_hint)
+
+
 if __name__ == "__main__":
     unittest.main()
