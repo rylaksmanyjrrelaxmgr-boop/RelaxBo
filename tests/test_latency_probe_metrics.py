@@ -27,7 +27,12 @@ class LatencyProbeMetricRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["ok"])
         self.assertIn("first_query_ms", result)
         self.assertNotIn("pk_select_ms", result)
-        report = diag.format_latency_report(result)
+        with patch.object(diag, "_get_db", return_value=db), \
+             patch.object(diag, "_detect_active_db_source", return_value={
+                 "provider": "sqlite_local", "active_source": "test",
+                 "active_url": "",
+             }):
+            report = diag.format_latency_report(result)
         self.assertIn("أول استعلام", report)
         self.assertNotIn("PK SELECT", report)
 
