@@ -23,6 +23,8 @@ db_diagnostics.py — واجهة تشخيص وصيانة قاعدة البيان
 
 import os
 import ssl
+import urllib.request
+import urllib.error
 import time
 import socket
 import asyncio
@@ -1390,49 +1392,20 @@ def _detect_bot_cloud() -> Dict[str, Any]:
 
 
 def _guess_db_region(db_host: str) -> Dict[str, Any]:
-    result: Dict[str, Any] = {"provider": "unknown", "region": "unknown", "confidence": "low"}
+    """Identify the DB provider only; hostnames/env hints are not proof of region."""
     h = (db_host or "").lower().strip()
-    env_region = (os.getenv("DB_REGION") or os.getenv("TIMESCALE_REGION")
-                  or os.getenv("DATABASE_REGION"))
-    if env_region:
-        normalized = _normalize_render_region(env_region) or env_region
-        result["region"] = normalized
-        result["confidence"] = "high"
-        if "timescale.com" in h:
-            result["provider"] = "timescale"
-        elif "aivencloud.com" in h:
-            result["provider"] = "aiven"
-        elif "rds.amazonaws.com" in h:
-            result["provider"] = "aws_rds"
-        return result
-    if not h:
-        return result
+    provider = "unknown"
     if "aivencloud.com" in h:
-        result["provider"] = "aiven"
-        for hint, region in _AIVEN_REGION_HINTS.items():
-            if hint in h:
-                result["region"] = region
-                result["confidence"] = "medium"
-                return result
-        result["confidence"] = "low"
-        return result
-    if "timescale.com" in h:
-        result["provider"] = "timescale"
-        result["confidence"] = "low"
-        return result
-    if "rds.amazonaws.com" in h:
-        result["provider"] = "aws_rds"
-        for p in h.split("."):
-            if any(p.startswith(prefix) for prefix in ("eu-", "us-", "ap-", "ca-", "sa-")):
-                result["region"] = p
-                result["confidence"] = "high"
-                return result
-        return result
-    if "cloudsql" in h or "gcp" in h:
-        result["provider"] = "gcp"
-        return result
-    return result
-
+        provider = "aiven"
+    elif "timescale.com" in h:
+        provider = "timescale"
+    elif "rds.amazonaws.com" in h:
+        provider = "aws_rds"
+    elif "cloudsql" in h or "gcp" in h:
+        provider = "gcp"
+    return {"provider": provider, "region": "unknown",
+            "confidence": "none", "verified": False,
+            "source": "provider_hostname_only"}
 
 def _infer_region_from_rtt(tcp_ms, bot_info, db_info) -> Dict[str, Any]:
     out = {"cross_region": None, "confidence": "low", "reason": "", "inferred": False}
@@ -1463,91 +1436,48 @@ def _infer_region_from_rtt(tcp_ms, bot_info, db_info) -> Dict[str, Any]:
 
 
 def _detect_cross_region(bot_info, db_info, tcp_ms=None) -> Dict[str, Any]:
-    out = {
-        "cross_region": None,
-        "bot_region": bot_info.get("region", "unknown"),
-        "db_region": db_info.get("region", "unknown"),
-        "bot_provider": bot_info.get("provider", "unknown"),
-        "db_provider": db_info.get("provider", "unknown"),
-        "confidence": "low", "recommendation": "",
-        "inferred_from_rtt": False, "inference_reason": "",
-    }
+    """Compare geography only when both locations came from provider APIs."""
     bot_r = bot_info.get("region", "unknown")
     db_r = db_info.get("region", "unknown")
-    if tcp_ms is not None and tcp_ms > 0:
-        inference = _infer_region_from_rtt(tcp_ms, bot_info, db_info)
-        if inference.get("confidence") == "high":
-            out["cross_region"] = inference["cross_region"]
-            out["confidence"] = "high"
-            out["inferred_from_rtt"] = True
-            out["inference_reason"] = inference["reason"]
-            if inference["cross_region"] is False:
-                out["recommendation"] = (
-                    f"✅ {inference['reason']}.\n"
-                    f"   RTT={tcp_ms:.0f}ms → نفس المنطقة قطعياً.\n"
-                    f"   💡 لتحديد اسم المنطقة الدقيق، أضف "
-                    f"<code>RENDER_SERVICE_REGION=singapore</code> "
-                    f"و<code>DB_REGION=ap-southeast-1</code> في Render → Environment."
-                )
-            else:
-                out["recommendation"] = (
-                    f"🚨 {inference['reason']}.\n"
-                    f"   RTT={tcp_ms:.0f}ms → مناطق مختلفة.\n"
-                    f"   ✅ الحل: انقل البوت و DB إلى نفس المنطقة."
-                )
-            return out
-    if bot_r != "unknown" and db_r != "unknown":
-        out["confidence"] = ("high" if (bot_info.get("confidence") == "high"
-                                        and db_info.get("confidence") == "high") else "medium")
-        if bot_r == db_r:
-            out["cross_region"] = False
-            out["recommendation"] = f"✅ البوت و DB في نفس المنطقة ({bot_r}). RTT الطبيعي المتوقع 1-5ms."
-            return out
-        out["cross_region"] = True
+    out = {
+        "cross_region": None,
+        "bot_region": bot_r,
+        "db_region": db_r,
+        "bot_provider": bot_info.get("provider", "unknown"),
+        "db_provider": db_info.get("provider", "unknown"),
+        "confidence": "none",
+        "recommendation": "",
+        "inferred_from_rtt": False,
+        "inference_reason": "",
+        "bot_verified": bool(bot_info.get("verified")),
+        "db_verified": bool(db_info.get("verified")),
+    }
+    if not (out["bot_verified"] and out["db_verified"]
+            and bot_r not in ("", "unknown", None)
+            and db_r not in ("", "unknown", None)):
+        missing = []
+        if not out["bot_verified"]:
+            missing.append("Render API metadata غير متاحة/غير مؤكدة")
+        if not out["db_verified"]:
+            missing.append("Aiven API metadata غير متاحة/غير مؤكدة")
         out["recommendation"] = (
-            f"🚨 البوت في {bot_r} و DB في {db_r} — منطقتان مختلفتان!\n"
-            f"   كل استعلام يقطع مسافة جغرافية (~500-5000km).\n"
-            f"   ✅ الحل: انقل البوت إلى {db_r} أو انقل DB إلى {bot_r}."
+            "ℹ️ لا يمكن الجزم بتطابق المناطق حتى الآن: "
+            + "؛ ".join(missing)
+            + ". زمن TCP يُعرض كمؤشر اتصال فقط ولا يحدد الموقع الجغرافي."
         )
         return out
-    inference = _infer_region_from_rtt(tcp_ms, bot_info, db_info)
-    if inference.get("inferred"):
-        out["cross_region"] = inference["cross_region"]
-        out["confidence"] = inference["confidence"]
-        out["inferred_from_rtt"] = True
-        out["inference_reason"] = inference["reason"]
-        if inference["cross_region"] is False:
-            out["recommendation"] = (
-                f"✅ {inference['reason']}.\n"
-                f"   RTT={tcp_ms:.0f}ms → نفس المنطقة.\n"
-                f"   💡 لتحديد اسم المنطقة الدقيق، أضف "
-                f"<code>RENDER_SERVICE_REGION</code> + "
-                f"<code>DB_REGION</code> في Render → Environment."
-            )
-        elif inference["cross_region"] is True:
-            out["recommendation"] = (
-                f"🚨 {inference['reason']}.\n"
-                f"   RTT={tcp_ms:.0f}ms → مناطق مختلفة.\n"
-                f"   ✅ الحل: انقل البوت و DB إلى نفس المنطقة."
-            )
-        else:
-            out["recommendation"] = (
-                f"🟡 {inference['reason']}.\n"
-                f"   RTT={tcp_ms:.0f}ms — غير حاسم.\n"
-                f"   💡 للحصول على تحديد دقيق، أضف "
-                f"<code>RENDER_SERVICE_REGION</code> + "
-                f"<code>DB_REGION</code> env vars."
-            )
-        return out
-    out["recommendation"] = (
-        "ℹ️ لا يمكن تحديد المناطق:\n"
-        "   • bot_region=unknown (أضف RENDER_SERVICE_REGION)\n"
-        "   • db_region=unknown (أضف DB_REGION)\n"
-        "   • TCP=0 (لم يُقَس)\n"
-        "💡 الحل: اضبط env vars في Render:\n"
-        "   RENDER_SERVICE_REGION=singapore\n"
-        "   DB_REGION=ap-southeast-1"
-    )
+    out["confidence"] = "high"
+    if str(bot_r).lower() == str(db_r).lower():
+        out["cross_region"] = False
+        out["recommendation"] = (
+            f"✅ المزودان يؤكدان وجود الخدمة في المنطقة نفسها ({bot_r})."
+        )
+    else:
+        out["cross_region"] = True
+        out["recommendation"] = (
+            f"⚠️ بيانات المزودين تؤكد اختلاف المنطقة: "
+            f"Render={bot_r} | Aiven={db_r}."
+        )
     return out
 
 
@@ -4687,6 +4617,84 @@ async def get_diagnostics_data(top_n: int = 15) -> Dict[str, Any]:
             "db_type": _get_db_type(), "version": VERSION}
 
 
+async def _fetch_json_readonly(url: str, headers: Dict[str, str], timeout: float = 5.0) -> Dict[str, Any]:
+    def _request():
+        req = urllib.request.Request(url, headers=headers, method="GET")
+        with urllib.request.urlopen(req, timeout=timeout) as response:
+            if response.status != 200:
+                raise RuntimeError(f"HTTP {response.status}")
+            return response.read(1024 * 1024)
+    raw = await asyncio.to_thread(_request)
+    import json
+    data = json.loads(raw.decode("utf-8"))
+    return data if isinstance(data, dict) else {}
+
+
+async def _get_render_region_from_api() -> Dict[str, Any]:
+    token = os.getenv("RENDER_API_KEY")
+    service_id = os.getenv("RENDER_SERVICE_ID")
+    if not token or not service_id:
+        return {"provider": "render", "region": "unknown",
+                "verified": False, "confidence": "none",
+                "source": "render_api_not_configured"}
+    try:
+        data = await _fetch_json_readonly(
+            f"https://api.render.com/v1/services/{service_id}",
+            {"Authorization": f"Bearer {token}", "Accept": "application/json"})
+        service = data.get("service", data)
+        raw_region = service.get("region") if isinstance(service, dict) else None
+        region = _normalize_render_region(str(raw_region or ""))
+        if not region:
+            raise ValueError("Render API response did not include a recognized region")
+        return {"provider": "render", "region": region, "verified": True,
+                "confidence": "high", "source": "render_api"}
+    except Exception as exc:
+        logger.warning("Render region lookup failed: %s", type(exc).__name__)
+        return {"provider": "render", "region": "unknown",
+                "verified": False, "confidence": "none",
+                "source": "render_api_error"}
+
+
+def _normalize_aiven_cloud_region(raw: str) -> Optional[str]:
+    """Return an AWS region only; other Aiven clouds are not comparable to Render regions."""
+    value = (raw or "").strip().lower()
+    if not value.startswith("aws-"):
+        return None
+    match = _re_sql_fix.fullmatch(
+        r"aws-((?:us|eu|ap|ca|sa|af|me)-[a-z0-9-]+[0-9])", value
+    )
+    return match.group(1) if match else None
+
+
+async def _get_aiven_region_from_api() -> Dict[str, Any]:
+    token = os.getenv("AIVEN_API_TOKEN") or os.getenv("AIVEN_TOKEN")
+    project = os.getenv("AIVEN_PROJECT")
+    service_name = os.getenv("AIVEN_SERVICE")
+    if not token or not project or not service_name:
+        return {"provider": "aiven", "region": "unknown",
+                "verified": False, "confidence": "none",
+                "source": "aiven_api_not_configured"}
+    try:
+        from urllib.parse import quote
+        url = ("https://api.aiven.io/v1/project/" + quote(project, safe="")
+               + "/service/" + quote(service_name, safe=""))
+        data = await _fetch_json_readonly(
+            url, {"Authorization": f"aivenv1 {token}",
+                  "Accept": "application/json"})
+        service = data.get("service", {})
+        raw_cloud = service.get("cloud_name") if isinstance(service, dict) else None
+        region = _normalize_aiven_cloud_region(str(raw_cloud or ""))
+        if not region:
+            raise ValueError("Aiven API response did not include a recognized cloud_name")
+        return {"provider": "aiven", "region": region, "cloud_name": raw_cloud,
+                "verified": True, "confidence": "high", "source": "aiven_api"}
+    except Exception as exc:
+        logger.warning("Aiven region lookup failed: %s", type(exc).__name__)
+        return {"provider": "aiven", "region": "unknown",
+                "verified": False, "confidence": "none",
+                "source": "aiven_api_error"}
+
+
 async def get_region_info() -> Dict[str, Any]:
     cached = _cache_get("region_info")
     if cached is not None:
@@ -4699,16 +4707,28 @@ async def get_region_info() -> Dict[str, Any]:
         if host == "?":
             url = (getattr(db, "DATABASE_URL", "") or os.getenv("DATABASE_URL", ""))
             try:
-                p = urlparse(url)
-                host = p.hostname or "?"
+                host = urlparse(url).hostname or "?"
             except Exception:
                 pass
-    bot_info = _detect_bot_cloud()
-    db_info = _guess_db_region(host)
+    bot_info, db_api_info = await asyncio.gather(
+        _get_render_region_from_api(), _get_aiven_region_from_api(),
+        return_exceptions=True)
+    if isinstance(bot_info, BaseException):
+        bot_info = {"provider": "render", "region": "unknown",
+                    "verified": False, "confidence": "none",
+                    "source": "render_api_error"}
+    if isinstance(db_api_info, BaseException):
+        db_api_info = {"provider": "aiven", "region": "unknown",
+                       "verified": False, "confidence": "none",
+                       "source": "aiven_api_error"}
+    db_guess = _guess_db_region(host)
+    db_info = db_api_info if db_guess.get("provider") == "aiven" else db_guess
+    if db_guess.get("provider") != "aiven":
+        db_info["provider"] = db_guess.get("provider", "unknown")
     cross = _detect_cross_region(bot_info, db_info, tcp_ms=None)
-    result = {"bot": bot_info, "db": db_info,
-              "cross_region": cross, "db_host": host}
-    _cache_set("region_info", result, ttl=3600.0)
+    result = {"bot": bot_info, "db": db_info, "cross_region": cross,
+              "db_host": host}
+    _cache_set("region_info", result, ttl=900.0)
     return result
 
 
