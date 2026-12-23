@@ -2192,12 +2192,10 @@ async def show_slow_queries(update: Update,
         if not hasattr(DB, "get_slowest_queries"):
             raise AttributeError("DB.get_slowest_queries غير موجود")
 
-        rows = await _cached_db_call(
-            "slow_queries_15",
-            lambda: DB.get_slowest_queries(limit=15),
-            ttl=30.0,
-            force_refresh=False,
-        )
+        # This report reads the process-local slow-query ring buffer.
+        # Bypass the analytics cache so newly recorded slow queries appear
+        # immediately when the developer opens or refreshes this report.
+        rows = await DB.get_slowest_queries(limit=15)
         rows = rows or []
 
         lines = [
