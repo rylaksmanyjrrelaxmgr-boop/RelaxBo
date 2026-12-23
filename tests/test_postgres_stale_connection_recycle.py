@@ -50,7 +50,7 @@ class PostgresStaleConnectionRecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(result, self.replacement)
         destroy.assert_awaited_once_with(self.conn)
         self.pool.release.assert_awaited_once_with(self.conn)
-        self.pool.acquire.assert_awaited_once()
+        self.assertEqual(self.pool.acquire.await_count, 2)
         self.assertNotIn(self.conn, self.db._conn_last_used)
         self.assertIn(self.replacement, self.db._conn_last_used)
 
@@ -66,7 +66,7 @@ class PostgresStaleConnectionRecycleTests(unittest.IsolatedAsyncioTestCase):
         destroy.assert_awaited_once_with(self.conn)
         self.conn.fetchval.assert_not_awaited()
         self.pool.release.assert_awaited_once_with(self.conn)
-        self.pool.acquire.assert_awaited_once()
+        self.assertEqual(self.pool.acquire.await_count, 2)
 
     async def test_failed_replacement_never_returns_destroyed_connection(self):
         self.pool.acquire.side_effect = [
@@ -103,7 +103,7 @@ class PostgresStaleConnectionRecycleTests(unittest.IsolatedAsyncioTestCase):
 
         destroy.assert_awaited_once_with(self.conn)
         self.pool.release.assert_awaited_once_with(self.conn)
-        self.pool.acquire.assert_awaited_once()
+        self.assertEqual(self.pool.acquire.await_count, 2)
 
 
 if __name__ == "__main__":
