@@ -95,5 +95,7 @@ jobs:
         run: python -m unittest discover -s tests -p "test_restore_state_guard.py" -v
       - name: Test manual backup reporting
         run: python -m unittest discover -s tests -p "test_manual_backup_reporting.py" -v
+      - name: Test live slow-query report refresh
+        run: python -m unittest discover -s tests -p "test_slow_queries_live_refresh.py" -v
       - name: Build production Docker image
         run: docker build --pull --tag relaxbo-ci:pr .
