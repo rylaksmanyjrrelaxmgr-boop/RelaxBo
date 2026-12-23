@@ -1524,6 +1524,35 @@ _ADMIN_LOGS_LATENCY_QUERY = (
 _ADMIN_LOGS_LATENCY_COLUMN_COUNT = 6
 
 
+async def _get_latency_region_context(
+    host: str,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Use provider metadata for latency reports; retain env hints as unverified."""
+    fallback_db = _guess_db_region(host)
+    try:
+        region_info = await get_region_info()
+        db_info = region_info.get("db")
+        if not isinstance(db_info, dict):
+            db_info = fallback_db
+
+        api_bot_info = region_info.get("bot")
+        if isinstance(api_bot_info, dict) and api_bot_info.get("verified"):
+            bot_info = api_bot_info
+        else:
+            # Render's injected region is useful for display, but is not API proof.
+            bot_info = _detect_bot_cloud()
+        return bot_info, db_info
+    except Exception as exc:
+        logger.warning(
+            "Latency region metadata lookup failed: %s", type(exc).__name__
+        )
+        if fallback_db.get("provider") == "aiven":
+            fallback_db = _apply_aiven_region_hint(
+                fallback_db, os.getenv("DB_REGION", "")
+            )
+        return _detect_bot_cloud(), fallback_db
+
+
 async def _probe_db_latency(*, force: bool = False, socket_timeout: float = 5.0) -> Dict[str, Any]:
     if not force:
         cached = _cache_get("latency_probe")
@@ -1577,8 +1606,7 @@ async def _probe_db_latency(*, force: bool = False, socket_timeout: float = 5.0)
         result["active_db_source"] = active_info.get("active_source", "unknown")
     except Exception as e:
         logger.debug(f"parse DATABASE_URL: {e}")
-    db_region = _guess_db_region(host)
-    bot_region = _detect_bot_cloud()
+    bot_region, db_region = await _get_latency_region_context(host)
     result["db_region"] = db_region
     result["bot_region"] = bot_region
     tcp_ms: Optional[float] = None
