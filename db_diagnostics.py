@@ -1298,6 +1298,19 @@ async def diagnose_databases() -> str:
 
 def format_active_db_line() -> str:
     active = _detect_active_db_source(_get_db())
+    # Show an explicitly unverified Aiven region hint in this human-facing
+    # summary, without changing active-source detection or region verification.
+    if (active.get("provider") == "aiven"
+            and active.get("region", "unknown") == "unknown"):
+        hinted = _apply_aiven_region_hint(
+            {"provider": "aiven", "region": "unknown",
+             "verified": False, "confidence": "none",
+             "source": "provider_hostname_only"},
+            os.getenv("DB_REGION", ""),
+        )
+        active = dict(active)
+        active["region"] = hinted.get("region", "unknown")
+        active["region_source"] = hinted.get("source", "provider_hostname_only")
     if active.get("provider") == "sqlite_local":
         return "🗄️ <b>DB النشطة:</b> SQLite (محلي)"
     if not active.get("active_url"):
