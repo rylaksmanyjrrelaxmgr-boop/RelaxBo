@@ -323,6 +323,8 @@ def _patch_target(rel_path, patch_list):
         src = fh.read()
     if MARKER in src:
         return 'skip', 'الرقعة مطبّقة سلفاً (idempotent)'
+    if rel_path == 'db_diagnostics.py' and 'DB-LATENCY-DIAGNOSTICS-V1' in src:
+        return 'skip', 'منطق الكمون مملوك للمصدر؛ تخطّي رقع التشخيص القديمة'
 
     patched = src
     for name, olds, new in patch_list:
