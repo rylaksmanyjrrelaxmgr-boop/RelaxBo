@@ -5,6 +5,7 @@ boundaries. They never contact Telegram or a production database.
 """
 import asyncio
 import unittest
+from contextlib import ExitStack
 from unittest.mock import AsyncMock, patch
 
 import payment_notification_outbox as worker
@@ -23,9 +24,12 @@ class PaymentNotificationOutboxLoopTests(unittest.IsolatedAsyncioTestCase):
 
     async def _run_until_next_sleep(self, patches):
         """Run one worker pass; stop at its next sleep without leaking tasks."""
-        with patches, patch.object(
-            worker.asyncio, "sleep", side_effect=asyncio.CancelledError
-        ):
+        with ExitStack() as stack:
+            for item in patches:
+                stack.enter_context(item)
+            stack.enter_context(patch.object(
+                worker.asyncio, "sleep", side_effect=asyncio.CancelledError
+            ))
             with self.assertRaises(asyncio.CancelledError):
                 await worker.payment_notification_outbox_loop(object())
 
