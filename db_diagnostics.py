@@ -2238,44 +2238,21 @@ async def _probe_system(*, prime_cpu: bool = False) -> Dict[str, Any]:
 def _identify_bottleneck(data: Dict[str, Any]) -> Dict[str, Any]:
     comps: List[Dict[str, Any]] = []
     def _add(name, kind, value, unit, severity, weight):
-        comps.append({"component": name, "kind": kind,
-                      "value": round(float(value), 1),
-                      "unit": unit, "severity": severity,
-                      "weight": round(float(weight), 2)})
+        comps.append({"component": name, "kind": kind, "value": round(float(value), 1),
+                      "unit": unit, "severity": severity, "weight": round(float(weight), 2)})
     db_p = data.get("database") or {}
     cross = db_p.get("cross_region") or {}
-    same_region_confirmed = (cross.get("cross_region") is False
-                             and cross.get("inferred_from_rtt") is True)
     loop_p = data.get("event_loop") or {}
     in_startup = bool(loop_p.get("_startup_window", False))
-    net_db = data.get("network_db") or {}
-    db_tcp = float(net_db.get("tcp_ms") or 0)
-    if same_region_confirmed:
-        db_tcp = 0.0
-    if db_tcp > 0:
-        if db_tcp < _NET_DB_RTT_LOW_SAME_DC:
-            sev = "low"
-        elif db_tcp < _NET_DB_RTT_LOW_SAME_REGION:
-            sev = "low"
-        elif db_tcp < _NET_DB_RTT_MEDIUM:
-            sev = "medium"
-        elif db_tcp < _NET_DB_RTT_HIGH:
-            sev = "high"
-        else:
-            sev = "critical"
-        _add("network_db", "time", db_tcp, "ms", sev, db_tcp * 3.0)
+    # TCP connect is a fresh-socket setup measurement, not recurring query RTT.
+    # warm_median_ms is the observed query round-trip; never subtract TCP from it.
     warm = float(db_p.get("warm_median_ms") or 0)
     if warm > 0:
-        internal_ms = max(0.0, warm - db_tcp) if db_tcp > 0 else warm
-        if internal_ms < _INTERNAL_DB_LOW:
-            sev = "low"
-        elif internal_ms < _INTERNAL_DB_MEDIUM:
-            sev = "medium"
-        elif internal_ms < _INTERNAL_DB_HIGH:
-            sev = "high"
-        else:
-            sev = "critical"
-        _add("database_internal", "time", internal_ms, "ms", sev, internal_ms * 3.0)
+        if warm < _INTERNAL_DB_LOW: sev = "low"
+        elif warm < _INTERNAL_DB_MEDIUM: sev = "medium"
+        elif warm < _INTERNAL_DB_HIGH: sev = "high"
+        else: sev = "critical"
+        _add("database_query", "time", warm, "ms", sev, warm * 3.0)
     lag = float(loop_p.get("p90_ms") or loop_p.get("median_ms") or 0)
     if lag > 0 and not in_startup:
         if lag < 20: sev = "low"
@@ -2283,8 +2260,7 @@ def _identify_bottleneck(data: Dict[str, Any]) -> Dict[str, Any]:
         elif lag < 200: sev = "high"
         else: sev = "critical"
         _add("event_loop", "time", lag, "ms", sev, lag * 5.0)
-    fs_p = data.get("filesystem") or {}
-    fs_w = float(fs_p.get("write_1mb_ms") or 0)
+    fs_w = float((data.get("filesystem") or {}).get("write_1mb_ms") or 0)
     if fs_w > 0 and not in_startup:
         if fs_w < 30: sev = "low"
         elif fs_w < 100: sev = "medium"
@@ -2298,7 +2274,7 @@ def _identify_bottleneck(data: Dict[str, Any]) -> Dict[str, Any]:
         elif cpu < 85: sev = "medium"
         elif cpu < 95: sev = "high"
         else: sev = "critical"
-        _add("cpu", "percent", cpu, "%", sev, cpu * 1.0)
+        _add("cpu", "percent", cpu, "%", sev, cpu)
     ram = float(sys_p.get("ram_percent") or 0)
     if ram > 0 and not in_startup:
         if ram < 85: sev = "low"
@@ -2306,8 +2282,7 @@ def _identify_bottleneck(data: Dict[str, Any]) -> Dict[str, Any]:
         elif ram < 97: sev = "high"
         else: sev = "critical"
         _add("ram", "percent", ram, "%", sev, ram * 0.8)
-    net_tg = data.get("network_telegram") or {}
-    tg_tcp = float(net_tg.get("tcp_ms") or 0)
+    tg_tcp = float((data.get("network_telegram") or {}).get("tcp_ms") or 0)
     if tg_tcp > 0:
         if tg_tcp < 300: sev = "low"
         elif tg_tcp < 500: sev = "medium"
@@ -2315,77 +2290,38 @@ def _identify_bottleneck(data: Dict[str, Any]) -> Dict[str, Any]:
         else: sev = "critical"
         _add("network_telegram", "time", tg_tcp, "ms", sev, tg_tcp * 0.2)
     comps.sort(key=lambda x: -x["weight"])
-    sev_rank = {"low": 0, "medium": 1, "high": 2, "critical": 3}
-    max_sev = "low"
-    for c in comps:
-        if sev_rank.get(c["severity"], 0) > sev_rank.get(max_sev, 0):
-            max_sev = c["severity"]
+    ranks = {"low": 0, "medium": 1, "high": 2, "critical": 3}
+    max_sev = max((x["severity"] for x in comps), key=lambda x: ranks.get(x, 0), default="low")
     if max_sev == "low" or not comps:
         return {"primary": "none", "severity": "low",
-                "explanation": "🟢 لا يوجد bottleneck — كل الأبعاد طبيعية.",
-                "recommendation": "الأداء جيد — لا حاجة لتعديل.",
-                "ranked": comps, "cross_region": cross,
-                "startup_window": in_startup}
-    candidates = [c for c in comps if c["severity"] == max_sev]
-    candidates.sort(key=lambda x: -x["weight"])
-    top = candidates[0]
-    top_name = top["component"]
-    tv = top["value"]
-    tu = top["unit"]
+                "explanation": "🟢 لا يوجد bottleneck واضح في القياسات الحالية.",
+                "recommendation": "الأداء المقاس مقبول — لا حاجة لتعديل بناءً على هذا الفحص.",
+                "ranked": comps, "cross_region": cross, "startup_window": in_startup}
+    top = sorted((x for x in comps if x["severity"] == max_sev),
+                 key=lambda x: -x["weight"])[0]
+    name, value, unit = top["component"], top["value"], top["unit"]
     explanations = {
-        "network_db": (f"🟠 الشبكة بين البوت و DB تُضيف ~{tv:.0f}{tu} لكل استعلام (TCP RTT)."),
-        "database_internal": (f"🟠 DB نفسه بطيء: زمن داخلي = {tv:.0f}{tu} "
-                              f"(بعد خصم RTT الشبكة — المتوقع < {_INTERNAL_DB_LOW:.0f}ms)."),
-        "event_loop": (f"🟠 Event loop lag (p90) = {tv:.0f}{tu} — البوت مشبع."),
-        "filesystem": f"🟠 كتابة 1MB تستغرق {tv:.0f}{tu}.",
-        "cpu": f"🟠 CPU = {tv:.0f}{tu} — الخادم مشبع.",
-        "ram": f"🟠 RAM = {tv:.0f}{tu} — احتمال swap.",
-        "network_telegram": f"🟡 RTT إلى Telegram = {tv:.0f}{tu}.",
+        "database_query": (f"🟠 زمن SELECT 1 المرصود عبر الاتصال المستخدم = {value:.0f}{unit}. "
+                           "القياس يشمل الشبكة والخادم ولا يفصل بينهما."),
+        "event_loop": f"🟠 Event loop lag (p90) = {value:.0f}{unit} — البوت قد يكون مشغولاً.",
+        "filesystem": f"🟠 كتابة 1MB تستغرق {value:.0f}{unit}.",
+        "cpu": f"🟠 CPU = {value:.0f}{unit} — استهلاك مرتفع.",
+        "ram": f"🟠 RAM = {value:.0f}{unit} — راجع الذاكرة المتاحة.",
+        "network_telegram": f"🟡 زمن TCP إلى Telegram = {value:.0f}{unit}.",
     }
     recommendations = {
-        "network_db": ("✅ انقل البوت و DB إلى نفس المنطقة الجغرافية. "
-                       "استخدم PgBouncer قريباً من البوت لتقليل round-trips. "
-                       "قلّل عدد الاستعلامات في المسارات الساخنة (N+1 patterns)."),
-        "database_internal": ("✅ راجع pg_stat_activity، شغّل VACUUM ANALYZE، "
-                              "اضبط shared_buffers (≥ 25% RAM)."),
-        "event_loop": ("✅ ابحث عن استدعاءات sync في async code: requests، "
-                       "time.sleep، psycopg2، file I/O."),
-        "filesystem": "✅ تجنّب كتابة ملفات كبيرة. استخدم /tmp فقط.",
-        "cpu": ("✅ قلّل MAX_CHANNELS_PER_CYCLE، راجع العمليات الثقيلة "
-                "(OCR، NSFW)، ارفع الـ tier."),
-        "ram": "✅ راجع caches، قلّل max_size، ارفع الـ tier.",
-        "network_telegram": ("✅ عادةً لا يحتاج إجراءً. تحقّق من status.telegram.org "
-                             "فقط إذا تجاوز 600ms."),
+        "database_query": ("قِس الاستعلامات الفعلية البطيئة، وافصل زمن انتظار pool "
+                           "عن زمن تنفيذ SQL قبل تعديل الشبكة أو إعدادات PostgreSQL."),
+        "event_loop": "ابحث عن استدعاءات sync داخل async code مثل requests وtime.sleep وfile I/O.",
+        "filesystem": "راجع عمليات الكتابة والقراءة الكبيرة.",
+        "cpu": "راجع العمليات الثقيلة ومعدل المهام قبل تغيير الخطة.",
+        "ram": "راجع caches واستهلاك الذاكرة قبل تغيير حدودها.",
+        "network_telegram": "راقب القياس؛ لا يلزم إجراء عادةً إلا إذا استمر الارتفاع.",
     }
-    if top_name == "network_db" and cross.get("cross_region") is True:
-        bot_r_raw = cross.get("bot_region", "?")
-        db_r_raw = cross.get("db_region", "?")
-        bot_r = _esc(bot_r_raw)
-        db_r = _esc(db_r_raw)
-        inferred = cross.get("inferred_from_rtt", False)
-        note = " (مُستنتَج من RTT)" if inferred else ""
-        recommendations["network_db"] = (
-            f"🚨 <b>Cross-Region مؤكّد{note}</b>: "
-            f"البوت في <code>{bot_r}</code>، DB في <code>{db_r}</code>.\n"
-            f"✅ <b>الحل الجذري</b>: انقل البوت إلى <code>{db_r}</code> "
-            f"أو DB إلى <code>{bot_r}</code> → RTT ينخفض من "
-            f"{tv:.0f}ms إلى 1-3ms (تسريع 10-40×).\n"
-            f"⚡ <b>حل مؤقت</b>: PgBouncer قد يوفّر 30-50%.")
-        explanations["network_db"] = (
-            f"🚨 Cross-Region{note}: البوت ({bot_r}) و DB ({db_r}) في "
-            f"منطقتين مختلفتين. RTT = {tv:.0f}{tu}.")
-    elif top_name == "network_db" and cross.get("cross_region") is False:
-        recommendations["network_db"] = (
-            f"✅ <b>البوت و DB في نفس المنطقة</b>"
-            f"{' (مُستنتَج من RTT)' if cross.get('inferred_from_rtt') else ''}. "
-            f"RTT={tv:.0f}ms طبيعي للشبكة الداخلية.\n"
-            f"💡 لتحسين أكثر: قلّل عدد الاستعلامات في المسارات الساخنة "
-            f"(N+1 patterns).")
-    return {"primary": top_name, "severity": max_sev,
-            "explanation": explanations.get(top_name, ""),
-            "recommendation": recommendations.get(top_name, ""),
-            "ranked": comps, "cross_region": cross,
-            "startup_window": in_startup}
+    return {"primary": name, "severity": max_sev,
+            "explanation": explanations.get(name, ""),
+            "recommendation": recommendations.get(name, ""),
+            "ranked": comps, "cross_region": cross, "startup_window": in_startup}
 
 
 async def _probe_full_health(*, force: bool = False) -> Dict[str, Any]:
