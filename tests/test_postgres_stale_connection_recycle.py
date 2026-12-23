@@ -37,9 +37,13 @@ class PostgresStaleConnectionRecycleTests(unittest.IsolatedAsyncioTestCase):
         self.pool.release = AsyncMock()
         self.db._pool = self.pool
 
+    async def _destroy_stale(self, conn):
+        self.db._conn_last_used.pop(conn, None)
+
     async def test_failed_idle_ping_returns_only_replacement(self):
         with patch.object(
-            self.db, "_destroy_connection", new=AsyncMock()
+            self.db, "_destroy_connection",
+            new=AsyncMock(side_effect=self._destroy_stale)
         ) as destroy:
             result = await self.db._get_connection()
 
@@ -53,7 +57,8 @@ class PostgresStaleConnectionRecycleTests(unittest.IsolatedAsyncioTestCase):
     async def test_poisoned_transaction_connection_is_replaced(self):
         self.conn.is_in_transaction.return_value = True
         with patch.object(
-            self.db, "_destroy_connection", new=AsyncMock()
+            self.db, "_destroy_connection",
+            new=AsyncMock(side_effect=self._destroy_stale)
         ) as destroy:
             result = await self.db._get_connection()
 
