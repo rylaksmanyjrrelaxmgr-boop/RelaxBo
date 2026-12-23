@@ -4591,6 +4591,48 @@ def _normalize_aiven_cloud_region(raw: str) -> Optional[str]:
     return match.group(1) if match else None
 
 
+def _normalize_aiven_region_hint(raw: str) -> Optional[str]:
+    """Normalize an operator-configured DB_REGION without treating it as verified."""
+    value = (raw or "").strip().lower()
+    if not value or value in ("unknown", "none", "n/a"):
+        return None
+    match = _re_sql_fix.fullmatch(
+        r"(?:aws-)?((?:us|eu|ap|ca|sa|af|me)-[a-z0-9-]+[0-9])", value
+    )
+    if match:
+        return match.group(1)
+    # Explicit Aiven location aliases only. Broad labels such as "europe"
+    # are intentionally excluded because they do not identify one region.
+    aliases = {
+        "frankfurt": "eu-central-1",
+        "virginia": "us-east-1",
+        "oregon": "us-west-2",
+        "singapore": "ap-southeast-1",
+        "sydney": "ap-southeast-2",
+    }
+    return aliases.get(value)
+
+
+def _apply_aiven_region_hint(
+    api_info: Dict[str, Any], raw_hint: str
+) -> Dict[str, Any]:
+    """Prefer verified Aiven API metadata; otherwise expose DB_REGION as unverified."""
+    if (api_info.get("verified")
+            and api_info.get("region") not in ("", "unknown", None)):
+        return api_info
+    hint = _normalize_aiven_region_hint(raw_hint)
+    if not hint:
+        return api_info
+    return {
+        "provider": "aiven",
+        "region": hint,
+        "verified": False,
+        "confidence": "configured",
+        "source": "environment_hint",
+        "api_status": api_info.get("source", "unknown"),
+    }
+
+
 async def _get_aiven_region_from_api() -> Dict[str, Any]:
     token = os.getenv("AIVEN_API_TOKEN") or os.getenv("AIVEN_TOKEN")
     project = os.getenv("AIVEN_PROJECT")
@@ -4647,8 +4689,12 @@ async def get_region_info() -> Dict[str, Any]:
                        "verified": False, "confidence": "none",
                        "source": "aiven_api_error"}
     db_guess = _guess_db_region(host)
-    db_info = db_api_info if db_guess.get("provider") == "aiven" else db_guess
-    if db_guess.get("provider") != "aiven":
+    if db_guess.get("provider") == "aiven":
+        db_info = _apply_aiven_region_hint(
+            db_api_info, os.getenv("DB_REGION", "")
+        )
+    else:
+        db_info = db_guess
         db_info["provider"] = db_guess.get("provider", "unknown")
     cross = _detect_cross_region(bot_info, db_info, tcp_ms=None)
     result = {"bot": bot_info, "db": db_info, "cross_region": cross,
