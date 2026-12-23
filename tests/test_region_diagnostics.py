@@ -10,6 +10,11 @@ class RegionDiagnosticsTests(unittest.TestCase):
             "ap-southeast-1",
         )
 
+    def test_non_aws_aiven_cloud_is_not_compared_to_render_region(self):
+        self.assertIsNone(
+            diag._normalize_aiven_cloud_region("google-europe-west3")
+        )
+
     def test_unknown_cloud_name_stays_unknown(self):
         self.assertIsNone(
             diag._normalize_aiven_cloud_region("unknown-cloud-location")
