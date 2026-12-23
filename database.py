@@ -3777,6 +3777,35 @@ class Database(
             # Diagnostics must never affect database behavior.
             pass
 
+    async def _replace_pg_connection(self, conn, reason: str):
+        """Destroy a stale/poisoned PostgreSQL connection and acquire a replacement.
+
+        The old connection is never returned to the caller, even if destroying,
+        releasing, or acquiring its replacement fails.
+        """
+        started = time.monotonic()
+        logger.warning("🔌 Recycling PostgreSQL connection: %s", reason)
+        try:
+            try:
+                await self._destroy_connection(conn)
+            except Exception as destroy_error:
+                logger.warning(
+                    "PostgreSQL stale connection destroy failed: %s",
+                    destroy_error)
+        finally:
+            try:
+                await self._pool.release(conn)
+            except Exception as release_error:
+                # asyncpg may reject release after terminate(); the connection
+                # is already unusable and must not be handed back to callers.
+                logger.debug(
+                    "PostgreSQL stale connection release: %s",
+                    release_error)
+        try:
+            return await self._acquire_pool_connection()
+        finally:
+            self._log_db_phase("pg_connection_recycle", started)
+
     async def _get_connection(self):
         if self._closing:
             raise RuntimeError("Database is closing")
@@ -3811,17 +3840,10 @@ class Database(
                                     f"idle-in-transaction "
                                     f"(idle={now - last_used:.1f}s) "
                                     f"— destroy+re-acquire")
-                                try:
-                                    await self._destroy_connection(conn)
-                                except Exception:
-                                    pass
-                                try:
-                                    await self._pool.release(conn)
-                                except Exception:
-                                    pass
-                                conn = await asyncio.wait_for(
-                                    self._pool.acquire(),
-                                    timeout=self._connection_timeout)
+                                stale_conn = conn
+                                conn = None
+                                conn = await self._replace_pg_connection(
+                                    stale_conn, "connection is in transaction")
                             else:
                                 try:
                                     await asyncio.wait_for(
@@ -3833,17 +3855,10 @@ class Database(
                                         f"🔌 stale PG conn detected "
                                         f"(idle={now - last_used:.1f}s) "
                                         f"— recycling: {_pe}")
-                                    try:
-                                        await self._destroy_connection(conn)
-                                    except Exception:
-                                        pass
-                                    try:
-                                        await self._pool.release(conn)
-                                    except Exception:
-                                        pass
-                                    conn = await asyncio.wait_for(
-                                        self._pool.acquire(),
-                                        timeout=self._connection_timeout)
+                                    stale_conn = conn
+                                    conn = None
+                                    conn = await self._replace_pg_connection(
+                                        stale_conn, "idle connection ping failed")
                         try:
                             self._conn_last_used[conn] = now
                         except (TypeError, KeyError) as _ck_e:
@@ -3851,6 +3866,10 @@ class Database(
                                 logger.debug(
                                     f"_conn_last_used set: {_ck_e}")
                     except Exception as _pbe:
+                        if conn is None:
+                            raise RuntimeError(
+                                "PostgreSQL connection recycle failed; "
+                                "no usable connection is available") from _pbe
                         logger.debug(
                             f"ping-before-use error (non-fatal): "
                             f"{_pbe}")
