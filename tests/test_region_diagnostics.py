@@ -82,5 +82,28 @@ class RegionDiagnosticsTests(unittest.TestCase):
                      if item["component"] == "database_query")
         self.assertEqual(query["value"], 42.0)
 
+
+    def test_latency_verdict_does_not_subtract_tcp_connect_from_warm_query(self):
+        verdict, diagnosis, recommendation = diag._compute_latency_verdict({
+            "tcp_connect_ms": 44.0,
+            "warm_median_ms": 42.0,
+            "used_pool": True,
+            "cross_region": {"cross_region": None},
+        })
+        self.assertEqual(verdict, "acceptable")
+        self.assertIn("42ms", diagnosis)
+        self.assertIn("شامل للشبكة والخادم", diagnosis)
+        self.assertNotIn("44ms لكل استعلام", diagnosis)
+        self.assertIn("لا يُضاف تلقائياً لكل استعلام", recommendation)
+
+    def test_high_tcp_connect_does_not_make_fast_warm_query_slow(self):
+        verdict, diagnosis, _ = diag._compute_latency_verdict({
+            "tcp_connect_ms": 320.0,
+            "warm_median_ms": 12.0,
+            "used_pool": True,
+        })
+        self.assertEqual(verdict, "good")
+        self.assertIn("12ms", diagnosis)
+
 if __name__ == "__main__":
     unittest.main()
