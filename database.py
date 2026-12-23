@@ -3745,22 +3745,37 @@ class Database(
         Keep MySQL behavior unchanged; PostgreSQL gets two short retries to
         absorb brief pool contention without triggering pool reconstruction.
         """
+        started = time.monotonic()
         attempts = 3 if USE_POSTGRES else 1
-        for attempt in range(attempts):
-            try:
-                return await asyncio.wait_for(
-                    self._pool.acquire(),
-                    timeout=self._connection_timeout)
-            except asyncio.TimeoutError as e:
-                if attempt >= attempts - 1:
-                    raise RuntimeError(
-                        "DB pool acquire timeout") from e
-                delay = 0.25 * (attempt + 1)
+        try:
+            for attempt in range(attempts):
+                try:
+                    return await asyncio.wait_for(
+                        self._pool.acquire(),
+                        timeout=self._connection_timeout)
+                except asyncio.TimeoutError as e:
+                    if attempt >= attempts - 1:
+                        raise RuntimeError(
+                            "DB pool acquire timeout") from e
+                    delay = 0.25 * (attempt + 1)
+                    logger.warning(
+                        "⚠️ PostgreSQL pool acquire timed out "
+                        "(attempt %d/%d); retrying in %.2fs",
+                        attempt + 1, attempts, delay)
+                    await asyncio.sleep(delay)
+        finally:
+            self._log_db_phase("pool_acquire", started)
+
+    def _log_db_phase(self, phase: str, started: float) -> None:
+        """Log slow DB lifecycle phases without query text or parameters."""
+        try:
+            elapsed = time.monotonic() - started
+            if elapsed > self._slow_query_log_threshold:
                 logger.warning(
-                    "⚠️ PostgreSQL pool acquire timed out "
-                    "(attempt %d/%d); retrying in %.2fs",
-                    attempt + 1, attempts, delay)
-                await asyncio.sleep(delay)
+                    "🐌 DB phase %s (%.3fs)", phase, elapsed)
+        except Exception:
+            # Diagnostics must never affect database behavior.
+            pass
 
     async def _get_connection(self):
         if self._closing:
@@ -4106,6 +4121,7 @@ class Database(
 
     @asynccontextmanager
     async def transaction(self):
+        transaction_started = time.monotonic()
         conn = await self._get_connection()
         tx = None
         destroy = False
@@ -4120,6 +4136,7 @@ class Database(
             else:
                 await conn.execute("BEGIN TRANSACTION")
             yield conn
+            commit_started = time.monotonic()
             try:
                 if USE_POSTGRES:
                     await asyncio.wait_for(
@@ -4146,8 +4163,10 @@ class Database(
                         conn.execute("COMMIT"),
                         timeout=self._commit_timeout)
             except BaseException:
-                destroy = True
+                self._log_db_phase("transaction_commit", commit_started)
                 raise
+            else:
+                self._log_db_phase("transaction_commit", commit_started)
         except BaseException as e:
             try:
                 if USE_POSTGRES and tx is not None:
@@ -4189,6 +4208,7 @@ class Database(
                         f"الاتصال سيُتجاهل")
             else:
                 await self._return_connection(conn)
+            self._log_db_phase("transaction_total", transaction_started)
 
     def _redact_slow_query(self, query: str, max_len: int = 500) -> str:
         safe = query[:max_len]
