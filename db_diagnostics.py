@@ -1098,6 +1098,15 @@ def _detect_active_db_source(db) -> Dict[str, Any]:
         region_info = _guess_db_region(out["components"].get("host", ""))
         out["region"] = region_info.get("region", "unknown")
         out["region_confidence"] = region_info.get("confidence", "low")
+        out["region_source"] = region_info.get("source", "provider_hostname_only")
+        if out["provider"] == "aiven":
+            configured_hint = _normalize_aiven_region_hint(
+                os.getenv("DB_REGION", "")
+            )
+            if configured_hint:
+                out["region"] = configured_hint
+                out["region_confidence"] = "configured (unverified)"
+                out["region_source"] = "environment_hint"
     if active_url and not is_sqlite_local:
         for var in _DB_URL_PRIORITY:
             val = os.getenv(var, "")
@@ -1310,11 +1319,16 @@ def format_active_db_line() -> str:
     port = comp.get("port", 0)
     db_name = comp.get("database", "?")
     region = active.get("region", "unknown")
+    region_note = (
+        " <i>(إعداد بيئي غير مؤكّد)</i>"
+        if active.get("region_source") == "environment_hint" else ""
+    )
     return (
         f"🗄️ <b>DB النشطة:</b> "
         f"<code>{_esc(provider)}</code> @ "
         f"<code>{_esc(host)}:{port}/{_esc(db_name)}</code>\n"
         f"   🔌 من: <code>{_esc(src)}</code> | 🌍 <code>{_esc(region)}</code>"
+        f"{region_note}"
     )
 
 
