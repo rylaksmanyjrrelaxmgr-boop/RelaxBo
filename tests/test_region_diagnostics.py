@@ -54,7 +54,7 @@ class RegionDiagnosticsTests(unittest.TestCase):
         self.assertFalse(result["verified"])
 
 
-    def test_active_aiven_db_uses_environment_hint_as_unverified(self):
+    def test_active_db_summary_does_not_override_verified_region_lookup(self):
         from types import SimpleNamespace
         from unittest.mock import patch
 
@@ -67,9 +67,8 @@ class RegionDiagnosticsTests(unittest.TestCase):
         )
         with patch.dict("os.environ", {"DB_REGION": "ap-southeast-1"}):
             result = diag._detect_active_db_source(fake_db)
-        self.assertEqual(result["region"], "ap-southeast-1")
-        self.assertEqual(result["region_source"], "environment_hint")
-        self.assertIn("unverified", result["region_confidence"])
+        self.assertEqual(result["region"], "unknown")
+        self.assertNotEqual(result.get("region_source"), "environment_hint")
 
     def test_valid_db_region_environment_hint_is_unverified(self):
         result = diag._apply_aiven_region_hint(
@@ -82,8 +81,8 @@ class RegionDiagnosticsTests(unittest.TestCase):
         self.assertFalse(result["verified"])
         self.assertEqual(result["source"], "environment_hint")
 
-    def test_db_region_alias_is_normalized_without_claiming_verification(self):
-        result = diag._normalize_aiven_region_hint("Singapore")
+    def test_aws_prefixed_db_region_is_normalized(self):
+        result = diag._normalize_aiven_region_hint("aws-ap-southeast-1")
         self.assertEqual(result, "ap-southeast-1")
 
     def test_ambiguous_or_invalid_db_region_hint_is_ignored(self):
