@@ -4660,7 +4660,7 @@ def _normalize_aiven_cloud_region(raw: str) -> Optional[str]:
     if not value:
         return None
     # Aiven cloud_name examples: aws-ap-southeast-1, google-europe-west3.
-    match = _re.search(r"((?:us|eu|ap|ca|sa|af|me)-[a-z0-9-]+\d)$", value)
+    match = _re_sql_fix.search(r"((?:us|eu|ap|ca|sa|af|me)-[a-z0-9-]+\d)$", value)
     if match:
         return match.group(1)
     aliases = {
