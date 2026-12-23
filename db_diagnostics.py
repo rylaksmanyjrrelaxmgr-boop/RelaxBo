@@ -2171,9 +2171,9 @@ def _identify_bottleneck(data: Dict[str, Any]) -> Dict[str, Any]:
     # warm_median_ms is the observed query round-trip; never subtract TCP from it.
     warm = float(db_p.get("warm_median_ms") or 0)
     if warm > 0:
-        if warm < _INTERNAL_DB_LOW: sev = "low"
-        elif warm < _INTERNAL_DB_MEDIUM: sev = "medium"
-        elif warm < _INTERNAL_DB_HIGH: sev = "high"
+        if warm < 50: sev = "low"
+        elif warm < 100: sev = "medium"
+        elif warm < 200: sev = "high"
         else: sev = "critical"
         _add("database_query", "time", warm, "ms", sev, warm * 3.0)
     lag = float(loop_p.get("p90_ms") or loop_p.get("median_ms") or 0)
