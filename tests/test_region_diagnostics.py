@@ -70,6 +70,42 @@ class RegionDiagnosticsTests(unittest.TestCase):
         self.assertEqual(result["region"], "unknown")
         self.assertNotEqual(result.get("region_source"), "environment_hint")
 
+    def test_active_db_line_displays_valid_aiven_region_hint_as_unverified(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        fake_db = SimpleNamespace(
+            DATABASE_URL="postgresql://user:pass@pg-example.aivencloud.com:25673/defaultdb",
+            DB_TYPE="postgres",
+            USE_POSTGRES=True,
+            USE_MYSQL=False,
+            _pool=None,
+        )
+        with patch.dict("os.environ", {"DB_REGION": "ap-southeast-1"}):
+            with patch.object(diag, "_get_db", return_value=fake_db):
+                line = diag.format_active_db_line()
+
+        self.assertIn("ap-southeast-1", line)
+        self.assertIn("إعداد بيئي غير مؤكّد", line)
+
+    def test_active_db_line_ignores_invalid_aiven_region_hint(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        fake_db = SimpleNamespace(
+            DATABASE_URL="postgresql://user:pass@pg-example.aivencloud.com:25673/defaultdb",
+            DB_TYPE="postgres",
+            USE_POSTGRES=True,
+            USE_MYSQL=False,
+            _pool=None,
+        )
+        with patch.dict("os.environ", {"DB_REGION": "singapore"}):
+            with patch.object(diag, "_get_db", return_value=fake_db):
+                line = diag.format_active_db_line()
+
+        self.assertIn("unknown", line)
+        self.assertNotIn("إعداد بيئي غير مؤكّد", line)
+
     def test_valid_db_region_environment_hint_is_unverified(self):
         result = diag._apply_aiven_region_hint(
             {"provider": "aiven", "region": "unknown",
