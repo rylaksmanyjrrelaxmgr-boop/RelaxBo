@@ -1852,12 +1852,12 @@ def format_latency_report(probe: Dict[str, Any]) -> str:
         lines.append(f"   🗄️ DB: <code>{_esc(db_p)}</code> @ <code>{_esc(db_r)}</code>")
         if cross.get("cross_region") is True:
             if cross.get("inferred_from_rtt"):
-                lines.append(f"   🚨 <b>منطقتان مختلفتان</b> <i>(مُستنتَج من RTT)</i>")
+                lines.append("   ℹ️ لا يمكن استنتاج اختلاف المناطق من زمن الاتصال")
             else:
                 lines.append(f"   🚨 <b>منطقتان مختلفتان!</b>")
         elif cross.get("cross_region") is False:
             if cross.get("inferred_from_rtt"):
-                lines.append(f"   ✅ <b>نفس المنطقة</b> <i>(مُستنتَج من RTT)</i>")
+                lines.append("   ℹ️ لا يمكن استنتاج تطابق المناطق من زمن الاتصال")
             else:
                 lines.append(f"   ✅ نفس المنطقة")
         else:
@@ -2430,7 +2430,7 @@ def format_full_health_report(data: Dict[str, Any]) -> str:
         if net_db.get("dns_ms", 0) > 0:
             lines.append(f"   DNS: <b>{net_db['dns_ms']:.0f}ms</b>")
         if net_db.get("tcp_ms", 0) > 0:
-            lines.append(f"   TCP: <b>{net_db['tcp_ms']:.0f}ms</b>")
+            lines.append(f"   TCP connect: <b>{net_db['tcp_ms']:.0f}ms</b> <i>(فتح اتصال جديد)</i>")
         if net_db.get("tls_status") == "handshake_only" and net_db.get("tls_ms") is not None:
             lines.append(f"   TLS handshake: <b>{net_db['tls_ms']:.0f}ms</b> "
                          f"<i>(الشهادة غير متحقق منها)</i>")
@@ -2454,7 +2454,7 @@ def format_full_health_report(data: Dict[str, Any]) -> str:
         lines.append("")
     db_p = data.get("database") or {}
     if db_p.get("ok"):
-        lines.append("🗄️ <b>DB Internal</b>")
+        lines.append("🗄️ <b>DB query timings</b>")
         if db_p.get("used_pool"):
             pool_ms = db_p.get("pool_acquire_ms", 0)
             lines.append(f"   pool acquire: <b>{pool_ms:.0f}ms</b> <i>(pool warm)</i>")
