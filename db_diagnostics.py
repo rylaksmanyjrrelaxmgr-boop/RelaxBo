@@ -1509,6 +1509,15 @@ async def _detect_users_pk_col(conn) -> str:
     return "user_id"
 
 
+# Keep the fetch benchmark bounded and comparable across supported SQL drivers.
+# It measures retrieval of six representative admin-log columns, not SELECT *.
+_ADMIN_LOGS_LATENCY_QUERY = (
+    "SELECT chat_id, admin_id, action, target_id, reason, created_at "
+    "FROM admin_logs LIMIT 100"
+)
+_ADMIN_LOGS_LATENCY_COLUMN_COUNT = 6
+
+
 async def _probe_db_latency(*, force: bool = False, socket_timeout: float = 5.0) -> Dict[str, Any]:
     if not force:
         cached = _cache_get("latency_probe")
@@ -1538,7 +1547,7 @@ async def _probe_db_latency(*, force: bool = False, socket_timeout: float = 5.0)
                 "first_query_ms": round(first_ms, 2),
                 "warm_queries_ms": [round(x, 2) for x in warm],
                 "warm_median_ms": round(statistics.median(warm), 2),
-                "pk_select_ms": round(first_ms, 2),
+                # SELECT 1 is a connectivity/query probe, not a users PK lookup.
                 "bulk_fetch_ms": 0.0, "bulk_rows": 0,
                 "verdict": _verdict_from_warm(statistics.median(warm)),
                 "diagnosis": "SQLite محلي — لا شبكة.",
@@ -1753,10 +1762,10 @@ async def _probe_db_latency(*, force: bool = False, socket_timeout: float = 5.0)
         try:
             t0 = time.monotonic()
             if db_type == "postgres":
-                rows = await conn.fetch("SELECT * FROM admin_logs LIMIT 100")
+                rows = await conn.fetch(_ADMIN_LOGS_LATENCY_QUERY)
             else:
                 cur = await conn.cursor()
-                await cur.execute("SELECT * FROM admin_logs LIMIT 100")
+                await cur.execute(_ADMIN_LOGS_LATENCY_QUERY)
                 rows = await cur.fetchall()
                 try:
                     await cur.close()
@@ -1764,6 +1773,7 @@ async def _probe_db_latency(*, force: bool = False, socket_timeout: float = 5.0)
                     pass
             result["bulk_fetch_ms"] = round((time.monotonic() - t0) * 1000, 2)
             result["bulk_rows"] = len(rows) if rows else 0
+            result["bulk_fetch_columns"] = _ADMIN_LOGS_LATENCY_COLUMN_COUNT
         except Exception as e:
             result["bulk_fetch_ms"] = -1.0
             result["bulk_rows"] = 0
@@ -1942,7 +1952,9 @@ def format_latency_report(probe: Dict[str, Any]) -> str:
     bulk_rows = int(probe.get("bulk_rows", 0) or 0)
     if bulk > 0 and bulk_rows > 0:
         per_row = bulk / bulk_rows
-        lines.append(f"📦 fetch 100: <b>{bulk:.0f}ms</b> ({per_row:.2f}ms/row)")
+        columns = int(probe.get("bulk_fetch_columns") or 0)
+        scope = f" ({columns} أعمدة)" if columns else ""
+        lines.append(f"📦 fetch 100{scope}: <b>{bulk:.0f}ms</b> ({per_row:.2f}ms/row)")
         lines.append("")
     verdict = str(probe.get("verdict", "unknown"))
     diagnosis = str(probe.get("diagnosis", ""))
