@@ -1803,91 +1803,46 @@ def _verdict_from_warm(warm_ms: float) -> str:
     return "critical"
 
 
+# FIX-POOL-HEADROOM-V9738: latency attribution superseded by verified pooled-query diagnostics.
 def _compute_latency_verdict(result: Dict[str, Any]) -> Tuple[str, str, str]:
-    tcp = float(result.get("tcp_connect_ms") or 0)
-    conn = float(result.get("asyncpg_connect_ms") or 0)
+    """Classify measured warm-query latency without attributing TCP connect to each query."""
     warm = float(result.get("warm_median_ms") or 0)
     first = float(result.get("first_query_ms") or 0)
     pk = float(result.get("pk_select_ms") or 0)
     used_pool = bool(result.get("used_pool", False))
     cross = result.get("cross_region") or {}
-    internal_db = max(0.0, warm - tcp) if tcp > 0 else warm
-    if tcp < 0:
+    pool_note = " عبر pool دافئ" if used_pool else ""
+
+    if warm <= 0:
+        return ("unknown",
+                "ℹ️ لا تتوفر عينة صالحة لزمن الاستعلام الدافئ.",
+                "أعد الفحص؛ لا تستنتج موقعاً جغرافياً أو سبب بطء من قياس TCP وحده.")
+    if warm >= 500:
         return ("critical",
-                "🔴 لا يمكن قياس TCP — الشبكة مقطوعة أو DB غير متاح.",
-                "تحقّق من DATABASE_URL، حالة DB، وأي firewall.")
-    if warm > 200 and tcp < 80:
-        return ("critical",
-                f"🔴 DB بطيء ({warm:.0f}ms) رغم شبكة ممتازة ({tcp:.0f}ms). "
-                f"المشكلة داخل PostgreSQL نفسه — ليس في الشبكة.",
-                "شغّل VACUUM ANALYZE فورًا، راجع pg_stat_statements، "
-                "افحص CPU/RAM على الخادم.")
-    if cross.get("cross_region") is True and tcp > 30:
-        bot_r = cross.get("bot_region", "?")
-        db_r = cross.get("db_region", "?")
-        inferred = cross.get("inferred_from_rtt", False)
-        inferred_note = ("\n   🆕 مُستنتَج من RTT (env vars غائبة)." if inferred else "")
-        return ("acceptable",
-                f"🚨 <b>Cross-Region مؤكّد</b>: "
-                f"البوت في <code>{_esc(bot_r)}</code>، "
-                f"DB في <code>{_esc(db_r)}</code>. "
-                f"كل استعلام يقطع ~{tcp:.0f}ms RTT. "
-                f"DB داخلياً سريع (~{internal_db:.0f}ms).{inferred_note}",
-                f"✅ <b>الحل الجذري</b>: انقل البوت إلى <code>{_esc(db_r)}</code> "
-                f"أو انقل DB إلى <code>{_esc(bot_r)}</code>. "
-                f"النتيجة المتوقعة: 43ms → 1-3ms (تسريع 10-40×).\n"
-                f"⚡ <b>حل مؤقت</b>: فعّل PgBouncer على DB لتقليل round-trips "
-                f"(قد يوفّر 30-50% من التأخير).")
-    if tcp > 30 and warm < 50 and internal_db < 15:
-        inferred_note = ""
-        if cross.get("inferred_from_rtt"):
-            inferred_note = f"\n   💡 الاستنتاج: {cross.get('inference_reason', '')}"
-        return ("acceptable",
-                f"🟡 الشبكة بين البوت و DB تُضيف ~{tcp:.0f}ms لكل "
-                f"استعلام (RTT). DB داخلياً سريع جداً "
-                f"(~{internal_db:.0f}ms). المشكلة في المسافة الجغرافية.{inferred_note}",
-                f"مع {tcp:.0f}ms ذهاب-وإياب، كل استعلام معقّد (3-5 RTTs) "
-                f"يستغرق ~{tcp*3:.0f}-{tcp*5:.0f}ms. "
-                "انقل البوت وDB إلى نفس المنطقة، أو قلّل عدد الاستعلامات "
-                "في المسارات الساخنة (N+1).")
-    if tcp > 300 and warm < 50:
+                f"🔴 زمن SELECT 1 الدافئ{pool_note} مرتفع: {warm:.0f}ms "
+                "(قياس شامل للشبكة والخادم).",
+                "افحص الاستعلامات الفعلية وقياسات الخادم وpg_stat_activity؛ "
+                "لا تشغّل صيانة أو تغيّر إعدادات قبل تحديد السبب.")
+    if warm >= 100:
         return ("slow",
-                f"🟠 زمن TCP ({tcp:.0f}ms) مرتفع جداً، لكن DB يستجيب "
-                f"بسرعة (warm={warm:.0f}ms). المشكلة في الشبكة، لا DB.",
-                "انقل البوت أو DB إلى نفس المنطقة الجغرافية. "
-                "أو استخدم connection pooler (PgBouncer) قريباً منك.")
-    if tcp > 150 and warm < 30:
+                f"🟠 زمن SELECT 1 الدافئ{pool_note} = {warm:.0f}ms "
+                "(لا يمكن فصل زمن الشبكة عن الخادم بهذا الاختبار).",
+                "اجمع قياسات متكررة للاستعلامات الفعلية، وراجع عدد round-trips "
+                "وخطط EXPLAIN قبل أي تعديل.")
+    if warm >= 20:
         return ("acceptable",
-                f"🟡 TCP={tcp:.0f}ms (مقبول)، DB={warm:.0f}ms. "
-                f"هذا يطابق نمط: كل استعلام +{tcp:.0f}ms.",
-                f"مع {tcp:.0f}ms ذهاب-وإياب، كل استعلام معقّد (3-5 "
-                f"round-trips) يستغرق ~{tcp*3:.0f}-{tcp*5:.0f}ms. "
-                "قلّل عدد الاستعلامات أو انقل DB أقرب.")
-    if warm > 500:
-        return ("critical",
-                f"🔴 DB بطيء حتى على SELECT 1 ({warm:.0f}ms). "
-                "الخادم مُشبع أو مشاكل hardware.",
-                "راجع CPU/RAM/disk I/O على خادم PostgreSQL. "
-                "جرّب pg_stat_statements لكشف استعلامات ثقيلة.")
-    if warm > 100:
-        return ("slow",
-                f"🟠 DB يستجيب بـ {warm:.0f}ms لـ SELECT 1 — بطء داخلي. "
-                "ربما autovacuum يجري، أو replication lag.",
-                "شغّل VACUUM ANALYZE، راجع pg_stat_activity، "
-                "تحقّق من shared_buffers (يجب ≥ 25% RAM).")
-    if warm < 20 and tcp < 50:
-        pool_note = " (pool warm)" if used_pool else ""
-        same_region_hint = ""
-        if tcp < _RTT_SAME_REGION_HIGH:
-            same_region_hint = " — نفس المنطقة (RTT منخفض)"
-        return ("excellent",
-                f"🟢 ممتاز{pool_note} — TCP={tcp:.0f}ms، DB={warm:.0f}ms{same_region_hint}.",
-                "لا حاجة لأي تغيير.")
-    if warm < 50 and tcp < 100:
-        return ("good", f"🟢 جيد — TCP={tcp:.0f}ms، DB={warm:.0f}ms.", "الأداء سليم.")
-    return ("acceptable",
-            f"🟡 TCP={tcp:.0f}ms، DB={warm:.0f}ms، first={first:.0f}ms، PK={pk:.0f}ms.",
-            "راقب الأداء — قد يحتاج ضبطاً لاحقاً.")
+                f"🟡 زمن الاستعلام الدافئ{pool_note} = {warm:.0f}ms "
+                "(قياس شامل للشبكة والخادم).",
+                "راقب الاتجاه عبر الزمن؛ TCP connect يقيس فتح اتصال جديد "
+                "ولا يُضاف تلقائياً لكل استعلام على اتصال pool قائم.")
+    if warm >= 5:
+        return ("good",
+                f"🟢 زمن الاستعلام الدافئ{pool_note} = {warm:.0f}ms.",
+                "الأداء مقبول؛ لا حاجة لتغيير المنطقة أو إعدادات قاعدة البيانات.")
+    return ("excellent",
+            f"🟢 زمن الاستعلام الدافئ{pool_note} = {warm:.0f}ms.",
+            "لا حاجة لأي تغيير.")
+
 
 
 def format_latency_report(probe: Dict[str, Any]) -> str:
@@ -2244,38 +2199,22 @@ def _identify_bottleneck(data: Dict[str, Any]) -> Dict[str, Any]:
                       "weight": round(float(weight), 2)})
     db_p = data.get("database") or {}
     cross = db_p.get("cross_region") or {}
-    same_region_confirmed = (cross.get("cross_region") is False
-                             and cross.get("inferred_from_rtt") is True)
     loop_p = data.get("event_loop") or {}
     in_startup = bool(loop_p.get("_startup_window", False))
-    net_db = data.get("network_db") or {}
-    db_tcp = float(net_db.get("tcp_ms") or 0)
-    if same_region_confirmed:
-        db_tcp = 0.0
-    if db_tcp > 0:
-        if db_tcp < _NET_DB_RTT_LOW_SAME_DC:
-            sev = "low"
-        elif db_tcp < _NET_DB_RTT_LOW_SAME_REGION:
-            sev = "low"
-        elif db_tcp < _NET_DB_RTT_MEDIUM:
-            sev = "medium"
-        elif db_tcp < _NET_DB_RTT_HIGH:
-            sev = "high"
-        else:
-            sev = "critical"
-        _add("network_db", "time", db_tcp, "ms", sev, db_tcp * 3.0)
+    # TCP connect is a one-off new-socket measurement. It is not paid for
+    # every query on an already-acquired pool connection, so do not rank it
+    # as per-query latency or subtract it from the warm-query duration.
     warm = float(db_p.get("warm_median_ms") or 0)
     if warm > 0:
-        internal_ms = max(0.0, warm - db_tcp) if db_tcp > 0 else warm
-        if internal_ms < _INTERNAL_DB_LOW:
+        if warm < _INTERNAL_DB_LOW:
             sev = "low"
-        elif internal_ms < _INTERNAL_DB_MEDIUM:
+        elif warm < _INTERNAL_DB_MEDIUM:
             sev = "medium"
-        elif internal_ms < _INTERNAL_DB_HIGH:
+        elif warm < _INTERNAL_DB_HIGH:
             sev = "high"
         else:
             sev = "critical"
-        _add("database_internal", "time", internal_ms, "ms", sev, internal_ms * 3.0)
+        _add("database_query", "time", warm, "ms", sev, warm * 3.0)
     lag = float(loop_p.get("p90_ms") or loop_p.get("median_ms") or 0)
     if lag > 0 and not in_startup:
         if lag < 20: sev = "low"
@@ -2333,9 +2272,8 @@ def _identify_bottleneck(data: Dict[str, Any]) -> Dict[str, Any]:
     tv = top["value"]
     tu = top["unit"]
     explanations = {
-        "network_db": (f"🟠 الشبكة بين البوت و DB تُضيف ~{tv:.0f}{tu} لكل استعلام (TCP RTT)."),
-        "database_internal": (f"🟠 DB نفسه بطيء: زمن داخلي = {tv:.0f}{tu} "
-                              f"(بعد خصم RTT الشبكة — المتوقع < {_INTERNAL_DB_LOW:.0f}ms)."),
+        "database_query": (f"🟠 زمن الاستعلام الدافئ عبر الاتصال الحالي = {tv:.0f}{tu} "
+                           f"(قياس شامل للشبكة والخادم؛ لا يفصل بينهما)."),
         "event_loop": (f"🟠 Event loop lag (p90) = {tv:.0f}{tu} — البوت مشبع."),
         "filesystem": f"🟠 كتابة 1MB تستغرق {tv:.0f}{tu}.",
         "cpu": f"🟠 CPU = {tv:.0f}{tu} — الخادم مشبع.",
@@ -2343,11 +2281,8 @@ def _identify_bottleneck(data: Dict[str, Any]) -> Dict[str, Any]:
         "network_telegram": f"🟡 RTT إلى Telegram = {tv:.0f}{tu}.",
     }
     recommendations = {
-        "network_db": ("✅ انقل البوت و DB إلى نفس المنطقة الجغرافية. "
-                       "استخدم PgBouncer قريباً من البوت لتقليل round-trips. "
-                       "قلّل عدد الاستعلامات في المسارات الساخنة (N+1 patterns)."),
-        "database_internal": ("✅ راجع pg_stat_activity، شغّل VACUUM ANALYZE، "
-                              "اضبط shared_buffers (≥ 25% RAM)."),
+        "database_query": ("✅ قِس الاستعلامات الفعلية وسجلاتها أولاً، وراجع "
+                           "عدد round-trips وN+1 وخطط EXPLAIN قبل أي تغيير للبنية."),
         "event_loop": ("✅ ابحث عن استدعاءات sync في async code: requests، "
                        "time.sleep، psycopg2، file I/O."),
         "filesystem": "✅ تجنّب كتابة ملفات كبيرة. استخدم /tmp فقط.",
@@ -2357,30 +2292,6 @@ def _identify_bottleneck(data: Dict[str, Any]) -> Dict[str, Any]:
         "network_telegram": ("✅ عادةً لا يحتاج إجراءً. تحقّق من status.telegram.org "
                              "فقط إذا تجاوز 600ms."),
     }
-    if top_name == "network_db" and cross.get("cross_region") is True:
-        bot_r_raw = cross.get("bot_region", "?")
-        db_r_raw = cross.get("db_region", "?")
-        bot_r = _esc(bot_r_raw)
-        db_r = _esc(db_r_raw)
-        inferred = cross.get("inferred_from_rtt", False)
-        note = " (مُستنتَج من RTT)" if inferred else ""
-        recommendations["network_db"] = (
-            f"🚨 <b>Cross-Region مؤكّد{note}</b>: "
-            f"البوت في <code>{bot_r}</code>، DB في <code>{db_r}</code>.\n"
-            f"✅ <b>الحل الجذري</b>: انقل البوت إلى <code>{db_r}</code> "
-            f"أو DB إلى <code>{bot_r}</code> → RTT ينخفض من "
-            f"{tv:.0f}ms إلى 1-3ms (تسريع 10-40×).\n"
-            f"⚡ <b>حل مؤقت</b>: PgBouncer قد يوفّر 30-50%.")
-        explanations["network_db"] = (
-            f"🚨 Cross-Region{note}: البوت ({bot_r}) و DB ({db_r}) في "
-            f"منطقتين مختلفتين. RTT = {tv:.0f}{tu}.")
-    elif top_name == "network_db" and cross.get("cross_region") is False:
-        recommendations["network_db"] = (
-            f"✅ <b>البوت و DB في نفس المنطقة</b>"
-            f"{' (مُستنتَج من RTT)' if cross.get('inferred_from_rtt') else ''}. "
-            f"RTT={tv:.0f}ms طبيعي للشبكة الداخلية.\n"
-            f"💡 لتحسين أكثر: قلّل عدد الاستعلامات في المسارات الساخنة "
-            f"(N+1 patterns).")
     return {"primary": top_name, "severity": max_sev,
             "explanation": explanations.get(top_name, ""),
             "recommendation": recommendations.get(top_name, ""),
@@ -2564,14 +2475,15 @@ def format_full_health_report(data: Dict[str, Any]) -> str:
     lines.append("")
     net_db = data.get("network_db") or {}
     if net_db:
-        lines.append("🌐 <b>الشبكة → DB</b>")
+        lines.append("🌐 <b>الشبكة → DB (فتح اتصال جديد)</b>")
         source = net_db.get("_source", "")
         if source == "reused_from_latency_probe":
             lines.append("   <i>(قياس موحّد من latency probe)</i>")
         if net_db.get("dns_ms", 0) > 0:
             lines.append(f"   DNS: <b>{net_db['dns_ms']:.0f}ms</b>")
         if net_db.get("tcp_ms", 0) > 0:
-            lines.append(f"   TCP: <b>{net_db['tcp_ms']:.0f}ms</b>")
+            lines.append(f"   TCP connect: <b>{net_db['tcp_ms']:.0f}ms</b> "
+                         "<i>(فتح اتصال جديد؛ لا يُضاف لكل استعلام على pool دافئ)</i>")
         if net_db.get("tls_status") == "handshake_only" and net_db.get("tls_ms") is not None:
             lines.append(f"   TLS handshake: <b>{net_db['tls_ms']:.0f}ms</b> "
                          f"<i>(الشهادة غير متحقق منها)</i>")
@@ -2595,7 +2507,8 @@ def format_full_health_report(data: Dict[str, Any]) -> str:
         lines.append("")
     db_p = data.get("database") or {}
     if db_p.get("ok"):
-        lines.append("🗄️ <b>DB Internal</b>")
+        lines.append("🗄️ <b>زمن الاستعلام عبر الاتصال الحالي</b>")
+        lines.append("   <i>القياس شامل للشبكة والخادم؛ لا يمثل زمناً داخلياً خالصاً لـ PostgreSQL.</i>")
         if db_p.get("used_pool"):
             pool_ms = db_p.get("pool_acquire_ms", 0)
             lines.append(f"   pool acquire: <b>{pool_ms:.0f}ms</b> <i>(pool warm)</i>")

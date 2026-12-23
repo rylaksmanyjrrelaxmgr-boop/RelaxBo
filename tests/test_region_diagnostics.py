@@ -54,5 +54,56 @@ class RegionDiagnosticsTests(unittest.TestCase):
         self.assertFalse(result["verified"])
 
 
+    def test_tcp_connect_is_not_ranked_as_per_query_latency(self):
+        result = diag._identify_bottleneck({
+            "database": {"warm_median_ms": 42.0,
+                         "cross_region": {"cross_region": None}},
+            "network_db": {"tcp_ms": 44.0},
+            "event_loop": {}, "filesystem": {}, "system": {},
+            "network_telegram": {},
+        })
+        names = [item["component"] for item in result["ranked"]]
+        self.assertIn("database_query", names)
+        self.assertNotIn("network_db", names)
+        query = next(item for item in result["ranked"]
+                     if item["component"] == "database_query")
+        self.assertEqual(query["value"], 42.0)
+        self.assertEqual(result["primary"], "database_query")
+        self.assertIn("لا يفصل بينهما", result["explanation"])
+
+    def test_tcp_connect_does_not_get_subtracted_from_warm_query(self):
+        result = diag._identify_bottleneck({
+            "database": {"warm_median_ms": 42.0},
+            "network_db": {"tcp_ms": 44.0},
+            "event_loop": {}, "filesystem": {}, "system": {},
+            "network_telegram": {},
+        })
+        query = next(item for item in result["ranked"]
+                     if item["component"] == "database_query")
+        self.assertEqual(query["value"], 42.0)
+
+
+    def test_latency_verdict_does_not_subtract_tcp_connect_from_warm_query(self):
+        verdict, diagnosis, recommendation = diag._compute_latency_verdict({
+            "tcp_connect_ms": 44.0,
+            "warm_median_ms": 42.0,
+            "used_pool": True,
+            "cross_region": {"cross_region": None},
+        })
+        self.assertEqual(verdict, "acceptable")
+        self.assertIn("42ms", diagnosis)
+        self.assertIn("شامل للشبكة والخادم", diagnosis)
+        self.assertNotIn("44ms لكل استعلام", diagnosis)
+        self.assertIn("لا يُضاف تلقائياً لكل استعلام", recommendation)
+
+    def test_high_tcp_connect_does_not_make_fast_warm_query_slow(self):
+        verdict, diagnosis, _ = diag._compute_latency_verdict({
+            "tcp_connect_ms": 320.0,
+            "warm_median_ms": 12.0,
+            "used_pool": True,
+        })
+        self.assertEqual(verdict, "good")
+        self.assertIn("12ms", diagnosis)
+
 if __name__ == "__main__":
     unittest.main()
