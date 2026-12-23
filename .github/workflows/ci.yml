@@ -60,26 +60,55 @@ jobs:
           python3 fix_pool_headroom_v9738.py
           python3 fix_trial_20days_v9740.py
       - name: Test trial migration against SQLite
+        env:
+          BOT_TOKEN: "123456789:RELAXBO_CI_TEST_TOKEN_NOT_REAL"
+          MAIN_ADMIN_ID: "1"
+          ENABLE_2FA: "false"
         run: python -m unittest discover -s tests -v
       - name: Test live MySQL payment schema migration
         env:
+          BOT_TOKEN: "123456789:RELAXBO_CI_TEST_TOKEN_NOT_REAL"
+          MAIN_ADMIN_ID: "1"
+          ENABLE_2FA: "false"
           DATABASE_URL: mysql://relaxbo_test:relaxbo_test_only@127.0.0.1:3306/relaxbo_test
           RELAXBO_TEST_MYSQL_URL: mysql://relaxbo_test:relaxbo_test_only@127.0.0.1:3306/relaxbo_test
         run: python -m unittest discover -s tests -p "test_mysql_payment_schema_integration.py" -v
       - name: Test live PostgreSQL payment notification outbox
         env:
+          BOT_TOKEN: "123456789:RELAXBO_CI_TEST_TOKEN_NOT_REAL"
+          MAIN_ADMIN_ID: "1"
+          ENABLE_2FA: "false"
           DATABASE_URL: postgresql://relaxbo_test:relaxbo_test_only@localhost:5432/relaxbo_test
           RELAXBO_TEST_DATABASE_URL: postgresql://relaxbo_test:relaxbo_test_only@localhost:5432/relaxbo_test
         run: python -m unittest discover -s tests -p "test_pg_payment_notification_outbox_integration.py" -v
       - name: Test live PostgreSQL restore integration
         env:
+          BOT_TOKEN: "123456789:RELAXBO_CI_TEST_TOKEN_NOT_REAL"
+          MAIN_ADMIN_ID: "1"
+          ENABLE_2FA: "false"
           RELAXBO_TEST_DATABASE_URL: postgresql://relaxbo_test:relaxbo_test_only@localhost:5432/relaxbo_test
         run: python -m unittest discover -s tests -p "test_pg_restore_live_integration.py" -v
       - name: Test atomic SQLite restore
+        env:
+          BOT_TOKEN: "123456789:RELAXBO_CI_TEST_TOKEN_NOT_REAL"
+          MAIN_ADMIN_ID: "1"
+          ENABLE_2FA: "false"
         run: python -m unittest discover -s tests -p "test_sqlite_atomic_restore.py" -v
       - name: Test restore safety guards
+        env:
+          BOT_TOKEN: "123456789:RELAXBO_CI_TEST_TOKEN_NOT_REAL"
+          MAIN_ADMIN_ID: "1"
+          ENABLE_2FA: "false"
         run: python -m unittest discover -s tests -p "test_restore_state_guard.py" -v
       - name: Test manual backup reporting
+        env:
+          BOT_TOKEN: "123456789:RELAXBO_CI_TEST_TOKEN_NOT_REAL"
+          MAIN_ADMIN_ID: "1"
+          ENABLE_2FA: "false"
         run: python -m unittest discover -s tests -p "test_manual_backup_reporting.py" -v
       - name: Build production Docker image
+        env:
+          BOT_TOKEN: "123456789:RELAXBO_CI_TEST_TOKEN_NOT_REAL"
+          MAIN_ADMIN_ID: "1"
+          ENABLE_2FA: "false"
         run: docker build --pull --tag relaxbo-ci:pr .
