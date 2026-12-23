@@ -4163,6 +4163,7 @@ class Database(
                         conn.execute("COMMIT"),
                         timeout=self._commit_timeout)
             except BaseException:
+                destroy = True
                 self._log_db_phase("transaction_commit", commit_started)
                 raise
             else:
