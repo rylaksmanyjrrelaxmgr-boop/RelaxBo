@@ -1099,14 +1099,6 @@ def _detect_active_db_source(db) -> Dict[str, Any]:
         out["region"] = region_info.get("region", "unknown")
         out["region_confidence"] = region_info.get("confidence", "low")
         out["region_source"] = region_info.get("source", "provider_hostname_only")
-        if out["provider"] == "aiven":
-            configured_hint = _normalize_aiven_region_hint(
-                os.getenv("DB_REGION", "")
-            )
-            if configured_hint:
-                out["region"] = configured_hint
-                out["region_confidence"] = "configured (unverified)"
-                out["region_source"] = "environment_hint"
     if active_url and not is_sqlite_local:
         for var in _DB_URL_PRIORITY:
             val = os.getenv(var, "")
@@ -1905,7 +1897,14 @@ def format_latency_report(probe: Dict[str, Any]) -> str:
         db_r = db_region.get("region", "unknown")
         db_p = db_region.get("provider", "?")
         lines.append(f"   🤖 البوت: <code>{_esc(bot_p)}</code> @ <code>{_esc(bot_r)}</code>")
-        lines.append(f"   🗄️ DB: <code>{_esc(db_p)}</code> @ <code>{_esc(db_r)}</code>")
+        db_region_note = (
+            " <i>(إعداد بيئي غير مؤكّد)</i>"
+            if db_region.get("source") == "environment_hint" else ""
+        )
+        lines.append(
+            f"   🗄️ DB: <code>{_esc(db_p)}</code> @ "
+            f"<code>{_esc(db_r)}</code>{db_region_note}"
+        )
         if cross.get("cross_region") is True:
             if cross.get("inferred_from_rtt"):
                 lines.append(f"   🚨 <b>منطقتان مختلفتان</b> <i>(مُستنتَج من RTT)</i>")
@@ -4617,14 +4616,7 @@ def _normalize_aiven_region_hint(raw: str) -> Optional[str]:
         return match.group(1)
     # Explicit Aiven location aliases only. Broad labels such as "europe"
     # are intentionally excluded because they do not identify one region.
-    aliases = {
-        "frankfurt": "eu-central-1",
-        "virginia": "us-east-1",
-        "oregon": "us-west-2",
-        "singapore": "ap-southeast-1",
-        "sydney": "ap-southeast-2",
-    }
-    return aliases.get(value)
+    return None
 
 
 def _apply_aiven_region_hint(
