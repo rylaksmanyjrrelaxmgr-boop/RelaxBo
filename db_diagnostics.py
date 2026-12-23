@@ -1803,6 +1803,7 @@ def _verdict_from_warm(warm_ms: float) -> str:
     return "critical"
 
 
+# FIX-POOL-HEADROOM-V9738: latency attribution superseded by verified pooled-query diagnostics.
 def _compute_latency_verdict(result: Dict[str, Any]) -> Tuple[str, str, str]:
     """Classify measured warm-query latency without attributing TCP connect to each query."""
     warm = float(result.get("warm_median_ms") or 0)
