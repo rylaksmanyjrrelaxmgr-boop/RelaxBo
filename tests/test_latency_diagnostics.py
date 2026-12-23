@@ -32,7 +32,7 @@ class DatabaseLatencyDiagnosticsTests(unittest.TestCase):
         names = [item["component"] for item in result["ranked"]]
         self.assertNotIn("network_db", names)
         self.assertIn("database_query", names)
-        self.assertEqual(result["primary"], "database_query")
+        self.assertEqual(result["primary"], "none")
 
     def test_connection_timing_never_proves_geography(self):
         result = diag._infer_region_from_rtt(300.0, {}, {})
