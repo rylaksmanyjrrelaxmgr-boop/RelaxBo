@@ -69,7 +69,12 @@ class PostgresStaleConnectionRecycleTests(unittest.IsolatedAsyncioTestCase):
         self.pool.acquire.assert_awaited_once()
 
     async def test_failed_replacement_never_returns_destroyed_connection(self):
-        self.pool.acquire.side_effect = [\n            self.conn,\n            database.asyncio.TimeoutError(),\n            database.asyncio.TimeoutError(),\n            database.asyncio.TimeoutError(),\n        ]
+        self.pool.acquire.side_effect = [
+            self.conn,
+            database.asyncio.TimeoutError(),
+            database.asyncio.TimeoutError(),
+            database.asyncio.TimeoutError(),
+        ]
 
         with patch.object(
             self.db, "_destroy_connection", new=AsyncMock()
@@ -86,7 +91,9 @@ class PostgresStaleConnectionRecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.pool.acquire.await_count, 4)
 
     async def test_cancellation_during_replacement_is_propagated(self):
-        self.pool.acquire.side_effect = [\n            self.conn, database.asyncio.CancelledError()\n        ]
+        self.pool.acquire.side_effect = [
+            self.conn, database.asyncio.CancelledError()
+        ]
 
         with patch.object(
             self.db, "_destroy_connection", new=AsyncMock()
