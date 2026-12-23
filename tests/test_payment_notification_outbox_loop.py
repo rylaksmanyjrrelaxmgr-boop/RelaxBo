@@ -129,6 +129,28 @@ class PaymentNotificationOutboxLoopTests(unittest.IsolatedAsyncioTestCase):
         retry.assert_awaited_once()
         alert.assert_not_awaited()
 
+    async def test_lost_acknowledgement_does_not_schedule_retry(self):
+        row = self._row()
+        claim = AsyncMock(side_effect=[row, None])
+        mark_sent = AsyncMock(return_value=False)
+        retry = AsyncMock()
+
+        patches = (
+            patch.object(worker.DB, "claim_payment_notification", claim),
+            patch.object(worker.DB, "mark_payment_notification_sent", mark_sent),
+            patch.object(worker.DB, "retry_payment_notification", retry),
+            patch.object(
+                worker, "_send_with_lease_heartbeat",
+                AsyncMock(return_value=True),
+            ),
+        )
+        with self.assertLogs(worker.logger, level="WARNING") as captured:
+            await self._run_until_next_sleep(patches)
+
+        mark_sent.assert_awaited_once_with(901, "claim-901")
+        retry.assert_not_awaited()
+        self.assertIn("claim was lost before ack", "\n".join(captured.output))
+
     async def test_cancellation_does_not_schedule_retry_or_acknowledge(self):
         row = self._row()
         claim = AsyncMock(side_effect=[row])
