@@ -270,6 +270,58 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         circuit.record_failure.assert_not_called()
         circuit.release_half_open.assert_called_once()
 
+    async def test_manual_schedule_false_results_are_not_success(self):
+        code = _extract_method(
+            "handlers/handlers_callback.py",
+            "CallbackHandlers", "_publish_single"
+        )
+        for failure_at in ("last", "next"):
+            with self.subTest(failure_at=failure_at):
+                circuit = SimpleNamespace(
+                    is_open=lambda: False,
+                    record_success=unittest.mock.Mock(),
+                    record_failure=unittest.mock.Mock(),
+                    release_half_open=unittest.mock.Mock(),
+                )
+                db = SimpleNamespace(
+                    mark_post_published=AsyncMock(return_value=True),
+                    update_last_publish=AsyncMock(
+                        return_value=(failure_at != "last")),
+                    update_next_publish=AsyncMock(
+                        return_value=(failure_at != "next")),
+                    increment_post_fail=AsyncMock(),
+                )
+                namespace = {
+                    "CallbackHandlers": SimpleNamespace(
+                        _unwrap_get_next_post=lambda value: value
+                    ),
+                    "DB": db,
+                    "_get_publish_circuit": lambda channel_id: circuit,
+                    "_metrics_inc": unittest.mock.Mock(),
+                    "MAX_CAPTION_LENGTH": 1024,
+                    "MAX_MESSAGE_LENGTH": 4096,
+                    "RetryAfter": type("RetryAfter", (Exception,), {}),
+                    "Forbidden": type("Forbidden", (Exception,), {}),
+                    "timedelta": timedelta,
+                    "asyncio": asyncio,
+                    "logger": logging.getLogger(__name__),
+                    "_row_to_dict": lambda value: value,
+                }
+                exec(code, namespace)
+                result = await namespace["_publish_single"](
+                    None, SimpleNamespace(send_message=AsyncMock()),
+                    22, -10022, {"id": 906, "text": "hello"}
+                )
+
+                self.assertEqual(result, "db_pending")
+                circuit.record_success.assert_not_called()
+                circuit.record_failure.assert_not_called()
+                circuit.release_half_open.assert_called_once()
+                if failure_at == "last":
+                    db.update_next_publish.assert_not_awaited()
+                else:
+                    db.update_next_publish.assert_awaited_once_with(22)
+
     async def test_manual_publish_without_post_id_is_rejected_before_send(self):
         code = _extract_method(
             "handlers/handlers_callback.py",
