@@ -3843,7 +3843,7 @@ class BackgroundTasks:
 
     @staticmethod
     async def _publish_single_channel(bot, ch, published_count,
-                                       has_sub: bool = None) -> bool:
+                                       has_sub: bool = None) -> bool | str:
         user_id = None
         try:
             user_id = ch.get('user_id') if isinstance(ch, dict) else None
@@ -3885,7 +3885,7 @@ class BackgroundTasks:
                         "confirmation failed for post=%s: %s. "
                         "Delivery state is ambiguous; not counting success.",
                         ch['channel_id'], post['id'], last_err)
-                    return False
+                    return "db_pending"
                 if published_count == 0 or recycled:
                     if user_id:
                         with suppress(Exception):
@@ -4009,11 +4009,18 @@ class BackgroundTasks:
                                     success = await BackgroundTasks._publish_single_channel(
                                         bot, ch, published_count,
                                         has_sub=has_sub)
-                                if success:
+                                if success is True:
                                     logger.info(
-                                        "✅ قناة %s نشرت. "
+                                        "✅ قناة %s نشرت وتم تأكيد حفظها. "
                                         "انتظار %d دقيقة...",
                                         ch['id'], sleep_seconds // 60)
+                                    await asyncio.sleep(sleep_seconds)
+                                elif success == "db_pending":
+                                    logger.critical(
+                                        "⚠️ Telegram publish for channel %s "
+                                        "was accepted but DB confirmation is "
+                                        "pending; cooling down to avoid resend.",
+                                        ch['id'])
                                     await asyncio.sleep(sleep_seconds)
                             except asyncio.CancelledError:
                                 logger.debug(
