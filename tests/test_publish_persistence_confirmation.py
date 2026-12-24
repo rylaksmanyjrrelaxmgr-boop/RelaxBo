@@ -35,6 +35,9 @@ class PublishPersistenceConfirmationTest(unittest.TestCase):
         method = _function(
             source, "_confirm_publish_persisted",
             class_name="BackgroundTasks")
+        # The method is compiled as a standalone function, so remove its
+        # class-level @staticmethod decorator before compiling it at module scope.
+        method.decorator_list = []
         isolated = ast.Module(body=[method], type_ignores=[])
         ast.fix_missing_locations(isolated)
 
