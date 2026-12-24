@@ -84,6 +84,18 @@ class PublishPersistenceConfirmationTest(unittest.TestCase):
 
         asyncio.run(exercise())
 
+    def test_auto_publish_defers_retry_after_uncertain_db_confirmation(self):
+        source = (ROOT / "utils.py").read_text(encoding="utf-8")
+        method = _function(
+            source, "_publish_single_channel",
+            class_name="BackgroundTasks")
+        body = ast.unparse(method)
+        self.assertIn("persistence_failure_delay", body)
+        self.assertIn(
+            "await asyncio.sleep(max(1.0, persistence_failure_delay))",
+            body,
+        )
+
     def test_database_mark_update_is_scoped_to_channel(self):
         source = (ROOT / "database.py").read_text(encoding="utf-8")
         method = _function(
