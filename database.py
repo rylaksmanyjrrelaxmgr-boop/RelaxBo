@@ -7614,80 +7614,77 @@ class Database(
         if post_id is None or channel_db_id is None:
             return False
         now = TimeUtils.utc_now()
-        try:
-            async with self.transaction() as conn:
-                updated = await self._execute_with_conn(
+        # Keep the post update and schedule advancement in one transaction.
+        # The ownership predicate prevents a stale/wrong channel mapping from
+        # marking another channel's post as published.
+        async with self.transaction() as conn:
+            updated = await self._execute_with_conn(
+                conn,
+                "UPDATE posts SET published = 1, "
+                "published_at = ?, fail_count = 0 "
+                "WHERE id = ? AND channel_db_id = ?",
+                now, post_id, channel_db_id)
+            if not updated:
+                logger.warning(
+                    "⚠️ mark_published_and_advance: "
+                    "post=%s is missing or does not belong to channel=%s",
+                    post_id, channel_db_id)
+                return False
+            await self._execute_with_conn(
+                conn,
+                "INSERT INTO last_publish "
+                "(channel_db_id, last_publish_time) "
+                "VALUES (?, ?) "
+                "ON CONFLICT(channel_db_id) DO UPDATE SET "
+                "last_publish_time = excluded.last_publish_time",
+                channel_db_id, now)
+            sched_cache_key = f"schedule_{channel_db_id}"
+            row = await internal_cache.get(sched_cache_key)
+            if row is None:
+                row = await self._fetchone_with_conn(
                     conn,
-                    "UPDATE posts SET published = 1, "
-                    "published_at = ?, fail_count = 0 "
-                    "WHERE id = ?",
-                    now, post_id)
-                if not updated:
-                    logger.warning(
-                        f"⚠️ mark_published_and_advance: "
-                        f"المنشور {post_id} غير موجود")
-                    return False
-                await self._execute_with_conn(
-                    conn,
-                    "INSERT INTO last_publish "
-                    "(channel_db_id, last_publish_time) "
-                    "VALUES (?, ?) "
-                    "ON CONFLICT(channel_db_id) DO UPDATE SET "
-                    "last_publish_time = excluded.last_publish_time",
-                    channel_db_id, now)
-                sched_cache_key = f"schedule_{channel_db_id}"
-                row = await internal_cache.get(sched_cache_key)
-                if row is None:
-                    row = await self._fetchone_with_conn(
-                        conn,
-                        "SELECT schedule_type, interval_minutes, "
-                        "interval_hours, interval_days "
-                        "FROM schedule WHERE channel_db_id = ?",
-                        channel_db_id)
-                    if row:
-                        await internal_cache.set(
-                            sched_cache_key, dict(row), ttl=60)
-                if row is None:
-                    row = {}
-                elif not isinstance(row, dict):
-                    row = dict(row)
-                try:
-                    gi_raw = await self._fetchval_with_conn(
-                        conn, _sql_get_setting_value(),
-                        "min_publish_interval")
-                except Exception:
-                    gi_raw = None
-                row["gi"] = (
-                    gi_raw if gi_raw
-                    else str(DEFAULT_PUBLISH_INTERVAL_MINUTES))
-                interval_sec = self._compute_publish_interval(row)
-                next_date = now + timedelta(seconds=interval_sec)
-                await self._execute_with_conn(
-                    conn,
-                    "INSERT INTO schedule "
-                    "(channel_db_id, next_publish_date) "
-                    "VALUES (?, ?) "
-                    "ON CONFLICT(channel_db_id) DO UPDATE SET "
-                    "next_publish_date = excluded.next_publish_date",
-                    channel_db_id, next_date)
+                    "SELECT schedule_type, interval_minutes, "
+                    "interval_hours, interval_days "
+                    "FROM schedule WHERE channel_db_id = ?",
+                    channel_db_id)
+                if row:
+                    await internal_cache.set(
+                        sched_cache_key, dict(row), ttl=60)
+            if row is None:
+                row = {}
+            elif not isinstance(row, dict):
+                row = dict(row)
             try:
-                await internal_cache.invalidate(
-                    f"schedule_{channel_db_id}")
+                gi_raw = await self._fetchval_with_conn(
+                    conn, _sql_get_setting_value(),
+                    "min_publish_interval")
             except Exception:
-                pass
-            try:
-                if CACHE_AVAILABLE:
-                    from cache import posts_cache as _pc
-                    await _pc.invalidate(channel_db_id)
-            except Exception as ce:
-                logger.debug(f"posts_cache invalidate: {ce}")
-            return True
-        except Exception as e:
-            logger.error(
-                f"❌ mark_published_and_advance("
-                f"ch={channel_db_id}, post={post_id}): {e}",
-                exc_info=True)
-            return False
+                gi_raw = None
+            row["gi"] = (
+                gi_raw if gi_raw
+                else str(DEFAULT_PUBLISH_INTERVAL_MINUTES))
+            interval_sec = self._compute_publish_interval(row)
+            next_date = now + timedelta(seconds=interval_sec)
+            await self._execute_with_conn(
+                conn,
+                "INSERT INTO schedule "
+                "(channel_db_id, next_publish_date) "
+                "VALUES (?, ?) "
+                "ON CONFLICT(channel_db_id) DO UPDATE SET "
+                "next_publish_date = excluded.next_publish_date",
+                channel_db_id, next_date)
+        try:
+            await internal_cache.invalidate(
+                f"schedule_{channel_db_id}")
+        except Exception:
+            pass
+        try:
+            if CACHE_AVAILABLE:
+                from cache import posts_cache as _pc
+                await _pc.invalidate(channel_db_id)
+        except Exception as ce:
+            logger.debug(f"posts_cache invalidate: {ce}")
+        return True
 
     async def _verify_pairs_belong(
         self, conn, updates: List[Tuple[int, int]],
