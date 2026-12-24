@@ -86,14 +86,16 @@ class PublishPersistenceConfirmationTest(unittest.TestCase):
 
     def test_database_mark_update_is_scoped_to_channel(self):
         source = (ROOT / "database.py").read_text(encoding="utf-8")
-        method = _function(source, "mark_published_and_advance")
+        method = _function(
+            source, "mark_published_and_advance", class_name="Database")
         body = ast.unparse(method)
         self.assertIn("WHERE id = ? AND channel_db_id = ?", body)
         self.assertNotIn("except Exception as e", body)
 
     def test_manual_mark_requires_same_channel_and_is_checked_before_schedule(self):
         source = (ROOT / "database_channels_posts.py").read_text(encoding="utf-8")
-        method = _function(source, "mark_post_published")
+        method = _function(
+            source, "mark_post_published", class_name="ChannelsPostsMixin")
         self.assertIn("AND channel_db_id = ?", ast.unparse(method))
 
         callback_source = (
