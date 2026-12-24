@@ -97,6 +97,8 @@ jobs:
         run: python -m unittest discover -s tests -p "test_manual_backup_reporting.py" -v
       - name: Test live slow-query report refresh
         run: python -m unittest discover -s tests -p "test_slow_queries_live_refresh.py" -v
+      - name: Test publish DB confirmation and channel ownership
+        run: python -m unittest discover -s tests -p "test_publish_persistence_confirmation.py" -v
       - name: Test PostgreSQL stale connection recycling
         run: python -m unittest discover -s tests -p "test_postgres_stale_connection_recycle.py" -v
       - name: Test PostgreSQL protocol-abort pool recovery
