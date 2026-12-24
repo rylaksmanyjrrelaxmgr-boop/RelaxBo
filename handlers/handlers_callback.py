@@ -3115,6 +3115,11 @@ class CallbackHandlers:
         if circuit.is_open():
             _metrics_inc('circuit_blocked'); return False
         post_id = post.get('id')
+        if post_id is None:
+            logger.error(
+                "❌ manual publish rejected: post id is missing "
+                "(channel_db_id=%s)", ch_db_id)
+            return False
         try:
             text = post.get('text', '') or ''
             media_type = post.get('media_type')
@@ -3183,7 +3188,15 @@ class CallbackHandlers:
                 else:
                     await bot.send_message(
                         ch_tele, text if text else ".")
-            if post_id: await DB.mark_post_published(post_id)
+            marked = await DB.mark_post_published(post_id)
+            if marked is not True:
+                logger.critical(
+                    "🚨 Telegram accepted manual publish for %s, but "
+                    "database did not confirm post=%s; schedule unchanged.",
+                    ch_tele, post_id)
+                circuit.record_failure()
+                _metrics_inc('publishes_failed')
+                return False
             await DB.update_last_publish(ch_db_id)
             await DB.update_next_publish(ch_db_id)
             circuit.record_success()
