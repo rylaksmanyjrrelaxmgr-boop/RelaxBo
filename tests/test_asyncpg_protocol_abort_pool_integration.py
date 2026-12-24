@@ -56,10 +56,9 @@ class AsyncpgProtocolAbortPoolIntegrationTests(unittest.IsolatedAsyncioTestCase)
             finally:
                 await pool.release(replacement)
         finally:
-            # terminate() is bounded and also cleans up if the regression
-            # causes acquire() to time out with a holder still checked out.
+            # Pool.terminate() is synchronous and force-closes every holder;
+            # asyncpg Pool has no wait_closed() method.
             pool.terminate()
-            await asyncio.wait_for(pool.wait_closed(), timeout=5)
 
 
 if __name__ == "__main__":
