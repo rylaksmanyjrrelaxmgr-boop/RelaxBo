@@ -83,7 +83,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             published_count=0, has_sub=True,
         )
 
-        self.assertIs(result, False)
+        self.assertEqual(result, "db_pending")
         db.mark_published_and_advance.assert_awaited_once_with(22, 901)
         db.increment_post_fail.assert_not_awaited()
 
@@ -122,7 +122,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             published_count=1, has_sub=True,
         )
 
-        self.assertIs(result, False)
+        self.assertEqual(result, "db_pending")
         self.assertEqual(db.mark_published_and_advance.await_count, 3)
 
     async def test_manual_publish_false_db_result_does_not_advance_schedule(self):
@@ -165,12 +165,13 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             None, bot, 22, -10022, {"id": 903, "text": "hello"}
         )
 
-        self.assertIs(result, False)
+        self.assertEqual(result, "db_pending")
         db.mark_post_published.assert_awaited_once_with(903)
         db.update_last_publish.assert_not_awaited()
         db.update_next_publish.assert_not_awaited()
         circuit.record_success.assert_not_called()
-        circuit.record_failure.assert_called_once()
+        circuit.record_failure.assert_not_called()
+        circuit.release_half_open.assert_called_once()
 
     async def test_manual_publish_without_post_id_is_rejected_before_send(self):
         code = _extract_method(
