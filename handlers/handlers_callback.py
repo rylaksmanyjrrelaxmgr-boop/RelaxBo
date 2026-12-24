@@ -3194,7 +3194,16 @@ class CallbackHandlers:
                 else:
                     await bot.send_message(
                         ch_tele, text if text else ".")
-            marked = await DB.mark_post_published(post_id)
+            try:
+                marked = await DB.mark_post_published(post_id)
+            except Exception as mark_error:
+                logger.critical(
+                    "🚨 Telegram accepted manual publish for %s, but "
+                    "database marking raised for post=%s: %s. "
+                    "Schedule unchanged; delivery state is ambiguous.",
+                    ch_tele, post_id, mark_error, exc_info=True)
+                circuit.release_half_open()
+                return "db_pending"
             if marked is not True:
                 logger.critical(
                     "🚨 Telegram accepted manual publish for %s, but "
