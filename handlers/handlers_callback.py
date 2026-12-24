@@ -3212,8 +3212,14 @@ class CallbackHandlers:
                 circuit.release_half_open()
                 return "db_pending"
             try:
-                await DB.update_last_publish(ch_db_id)
-                await DB.update_next_publish(ch_db_id)
+                last_updated = await DB.update_last_publish(ch_db_id)
+                if last_updated is not True:
+                    raise RuntimeError(
+                        "update_last_publish returned False")
+                next_updated = await DB.update_next_publish(ch_db_id)
+                if next_updated is not True:
+                    raise RuntimeError(
+                        "update_next_publish returned False")
             except Exception as schedule_error:
                 logger.critical(
                     "🚨 Telegram accepted manual publish and post=%s was "
