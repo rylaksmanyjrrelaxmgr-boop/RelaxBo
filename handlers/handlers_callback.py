@@ -3211,8 +3211,16 @@ class CallbackHandlers:
                     ch_tele, post_id)
                 circuit.release_half_open()
                 return "db_pending"
-            await DB.update_last_publish(ch_db_id)
-            await DB.update_next_publish(ch_db_id)
+            try:
+                await DB.update_last_publish(ch_db_id)
+                await DB.update_next_publish(ch_db_id)
+            except Exception as schedule_error:
+                logger.critical(
+                    "🚨 Telegram accepted manual publish and post=%s was "
+                    "marked, but schedule update failed for channel=%s: %s.",
+                    post_id, ch_db_id, schedule_error, exc_info=True)
+                circuit.release_half_open()
+                return "db_pending"
             circuit.record_success()
             _metrics_inc('publishes_success')
             return True
