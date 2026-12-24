@@ -3842,8 +3842,41 @@ class BackgroundTasks:
         return None, False
 
     @staticmethod
-    async def _publish_single_channel(bot, ch, published_count,
-                                       has_sub: bool = None) -> bool:
+    async def _confirm_publish_persisted(
+        channel_db_id: int, post_id: int, attempts: int = 3,
+    ) -> bool:
+        """Confirm DB state before reporting an automatic publish as success.
+
+        A semantic False (missing post/wrong channel) is not retried. Exceptions
+        are retried because the database method may have failed transiently.
+        """
+        last_err = None
+        for attempt in range(max(1, attempts)):
+            try:
+                marked = await DB.mark_published_and_advance(
+                    channel_db_id, post_id)
+                if marked is True:
+                    return True
+                logger.critical(
+                    "🚨 Telegram accepted post=%s for channel=%s, "
+                    "but DB rejected publication state; not counting success",
+                    post_id, channel_db_id)
+                return False
+            except Exception as exc:
+                last_err = exc
+                if attempt + 1 < max(1, attempts):
+                    await asyncio.sleep(0.5 * (attempt + 1))
+        logger.critical(
+            "🚨 Telegram accepted post=%s for channel=%s, but DB state "
+            "could not be confirmed after %d attempts: %s",
+            post_id, channel_db_id, max(1, attempts), last_err)
+        return False
+
+    @staticmethod
+    async def _publish_single_channel(
+        bot, ch, published_count, has_sub: bool = None,
+        persistence_failure_delay: float = 300.0,
+    ) -> bool:
         user_id = None
         try:
             user_id = ch.get('user_id') if isinstance(ch, dict) else None
@@ -3861,31 +3894,15 @@ class BackgroundTasks:
             success = await BackgroundTasks._publish_post(
                 bot, ch['channel_id'], post)
             if success:
-                mark_ok = False
-                last_err = None
-                for attempt in range(3):
-                    try:
-                        await DB.mark_published_and_advance(
-                            ch['id'], post['id'])
-                        mark_ok = True
-                        break
-                    except Exception as _e:
-                        last_err = _e
-                        if attempt < 2:
-                            await asyncio.sleep(0.5 * (attempt + 1))
+                mark_ok = await BackgroundTasks._confirm_publish_persisted(
+                    ch['id'], post['id'])
                 if not mark_ok:
-                    logger.critical(
-                        "🚨 نُشر في %s لكن فشل mark_published "
-                        "بعد 3 محاولات: %s — طابور pending",
-                        ch['channel_id'], last_err)
-                    try:
-                        if hasattr(DB, 'mark_post_published_pending'):
-                            await DB.mark_post_published_pending(
-                                ch['id'], post['id'])
-                    except Exception as _pe:
-                        logger.critical(
-                            "🚨 فشل حتى pending: %s — "
-                            "قد تُنشر الرسالة مرتين", _pe)
+                    # Telegram may already have accepted the message. Do not
+                    # claim success or increment success counters when the DB
+                    # confirmation failed. Keep this channel task active for
+                    # one normal publish interval to avoid an immediate resend.
+                    await asyncio.sleep(max(1.0, persistence_failure_delay))
+                    return False
                 if published_count == 0 or recycled:
                     if user_id:
                         with suppress(Exception):
@@ -4008,7 +4025,8 @@ class BackgroundTasks:
                                 async with semaphore:
                                     success = await BackgroundTasks._publish_single_channel(
                                         bot, ch, published_count,
-                                        has_sub=has_sub)
+                                        has_sub=has_sub,
+                                        persistence_failure_delay=sleep_seconds)
                                 if success:
                                     logger.info(
                                         "✅ قناة %s نشرت. "
