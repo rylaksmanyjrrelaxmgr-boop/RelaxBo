@@ -3873,8 +3873,10 @@ class BackgroundTasks:
         return False
 
     @staticmethod
-    async def _publish_single_channel(bot, ch, published_count,
-                                       has_sub: bool = None) -> bool:
+    async def _publish_single_channel(
+        bot, ch, published_count, has_sub: bool = None,
+        persistence_failure_delay: float = 300.0,
+    ) -> bool:
         user_id = None
         try:
             user_id = ch.get('user_id') if isinstance(ch, dict) else None
@@ -3897,7 +3899,9 @@ class BackgroundTasks:
                 if not mark_ok:
                     # Telegram may already have accepted the message. Do not
                     # claim success or increment success counters when the DB
-                    # confirmation failed.
+                    # confirmation failed. Keep this channel task active for
+                    # one normal publish interval to avoid an immediate resend.
+                    await asyncio.sleep(max(1.0, persistence_failure_delay))
                     return False
                 if published_count == 0 or recycled:
                     if user_id:
@@ -4021,7 +4025,8 @@ class BackgroundTasks:
                                 async with semaphore:
                                     success = await BackgroundTasks._publish_single_channel(
                                         bot, ch, published_count,
-                                        has_sub=has_sub)
+                                        has_sub=has_sub,
+                                        persistence_failure_delay=sleep_seconds)
                                 if success:
                                     logger.info(
                                         "✅ قناة %s نشرت. "
