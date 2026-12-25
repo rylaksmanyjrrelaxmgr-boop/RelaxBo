@@ -1,6 +1,7 @@
 """Regression coverage for post recycle eligibility."""
 import ast
 import asyncio
+import logging
 import unittest
 from pathlib import Path
 from typing import Dict, Optional, Tuple
@@ -29,6 +30,7 @@ def _load_method(method_name):
         "Tuple": Tuple,
         "Optional": Optional,
         "Dict": Dict,
+        "logger": logging.getLogger(__name__),
     }
     exec(compile(isolated, "database_channels_posts.py", "exec"), namespace)
     return namespace[method_name]
