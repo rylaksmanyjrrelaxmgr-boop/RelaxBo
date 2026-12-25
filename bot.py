@@ -3753,11 +3753,18 @@ async def main():
         _set_health_ready(False)
         # Stop accepting new webhook updates before draining the worker.
         _utils_module._telegram_app = None
+        _webhook_inbox_stopped = True
         try:
-            await _utils_module.webhook_inbox.stop_webhook_inbox_worker(
+            _webhook_inbox_stopped = await _utils_module.webhook_inbox.stop_webhook_inbox_worker(
                 timeout=10.0
             )
+            if not _webhook_inbox_stopped:
+                logger.error(
+                    "Webhook inbox worker remains active; app/DB shutdown "
+                    "will be deferred to process exit"
+                )
         except Exception:
+            _webhook_inbox_stopped = False
             logger.exception("Webhook inbox worker shutdown failed")
         try:
             await _shutdown_group_log()
@@ -3808,15 +3815,35 @@ async def main():
                 pass
 
         for t in tasks:
-            if not t.done():
+            if not t.done() and not getattr(t, "cancelling", lambda: 0)():
                 t.cancel()
         try:
-            await asyncio.wait_for(
-                asyncio.gather(*tasks, return_exceptions=True),
-                timeout=_BG_TASKS_SHUTDOWN_TIMEOUT,
+            _done_bg, _pending_bg = await asyncio.wait(
+                tasks, timeout=max(0.1, float(_BG_TASKS_SHUTDOWN_TIMEOUT))
             )
-        except (asyncio.TimeoutError, asyncio.CancelledError):
-            pass
+        except asyncio.CancelledError:
+            raise
+        _background_tasks_stopped = not _pending_bg
+        if _pending_bg:
+            logger.error(
+                "Background shutdown incomplete: %d task(s) remain active; "
+                "DB/app resources will not be closed underneath them",
+                len(_pending_bg),
+            )
+
+        try:
+            _auto_publish_stopped = await BackgroundTasks.shutdown_auto_publish(
+                timeout=5.0
+            )
+        except Exception:
+            _auto_publish_stopped = False
+            logger.exception("auto_publish child-task shutdown failed")
+
+        _shutdown_dependencies_stopped = (
+            _webhook_inbox_stopped
+            and _background_tasks_stopped
+            and _auto_publish_stopped
+        )
 
         if _MAINT_CMDS_AVAILABLE and callable(stop_weekly_diagnostic_task):
             try:
@@ -3851,7 +3878,7 @@ async def main():
             except Exception:
                 pass
 
-        if not app_shutdown_done:
+        if not app_shutdown_done and _shutdown_dependencies_stopped:
             try:
                 if getattr(app, "running", False):
                     try:
@@ -3867,6 +3894,11 @@ async def main():
                 raise
             except Exception:
                 pass
+        elif not _shutdown_dependencies_stopped:
+            logger.error(
+                "Skipping Application.stop/shutdown because dependent tasks "
+                "are still active"
+            )
 
         try:
             from managed_bots_runner import stop_all_managed_bots
@@ -3874,10 +3906,16 @@ async def main():
         except Exception as _mb_e:
             logger.warning("⚠️ managed_bots shutdown: %s", _mb_e)
 
-        try:
-            await _shutdown_db_pool(timeout=5.0)
-        except Exception:
-            pass
+        if _shutdown_dependencies_stopped:
+            try:
+                await _shutdown_db_pool(timeout=5.0)
+            except Exception:
+                pass
+        else:
+            logger.error(
+                "Skipping DB pool close because webhook/background work "
+                "may still be using it"
+            )
 
         if _early_runner is not None:
             try:
