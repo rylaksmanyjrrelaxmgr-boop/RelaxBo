@@ -4780,7 +4780,7 @@ _DEFAULT_SECURITY_SETTINGS: Dict[str, Any] = {
     "warn_default_duration": 0,
     "violation_strikes": 3,
     "violation_duration": 60,
-    "violation_penalty": "none",
+    "violation_penalty": "mute",
     "violation_penalty_duration": 3600,
     "antiflood_enabled": 0,
     "antiflood_messages": 5,
