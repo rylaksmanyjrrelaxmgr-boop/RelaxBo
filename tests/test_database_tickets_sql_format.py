@@ -40,8 +40,8 @@ class TicketSQLFormattingTests(unittest.IsolatedAsyncioTestCase):
     async def test_ticket_sql_identifiers_are_interpolated_for_each_backend(self):
         expected_seed = {
             "postgres": "ON CONFLICT (key) DO NOTHING",
-            "sqlite": "INSERT OR IGNORE",
-            "mysql": "INSERT IGNORE",
+            "sqlite": "ON CONFLICT(key) DO NOTHING",
+            "mysql": "ON DUPLICATE KEY UPDATE `key` = VALUES(`key`)",
         }
         expected_upsert = {
             "postgres": "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
