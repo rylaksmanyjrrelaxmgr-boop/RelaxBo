@@ -3579,9 +3579,9 @@ async def cmd_audit_critical(update: Update,
 
     waiting_msg = None
     waiting_text = (
-        "🔴 <b>جاري فحص CRITICAL/HIGH...</b>\\n"
-        "━━━━━━━━━━━━━━━━━━━━━━\\n"
-        f"📂 حتى {_MAX_AUDIT_FILES} ملف\\n"
+        "🔴 <b>جاري فحص CRITICAL/HIGH...</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━━━\n"
+        f"📂 حتى {_MAX_AUDIT_FILES} ملف\n"
         "⏳ مهلة الفحص الإجمالية 45 ثانية"
     )
     if query:
