@@ -6001,7 +6001,10 @@ class MessageHandlers:
                     _send_penalty_msg_and_reset(),
                     label="penalty-msg-bg")
             except Exception as _pe:
-                logger.debug("penalty_branch: %s", _pe)
+                logger.exception(
+                    "MODERATION-PENALTY-BRANCH-FAILED "
+                    "| chat=%s user=%s violation=%s error=%s",
+                    chat_id, user_id, violation_type, _pe)
 
         try:
             await asyncio.gather(
