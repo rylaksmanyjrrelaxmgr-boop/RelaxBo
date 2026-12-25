@@ -139,13 +139,8 @@ class AuditExecutorBoundedTests(unittest.IsolatedAsyncioTestCase):
             encoding="utf-8"
         )
         module = ast.parse(source)
-        owner = next(
-            node for node in module.body
-            if isinstance(node, ast.ClassDef)
-            and node.name == "AnalyticsHandlers"
-        )
         method = next(
-            node for node in owner.body
+            node for node in module.body
             if isinstance(node, ast.AsyncFunctionDef)
             and node.name == "cmd_files"
         )
