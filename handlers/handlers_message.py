@@ -3483,7 +3483,7 @@ async def _send_translation_reply(
 
 
 async def _verify_ambiguous_mute_outcome(
-    bot, chat_id, user_id, duration_seconds,
+    bot, chat_id, user_id, duration_seconds, requested_at=None,
 ) -> bool:
     """Read-only verification for a mute whose Telegram response was lost.
 
@@ -3519,8 +3519,14 @@ async def _verify_ambiguous_mute_outcome(
 
     # Telegram may round the restriction timestamp. Keep the tolerance small
     # and bounded; an earlier expiry is not proof that this mute was applied.
+    try:
+        request_started_at = (
+            float(requested_at) if requested_at is not None else time.time()
+        )
+    except (TypeError, ValueError, OverflowError):
+        return False
     tolerance = min(30.0, max(5.0, duration * 0.01))
-    return expires_at >= time.time() + duration - tolerance
+    return expires_at >= request_started_at + duration - tolerance
 
 
 async def apply_violation_penalty(
@@ -5704,7 +5710,8 @@ class MessageHandlers:
                         return False
                     try:
                         confirmed = await _verify_ambiguous_mute_outcome(
-                            context.bot, chat_id, user_id, duration_seconds)
+                            context.bot, chat_id, user_id, duration_seconds,
+                            requested_at=_penalty_requested_at)
                     except asyncio.CancelledError:
                         raise
                     except Exception as _verify_error:
@@ -5722,6 +5729,7 @@ class MessageHandlers:
                     return bool(confirmed)
 
                 _stage_started = time.monotonic()
+                _penalty_requested_at = time.time()
                 try:
                     _success, _msg = await apply_violation_penalty(
                         update, context, chat_id, user_id,
