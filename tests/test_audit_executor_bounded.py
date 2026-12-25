@@ -38,6 +38,7 @@ def _load_runner(executor, audit_file):
         "Optional": Optional,
         "_AuditReport": _Report,
         "_AUDIT_SEMAPHORE_LIMIT": 2,
+        "_AUDIT_TIMEOUT_SEC": 0.1,
         "_AUDIT_TOTAL_TIMEOUT_SEC": 1.0,
         "_AUDIT_RUN_LOCK": asyncio.Lock(),
         "_AUDIT_ACTIVE_FUTURES": set(),
