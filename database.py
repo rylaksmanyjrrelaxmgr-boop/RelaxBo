@@ -3657,10 +3657,20 @@ class Database(
                 self._cache_cleanup_task = None
                 self._idle_tx_audit_task = None
                 self._closed = True
+            except asyncio.CancelledError:
+                # A cancelled close has not necessarily released the pool.
+                # Preserve initialized state and pool ownership so initialize()
+                # cannot overwrite a still-open pool; callers may retry close().
+                logger.warning(
+                    "⚠️ DB close cancelled before completion; pool state retained")
+                raise
             except BaseException as be:
                 cleanup_error = be
             finally:
-                self._initialized = False
+                # Only mark the DB uninitialized after the close path has
+                # reached its explicit closed state.
+                if self._closed:
+                    self._initialized = False
                 self._closing = False
             if cleanup_error is not None:
                 if raise_on_error:
