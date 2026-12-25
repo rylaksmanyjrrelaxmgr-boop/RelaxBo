@@ -29,6 +29,34 @@ class PublishedPostMetricsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("NOW() - INTERVAL '24 hours'", db.queries[0])
         self.assertNotIn("created_at", db.queries[0])
 
+    async def test_transient_database_error_does_not_run_legacy_fallback(self):
+        db = _FakeDB(
+            "postgres",
+            [TimeoutError("database connection timed out"), {"n": 8}],
+        )
+
+        result = await read_posts_count_from_db(db, hours=24)
+
+        self.assertIsNone(result)
+        self.assertEqual(len(db.queries), 1)
+        self.assertIn("published_at", db.queries[0])
+
+    async def test_none_row_is_unavailable_not_successful_zero(self):
+        db = _FakeDB("postgres", [None, {"n": 8}])
+
+        result = await read_posts_count_from_db(db, hours=24)
+
+        self.assertIsNone(result)
+        self.assertEqual(len(db.queries), 1)
+
+    async def test_zero_value_is_not_replaced_by_another_mapping_key(self):
+        db = _FakeDB("postgres", [{"n": 0, "count": 9}])
+
+        result = await read_posts_count_from_db(db, hours=24)
+
+        self.assertEqual(result, 0)
+        self.assertEqual(len(db.queries), 1)
+
     async def test_successful_zero_does_not_fall_back_to_creation_time(self):
         db = _FakeDB("postgres", [{"n": 0}])
 
