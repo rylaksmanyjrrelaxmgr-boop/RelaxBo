@@ -32,6 +32,7 @@ def _load_class_method(path, class_name, method_name, namespace):
 
 
 def _load_function(path, function_name, namespace):
+    namespace.setdefault("Any", Any)
     source = (ROOT / path).read_text(encoding="utf-8")
     module = ast.parse(source)
     function = next(
