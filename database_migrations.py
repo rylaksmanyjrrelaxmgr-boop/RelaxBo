@@ -264,7 +264,8 @@ _MIGRATIONS_TYPES: Dict[str, List[Tuple[str, str]]] = {
         ("delete_penalty_duration", "INTEGER DEFAULT 3600"),
         ("delete_penalty_messages", "INTEGER DEFAULT 0"),
         ("violation_penalty_duration", "INTEGER DEFAULT 3600"),
-        ("violation_penalty", "TEXT DEFAULT 'none'"),
+        ("violation_penalty", "TEXT DEFAULT 'mute'"),
+        ("violation_penalty_explicit", "INTEGER DEFAULT 0"),
 
         # ═══════════════════════════════════════════════════════════
         # 🆕 v1.1.0: أعمدة الأزرار الأمنية الجديدة
