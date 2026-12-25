@@ -3560,47 +3560,69 @@ class Database(
             cleanup_error: Optional[BaseException] = None
             try:
                 tasks = []
-                if self._cleanup_task:
-                    self._cleanup_task.cancel()
-                    tasks.append(self._cleanup_task)
-                if self._secondary_index_task:
-                    self._secondary_index_task.cancel()
-                    tasks.append(self._secondary_index_task)
-                if getattr(self, "_cache_cleanup_task", None):
-                    self._cache_cleanup_task.cancel()
-                    tasks.append(self._cache_cleanup_task)
-                if getattr(self, "_idle_tx_audit_task", None):
-                    self._idle_tx_audit_task.cancel()
-                    tasks.append(self._idle_tx_audit_task)
+                for task in (
+                    self._cleanup_task,
+                    self._secondary_index_task,
+                    getattr(self, "_cache_cleanup_task", None),
+                    getattr(self, "_idle_tx_audit_task", None),
+                ):
+                    if task is None:
+                        continue
+                    if not task.done() and not getattr(
+                            task, "cancelling", lambda: 0)():
+                        task.cancel()
+                    tasks.append(task)
                 for bg in list(self._bg_tasks):
                     if not bg.done():
-                        bg.cancel()
+                        if not getattr(bg, "cancelling", lambda: 0)():
+                            bg.cancel()
                         tasks.append(bg)
                 if tasks:
-                    results = await asyncio.gather(
-                        *tasks, return_exceptions=True)
-                    for r in results:
-                        if isinstance(r, Exception) and not isinstance(
-                                r, asyncio.CancelledError):
+                    # asyncio.wait() is intentionally used instead of
+                    # gather()/wait_for(): it returns at the deadline without
+                    # waiting indefinitely for cancellation cleanup.
+                    wait_timeout = max(
+                        0.01, float(getattr(
+                            self, "_close_task_wait_timeout", 4.0))
+                    )
+                    done, pending = await asyncio.wait(
+                        tasks, timeout=wait_timeout)
+                    if pending:
+                        raise asyncio.TimeoutError(
+                            "DB background tasks did not stop within "
+                            f"{wait_timeout:.2f}s ({len(pending)} pending)"
+                        )
+                    for task in done:
+                        if task.cancelled():
+                            continue
+                        try:
+                            task_error = task.exception()
+                        except asyncio.CancelledError:
+                            task_error = None
+                        if task_error is not None:
                             logger.warning(
-                                f"⚠️ فشل task أثناء close: {r}")
+                                "⚠️ فشل task أثناء close: %s", task_error)
                 self._bg_tasks.clear()
                 if USE_POSTGRES and self._pool:
                     try:
                         await self._pool.close()
+                    except asyncio.CancelledError:
+                        raise
                     except Exception as e:
                         logger.warning(f"⚠️ إغلاق PG pool: {e}")
                         cleanup_error = cleanup_error or e
-                    finally:
+                    else:
                         self._pool = None
                 elif USE_MYSQL and self._pool:
                     try:
                         self._pool.close()
                         await self._pool.wait_closed()
+                    except asyncio.CancelledError:
+                        raise
                     except Exception as e:
                         logger.warning(f"⚠️ إغلاق MySQL pool: {e}")
                         cleanup_error = cleanup_error or e
-                    finally:
+                    else:
                         self._pool = None
                 else:
                     if self._sqlite_queue is not None:
@@ -3656,12 +3678,17 @@ class Database(
                 self._secondary_index_task = None
                 self._cache_cleanup_task = None
                 self._idle_tx_audit_task = None
-                self._closed = True
+                if cleanup_error is None:
+                    self._closed = True
+            except asyncio.CancelledError:
+                # Keep the DB unavailable until a later close() completes.
+                # Never swallow cancellation or let initialize() replace a live pool.
+                raise
             except BaseException as be:
                 cleanup_error = be
             finally:
                 self._initialized = False
-                self._closing = False
+                self._closing = not self._closed
             if cleanup_error is not None:
                 if raise_on_error:
                     raise cleanup_error
@@ -3673,11 +3700,14 @@ class Database(
         try:
             logger.info("🔄 إعادة الاتصال...")
             try:
-                await self.close()
+                await self.close(raise_on_error=True)
+            except asyncio.CancelledError:
+                raise
             except Exception as e:
-                logger.warning(f"⚠️ close في reconnect: {e}")
-            self._closed = False
-            self._closing = False
+                logger.error(
+                    "❌ reconnect aborted: DB close did not complete: %s", e
+                )
+                return False
             await self.initialize()
             try:
                 async with self.connection() as conn:
