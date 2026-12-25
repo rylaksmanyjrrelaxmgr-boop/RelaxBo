@@ -151,16 +151,18 @@ class TicketsMixin:
                     elif getattr(self, "USE_MYSQL", False):
                         await self._execute_with_conn(
                             conn,
-                            "INSERT IGNORE INTO settings "
-                            f"({key_col}, {value_col}) VALUES (%s, %s)",
+                            "INSERT INTO settings "
+                            f"({key_col}, {value_col}) VALUES (%s, %s) "
+                            f"ON DUPLICATE KEY UPDATE {key_col} = VALUES({key_col})",
                             "last_ticket_number", "0",
                         )
                         _counter_lock = " FOR UPDATE"
                     else:  # SQLite obtains its write reservation on INSERT OR IGNORE.
                         await self._execute_with_conn(
                             conn,
-                            "INSERT OR IGNORE INTO settings "
-                            f"({key_col}, {value_col}) VALUES (?, ?)",
+                            "INSERT INTO settings "
+                            f"({key_col}, {value_col}) VALUES (?, ?) "
+                            f"ON CONFLICT({key_col}) DO NOTHING",
                             "last_ticket_number", "0",
                         )
                         _counter_lock = ""
