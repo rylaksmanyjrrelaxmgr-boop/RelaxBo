@@ -25,6 +25,7 @@ def _load_startup_helper():
     namespace = {
         "asyncio": asyncio,
         "logger": logging.getLogger(__name__),
+        "_BG_TASKS_SHUTDOWN_TIMEOUT": 0.1,
         "run_task_with_retry": run_task_with_retry,
     }
     isolated = ast.Module(body=[helper], type_ignores=[])
