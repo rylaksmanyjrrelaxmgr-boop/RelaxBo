@@ -21,6 +21,7 @@ def _load_contest_cleanup():
     ast.fix_missing_locations(isolated)
     namespace = {
         "asyncio": asyncio,
+        "Application": object,
         "logger": logging.getLogger(__name__),
         "_html_escape": lambda value: value,
     }
