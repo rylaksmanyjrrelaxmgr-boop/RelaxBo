@@ -5310,8 +5310,8 @@ class MessageHandlers:
                 str(ptype or '').strip().lower() == 'none'
                 and _as_bool(settings.get('violation_penalty_explicit', 0), False)
             )
-            if str(ptype or '').strip().lower() == 'none' and not explicit_none:
-                ptype = 'mute'
+            if str(ptype or '').strip().lower() == 'none':
+                ptype = 'none' if explicit_none else 'mute'
         elif violation_type == 'delete_penalty':
             ptype = settings.get('delete_penalty', 'mute')
         elif violation_type == 'warn_penalty':
