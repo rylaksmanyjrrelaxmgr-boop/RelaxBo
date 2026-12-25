@@ -3482,6 +3482,47 @@ async def _send_translation_reply(
         pass
 
 
+async def _verify_ambiguous_mute_outcome(
+    bot, chat_id, user_id, duration_seconds,
+) -> bool:
+    """Read-only verification for a mute whose Telegram response was lost.
+
+    A claim is considered confirmed only when Telegram currently reports the
+    member as restricted, message sending is disabled, and the restriction's
+    expiry covers the requested duration. This never retries the penalty.
+    """
+    try:
+        duration = float(duration_seconds)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if duration <= 0:
+        return False
+
+    get_member = getattr(bot, "get_chat_member", None)
+    if not callable(get_member):
+        return False
+
+    member = await get_member(chat_id=chat_id, user_id=user_id)
+    if str(getattr(member, "status", "")).lower() != "restricted":
+        return False
+    if getattr(member, "can_send_messages", None) is not False:
+        return False
+
+    until_date = getattr(member, "until_date", None)
+    to_timestamp = getattr(until_date, "timestamp", None)
+    if not callable(to_timestamp):
+        return False
+    try:
+        expires_at = float(to_timestamp())
+    except (TypeError, ValueError, OverflowError, OSError):
+        return False
+
+    # Telegram may round the restriction timestamp. Keep the tolerance small
+    # and bounded; an earlier expiry is not proof that this mute was applied.
+    tolerance = min(30.0, max(5.0, duration * 0.01))
+    return expires_at >= time.time() + duration - tolerance
+
+
 async def apply_violation_penalty(
     update, context, chat_id, user_id,
     violation_type, penalty_type, duration_seconds, lang='ar',
@@ -5658,6 +5699,28 @@ class MessageHandlers:
                         chat_id, user_id, violation_type,
                         violation_count, violation_generation)
                     return
+                async def _reconcile_ambiguous_mute() -> bool:
+                    if str(penalty_type).strip().lower() != "mute":
+                        return False
+                    try:
+                        confirmed = await _verify_ambiguous_mute_outcome(
+                            context.bot, chat_id, user_id, duration_seconds)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as _verify_error:
+                        logger.warning(
+                            "MODERATION-PENALTY-VERIFY-FAILED "
+                            "| chat=%s user=%s violation=%s error=%s",
+                            chat_id, user_id, violation_type, _verify_error)
+                        return False
+                    if confirmed:
+                        logger.warning(
+                            "MODERATION-PENALTY-OUTCOME-RECONCILED "
+                            "| chat=%s user=%s violation=%s penalty=mute "
+                            "duration=%s source=get_chat_member",
+                            chat_id, user_id, violation_type, duration_seconds)
+                    return bool(confirmed)
+
                 _stage_started = time.monotonic()
                 try:
                     _success, _msg = await apply_violation_penalty(
@@ -5690,24 +5753,32 @@ class MessageHandlers:
                                 "| chat=%s user=%s violation=%s",
                                 chat_id, user_id, violation_type)
                         return
-                    # Transport failures and other ambiguous outcomes retain
-                    # the claim to avoid repeating a possibly-applied action.
-                    logger.exception(
-                        "MODERATION-PENALTY-OUTCOME-UNCERTAIN "
-                        "| chat=%s user=%s violation=%s claim_retained=1",
-                        chat_id, user_id, violation_type)
-                    return
+                    # Only a read-only status check may reconcile an ambiguous
+                    # mute. Other penalty types remain claimed and untouched.
+                    if await _reconcile_ambiguous_mute():
+                        _success = True
+                        _msg = "تم التحقق من تطبيق الكتم بعد استجابة غير مؤكدة"
+                    else:
+                        logger.exception(
+                            "MODERATION-PENALTY-OUTCOME-UNCERTAIN "
+                            "| chat=%s user=%s violation=%s claim_retained=1",
+                            chat_id, user_id, violation_type)
+                        return
                 _log_moderation_stage(
                     "apply_penalty", _stage_started,
                     chat_id, violation_type)
                 if not _success:
-                    # A false result without a definitive rejection is
-                    # ambiguous; never release the claim automatically.
-                    logger.warning(
-                        "MODERATION-PENALTY-OUTCOME-UNCERTAIN "
-                        "| chat=%s user=%s violation=%s result=%r claim_retained=1",
-                        chat_id, user_id, violation_type, _msg)
-                    return
+                    # A false result is ambiguous. Verify mute state without
+                    # issuing another Telegram penalty request.
+                    if await _reconcile_ambiguous_mute():
+                        _success = True
+                        _msg = "تم التحقق من تطبيق الكتم بعد استجابة غير مؤكدة"
+                    else:
+                        logger.warning(
+                            "MODERATION-PENALTY-OUTCOME-UNCERTAIN "
+                            "| chat=%s user=%s violation=%s result=%r claim_retained=1",
+                            chat_id, user_id, violation_type, _msg)
+                        return
                 logger.info(
                     "MODERATION-PENALTY-APPLIED "
                     "| chat=%s user=%s violation=%s penalty=%s "
