@@ -1988,7 +1988,7 @@ def format_latency_report(probe: Dict[str, Any]) -> str:
         lines.append(f"🔌 connect: 🟢 <b>0ms</b> (من pool warm)")
     lines.append("")
     first = float(probe.get("first_query_ms", 0) or 0)
-    if first > 0:
+    if "first_query_ms" in probe:
         first_icon = ("🟢" if first < 10 else "🟡" if first < 100 else "🔴")
         lines.append(f"⚡ أول استعلام: {first_icon} <b>{first:.0f}ms</b>")
     warm_median = float(probe.get("warm_median_ms", 0) or 0)
