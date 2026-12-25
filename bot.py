@@ -3816,58 +3816,77 @@ async def main():
             pass
 
         if _NOTIFY_TASKS:
-            try:
-                await asyncio.wait_for(
-                    asyncio.gather(*_NOTIFY_TASKS, return_exceptions=True),
-                    timeout=_NOTIFY_SHUTDOWN_TIMEOUT,
-                )
-            except asyncio.TimeoutError:
-                for _t in list(_NOTIFY_TASKS):
-                    _t.cancel()
-            except asyncio.CancelledError:
-                raise
+            _notify_tasks = {
+                task for task in list(_NOTIFY_TASKS) if not task.done()
+            }
+            if _notify_tasks:
+                try:
+                    _done, _pending_notify = await asyncio.wait(
+                        _notify_tasks,
+                        timeout=_NOTIFY_SHUTDOWN_TIMEOUT,
+                    )
+                    if _pending_notify:
+                        for task in _pending_notify:
+                            task.cancel()
+                        _done2, _still_notify = await asyncio.wait(
+                            _pending_notify, timeout=1.0
+                        )
+                        if _still_notify:
+                            logger.error(
+                                "NOTIFY-SHUTDOWN-PENDING count=%d",
+                                len(_still_notify),
+                            )
+                except asyncio.CancelledError:
+                    for task in _notify_tasks:
+                        task.cancel()
+                    logger.warning(
+                        "Notification shutdown wait cancelled; "
+                        "continuing bounded finalization"
+                    )
 
         if _GIL_LAG_MONITOR_TASK is not None and not _GIL_LAG_MONITOR_TASK.done():
-            try:
-                _GIL_LAG_MONITOR_TASK.cancel()
-                try:
-                    await _GIL_LAG_MONITOR_TASK
-                except Exception:
-                    pass
-            except Exception:
-                pass
+            _GIL_LAG_MONITOR_TASK.cancel()
+            _done, _pending_gil = await asyncio.wait(
+                {_GIL_LAG_MONITOR_TASK}, timeout=1.0
+            )
+            if _pending_gil:
+                logger.warning("GIL lag monitor did not stop within 1s")
 
         if _commands_task is not None and not _commands_task.done():
-            try:
-                _commands_task.cancel()
-                try:
-                    await asyncio.wait_for(_commands_task, timeout=3.0)
-                except (asyncio.TimeoutError, asyncio.CancelledError, Exception):
-                    pass
-            except Exception:
-                pass
+            _commands_task.cancel()
+            _done, _pending_commands = await asyncio.wait(
+                {_commands_task}, timeout=3.0
+            )
+            if _pending_commands:
+                logger.warning("Commands task did not stop within 3s")
 
         if _managed_bots_task is not None and not _managed_bots_task.done():
-            try:
-                await asyncio.wait_for(_managed_bots_task, timeout=5.0)
-            except asyncio.TimeoutError:
-                try:
-                    _managed_bots_task.cancel()
-                except Exception:
-                    pass
-            except Exception:
-                pass
-
-        for t in tasks:
-            if not t.done():
-                t.cancel()
-        try:
-            await asyncio.wait_for(
-                asyncio.gather(*tasks, return_exceptions=True),
-                timeout=_BG_TASKS_SHUTDOWN_TIMEOUT,
+            _done, _pending_managed = await asyncio.wait(
+                {_managed_bots_task}, timeout=5.0
             )
-        except (asyncio.TimeoutError, asyncio.CancelledError):
-            pass
+            if _pending_managed:
+                _managed_bots_task.cancel()
+                _done2, _still_managed = await asyncio.wait(
+                    {_managed_bots_task}, timeout=1.0
+                )
+                if _still_managed:
+                    logger.error(
+                        "MANAGED-BOTS-STARTUP-SHUTDOWN-PENDING count=%d",
+                        len(_still_managed),
+                    )
+
+        _pending_bg = {task for task in tasks if not task.done()}
+        for task in _pending_bg:
+            task.cancel()
+        if _pending_bg:
+            _done_bg, _still_bg = await asyncio.wait(
+                _pending_bg, timeout=_BG_TASKS_SHUTDOWN_TIMEOUT
+            )
+            if _still_bg:
+                logger.error(
+                    "BG-TASKS-SHUTDOWN-PENDING count=%d",
+                    len(_still_bg),
+                )
 
         if _MAINT_CMDS_AVAILABLE and callable(stop_weekly_diagnostic_task):
             try:
@@ -3903,21 +3922,42 @@ async def main():
                 pass
 
         if not app_shutdown_done and _webhook_worker_stopped:
-            try:
+            async def _shutdown_application():
                 if getattr(app, "running", False):
                     try:
                         await app.stop()
-                    except Exception:
-                        pass
-            except Exception:
-                pass
-            try:
+                    except Exception as stop_error:
+                        logger.warning(
+                            "Application.stop failed: %s", stop_error
+                        )
                 await app.shutdown()
-                app_shutdown_done = True
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                pass
+
+            _app_shutdown_task = asyncio.create_task(
+                _shutdown_application(), name="application-shutdown"
+            )
+            _done_app, _pending_app = await asyncio.wait(
+                {_app_shutdown_task}, timeout=10.0
+            )
+            if _pending_app:
+                _app_shutdown_task.cancel()
+                _done_app2, _still_app = await asyncio.wait(
+                    {_app_shutdown_task}, timeout=1.0
+                )
+                if _still_app:
+                    logger.critical(
+                        "APPLICATION-SHUTDOWN-PENDING; preserving DB pool"
+                    )
+                else:
+                    app_shutdown_done = True
+            else:
+                try:
+                    _app_shutdown_task.result()
+                    app_shutdown_done = True
+                except Exception as app_error:
+                    logger.error(
+                        "Application.shutdown failed: %s",
+                        app_error, exc_info=True,
+                    )
         elif not _webhook_worker_stopped:
             logger.critical(
                 "Skipping Application.shutdown because webhook processing "
@@ -3930,15 +3970,15 @@ async def main():
         except Exception as _mb_e:
             logger.warning("⚠️ managed_bots shutdown: %s", _mb_e)
 
-        if _webhook_worker_stopped:
+        if _webhook_worker_stopped and app_shutdown_done:
             try:
                 await _shutdown_db_pool(timeout=5.0)
             except Exception:
                 pass
         else:
             logger.critical(
-                "Skipping DB pool close because webhook processing is "
-                "still active; process exit will release resources"
+                "Skipping DB pool close because webhook or Application "
+                "shutdown has not completed; process exit will release resources"
             )
 
         if _early_runner is not None:
