@@ -3172,6 +3172,50 @@ async def preview_maintenance() -> Dict[str, Any]:
         return result
     deletable = [k for k, v in _CLEANUP_POLICY.items() if not v.get("protected")]
     if not _is_postgres():
+        total = 0
+        has_errors = False
+        for tbl in deletable:
+            policy = _CLEANUP_POLICY[tbl]
+            col = policy["date_column"]
+            days = policy["retention"]
+            extra_where = policy.get("extra_where")
+            entry = {
+                'name': tbl,
+                'column': col,
+                'days': days,
+                'max_mb': policy["max_mb"],
+                'threshold_str': f">{days}d",
+                'size_display': "غير متاح لهذا المحرك",
+                'over_limit': False,
+                'count': 0,
+                'error': None,
+            }
+            try:
+                where_sql = _build_cleanup_where(
+                    db_type, col, days, extra_where
+                )
+                row = await db.fetchone(
+                    "SELECT COUNT(*) AS cnt FROM {} WHERE {}".format(
+                        _validate_col(tbl), where_sql
+                    )
+                )
+                count = int((row or {}).get("cnt") or 0)
+                entry['count'] = count
+                entry['over_limit'] = count > 0
+                if count > 0:
+                    total += count
+                else:
+                    entry['skip_reason'] = 'no_expired_rows'
+            except Exception as exc:
+                logger.warning(
+                    "preview_maintenance(%s): %s", tbl, exc
+                )
+                entry['count'] = -1
+                entry['error'] = str(exc)[:100]
+                has_errors = True
+            result['plan'].append(entry)
+        result['total_deletions'] = total
+        result['has_errors'] = has_errors
         result['vacuum_tables'] = await _get_all_table_names()
         return result
     sizes_map: Dict[str, int] = {}
