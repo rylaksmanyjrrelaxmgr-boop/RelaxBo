@@ -28,7 +28,9 @@ def _load_runner(executor, audit_file):
             selected.append(node)
         elif isinstance(node, ast.FunctionDef) and node.name == "_audit_track_future":
             selected.append(node)
-        elif isinstance(node, ast.AsyncFunctionDef) and node.name == "_audit_run_reports":
+        elif isinstance(node, ast.AsyncFunctionDef) and node.name in {
+            "_audit_run_reports", "_run_tracked_audit_job"
+        }:
             selected.append(node)
 
     namespace = {
@@ -98,6 +100,64 @@ class AuditExecutorBoundedTests(unittest.IsolatedAsyncioTestCase):
         release.set()
         await _wait_until_idle(namespace)
         self.assertFalse(namespace["_AUDIT_RUN_LOCK"].locked())
+
+    async def test_files_job_and_audit_share_one_executor_guard(self):
+        release = threading.Event()
+        started = threading.Event()
+
+        def slow_scan(path):
+            started.set()
+            release.wait(3.0)
+            return "scan complete"
+
+        executor = ThreadPoolExecutor(max_workers=1)
+        self.addCleanup(executor.shutdown, wait=True)
+        self.addCleanup(release.set)
+        runner, namespace = _load_runner(executor, lambda path: _Report(file=str(path)))
+        tracked_job = namespace["_run_tracked_audit_job"]
+
+        job = asyncio.create_task(
+            tracked_job(
+                "files", slow_scan, Path("project-root"),
+                timeout=0.1,
+            )
+        )
+        self.assertTrue(await asyncio.to_thread(started.wait, 1.0))
+        with self.assertRaises(asyncio.TimeoutError):
+            await job
+
+        self.assertTrue(namespace["_AUDIT_RUN_LOCK"].locked())
+        with self.assertRaises(namespace["_AuditBusyError"]):
+            await runner([Path("audit.py")], timeout=0.1)
+
+        release.set()
+        await _wait_until_idle(namespace)
+        self.assertFalse(namespace["_AUDIT_RUN_LOCK"].locked())
+
+    def test_cmd_files_uses_shared_tracked_executor(self):
+        source = (ROOT / "handlers_analytics.py").read_text(
+            encoding="utf-8"
+        )
+        module = ast.parse(source)
+        owner = next(
+            node for node in module.body
+            if isinstance(node, ast.ClassDef)
+            and node.name == "AnalyticsHandlers"
+        )
+        method = next(
+            node for node in owner.body
+            if isinstance(node, ast.AsyncFunctionDef)
+            and node.name == "cmd_files"
+        )
+        calls = {
+            child.func.id
+            for child in ast.walk(method)
+            if isinstance(child, ast.Call)
+            and isinstance(child.func, ast.Name)
+        }
+        self.assertIn("_run_tracked_audit_job", calls)
+        self.assertNotIn("run_in_executor", calls)
+
 
     async def test_normal_run_returns_all_reports_and_releases_lock(self):
         executor = ThreadPoolExecutor(max_workers=2)
