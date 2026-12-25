@@ -1215,6 +1215,11 @@ class GroupsMixin:
 
         original_keys = set(kwargs.keys())
 
+        # Setting violation_penalty through any supported UI/API path is an
+        # explicit administrator choice, including the intentional value 'none'.
+        if "violation_penalty" in kwargs:
+            kwargs.setdefault("violation_penalty_explicit", 1)
+
         aliased_keys = []
         for alias, real_col in self.COLUMN_ALIASES.items():
             if alias in kwargs:
