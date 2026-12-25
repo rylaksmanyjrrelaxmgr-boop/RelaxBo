@@ -761,8 +761,7 @@ class ChannelsPostsMixin:
         )
         published = await self.fetchval(
             "SELECT COUNT(*) FROM posts "
-            "WHERE channel_db_id = ? AND published = 1 "
-                "AND (fail_count IS NULL OR fail_count < 3)",
+            "WHERE channel_db_id = ? AND published = 1",
             (channel_db_id,), default=0,
         )
         return {
@@ -1726,7 +1725,8 @@ class ChannelsPostsMixin:
             await self.execute(
                 "UPDATE posts SET published = 0, "
                 "published_at = NULL, fail_count = 0 "
-                "WHERE channel_db_id = ? AND published = 1",
+                "WHERE channel_db_id = ? AND published = 1 "
+                "AND (fail_count IS NULL OR fail_count < 3)",
                 (channel_db_id,),
             )
 
