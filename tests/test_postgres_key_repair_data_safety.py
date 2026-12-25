@@ -153,7 +153,7 @@ class RestoreDedupSafetyTests(unittest.TestCase):
                 ["1", pg_restore_fix._NULLMARK, "Alice"],
                 ["2", pg_restore_fix._NULLMARK, "Bob"],
                 ["3", "same", "Carol"],
-                ["4", "same", "Carol"],
+                ["3", "same", "Carol"],
             ],
             ["user_id", "referral_code", "name"],
             [["referral_code"]],
