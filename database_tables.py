@@ -3068,7 +3068,8 @@ async def _migrate_missing_columns_mysql(conn, logger):
     await _ensure_auto_blocked_table_mysql(conn, logger)
 
     _mysql_group_security_cols = [
-        ("violation_penalty", "VARCHAR(50) DEFAULT 'none'"),
+        ("violation_penalty", "VARCHAR(50) DEFAULT 'mute'"),
+        ("violation_penalty_explicit", "TINYINT(1) DEFAULT 0"),
         ("violation_penalty_duration", "INT DEFAULT 3600"),
         ("delete_at_channel", "TINYINT(1) DEFAULT 0"),
         ("delete_tg_scheme", "TINYINT(1) DEFAULT 1"),
