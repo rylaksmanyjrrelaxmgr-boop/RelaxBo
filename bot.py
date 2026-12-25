@@ -2341,7 +2341,16 @@ async def _start_staggered_background_tasks(task_specs, tasks, stagger_sec):
         for task in pending:
             task.cancel()
         if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
+            _done_startup, _pending_startup = await asyncio.wait(
+                pending,
+                timeout=max(0.1, float(_BG_TASKS_SHUTDOWN_TIMEOUT)),
+            )
+            if _pending_startup:
+                logger.error(
+                    "Startup cancellation left %d background task(s) pending; "
+                    "references retained for the main shutdown finalizer",
+                    len(_pending_startup),
+                )
         raise
 
 
