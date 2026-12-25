@@ -3596,47 +3596,48 @@ async def main():
     else:
         logger.warning("⚠️ periodic_cleanup: skipped (لا callable صالح)")
 
-    logger.info(
-        "⏱️ BG-TASKS: إنشاء %d مهمة بتأخير %.1fs بين كل واحدة (%.1fs إجمالي)...",
-        len(_bg_task_specs),
-        _BG_TASK_STAGGER_SEC,
-        len(_bg_task_specs) * _BG_TASK_STAGGER_SEC,
-    )
-    for _idx, (_name, _fn, _args) in enumerate(_bg_task_specs):
-        if _idx > 0:
+    app_shutdown_done = False
+    try:
+        logger.info(
+            "⏱️ BG-TASKS: إنشاء %d مهمة بتأخير %.1fs بين كل واحدة (%.1fs إجمالي)...",
+            len(_bg_task_specs),
+            _BG_TASK_STAGGER_SEC,
+            len(_bg_task_specs) * _BG_TASK_STAGGER_SEC,
+        )
+        for _idx, (_name, _fn, _args) in enumerate(_bg_task_specs):
+            if _idx > 0:
+                try:
+                    await asyncio.sleep(_BG_TASK_STAGGER_SEC)
+                except asyncio.CancelledError:
+                    raise
+            tasks.append(asyncio.create_task(
+                run_task_with_retry(_fn, *_args, task_name=_name)
+            ))
+            logger.debug(
+                "  ✓ BG-TASK %d/%d: %s",
+                _idx + 1, len(_bg_task_specs), _name,
+            )
+
+        if _MAINTENANCE_AVAILABLE and callable(_maintenance_loop):
             try:
                 await asyncio.sleep(_BG_TASK_STAGGER_SEC)
             except asyncio.CancelledError:
                 raise
-        tasks.append(asyncio.create_task(
-            run_task_with_retry(_fn, *_args, task_name=_name)
-        ))
-        logger.debug(
-            "  ✓ BG-TASK %d/%d: %s",
-            _idx + 1, len(_bg_task_specs), _name,
+            try:
+                owner_id = int(CONFIG.PRIMARY_OWNER_ID)
+            except (TypeError, ValueError):
+                owner_id = None
+            tasks.append(asyncio.create_task(
+                run_task_with_retry(_maintenance_loop, app.bot, owner_id, task_name="maintenance")
+            ))
+
+        logger.info(
+            "✅ %d مهمة خلفية — اكتمل التوزيع بعد %.1fs",
+            len(tasks),
+            len(tasks) * _BG_TASK_STAGGER_SEC,
         )
 
-    if _MAINTENANCE_AVAILABLE and callable(_maintenance_loop):
-        try:
-            await asyncio.sleep(_BG_TASK_STAGGER_SEC)
-        except asyncio.CancelledError:
-            raise
-        try:
-            owner_id = int(CONFIG.PRIMARY_OWNER_ID)
-        except (TypeError, ValueError):
-            owner_id = None
-        tasks.append(asyncio.create_task(
-            run_task_with_retry(_maintenance_loop, app.bot, owner_id, task_name="maintenance")
-        ))
 
-    logger.info(
-        "✅ %d مهمة خلفية — اكتمل التوزيع بعد %.1fs",
-        len(tasks),
-        len(tasks) * _BG_TASK_STAGGER_SEC,
-    )
-
-    app_shutdown_done = False
-    try:
         if hostname:
             webhook_url = f"https://{hostname}/{bot_token}"
             logger.info("🔗 Webhook: %s", _safe_url(webhook_url))
