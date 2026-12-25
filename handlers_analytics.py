@@ -1094,7 +1094,6 @@ async def _audit_collect_files(root: Path) -> List[Path]:
         - timeout 15s.
         - يستثني handlers_analytics.py من self-scan.
     """
-    loop = asyncio.get_running_loop()
     try:
         return await _run_audit_executor(
             _audit_collect_files_sync,
@@ -3504,9 +3503,9 @@ async def cmd_audit_critical(update: Update,
 
     waiting_msg = None
     waiting_text = (
-        "🔴 <b>جاري فحص CRITICAL/HIGH...</b>\\n"
-        "━━━━━━━━━━━━━━━━━━━━━━\\n"
-        f"📂 حتى {_MAX_AUDIT_FILES} ملف\\n"
+        "🔴 <b>جاري فحص CRITICAL/HIGH...</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━━━\n"
+        f"📂 حتى {_MAX_AUDIT_FILES} ملف\n"
         "⏳ مهلة الفحص الإجمالية 60 ثانية"
     )
     if query:
