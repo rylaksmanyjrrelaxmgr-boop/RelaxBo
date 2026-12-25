@@ -45,6 +45,55 @@ def _load_function(path, function_name, namespace):
     return namespace[function_name]
 
 
+class EventLoopExitBoundTests(unittest.TestCase):
+    def test_pending_task_cleanup_has_a_hard_deadline(self):
+        source = (ROOT / "bot.py").read_text(encoding="utf-8")
+        module = ast.parse(source)
+        helper = next(
+            node for node in module.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_cancel_pending_tasks"
+        )
+        namespace = {
+            "asyncio": asyncio,
+            "logger": logging.getLogger(__name__),
+        }
+        isolated = ast.Module(body=[helper], type_ignores=[])
+        ast.fix_missing_locations(isolated)
+        exec(compile(isolated, "bot.py", "exec"), namespace)
+        cancel_pending = namespace["_cancel_pending_tasks"]
+
+        loop = asyncio.new_event_loop()
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+        release = asyncio.Event()
+
+        async def stubborn_task():
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                await release.wait()
+
+        try:
+            task = loop.create_task(stubborn_task())
+            loop.run_until_complete(started.wait())
+
+            remaining = cancel_pending(loop, timeout=0.01)
+
+            self.assertEqual(remaining, 1)
+            self.assertTrue(cancelled.is_set())
+            self.assertFalse(task.done())
+
+            release.set()
+            loop.run_until_complete(task)
+            self.assertTrue(task.done())
+        finally:
+            if not loop.is_closed():
+                loop.close()
+
+
 class RetainedWorkerTaskTests(unittest.IsolatedAsyncioTestCase):
     async def test_webhook_stop_timeout_keeps_reference_until_task_finishes(self):
         stop = _load_class_method(
