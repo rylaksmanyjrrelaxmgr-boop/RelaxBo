@@ -86,6 +86,7 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
                          new=AsyncMock()) as send_warning,
             patch.object(_message_module, "apply_violation_penalty",
                          new=AsyncMock()) as apply,
+            patch.object(_message_module.logger, "info") as log_info,
         ):
             await MessageHandlers._delete_and_warn(
                 _FakeUpdate(), _FakeContext(), -100123, 77,
@@ -98,6 +99,10 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
         )
         complete.assert_not_awaited()
         apply.assert_not_awaited()
+        self.assertTrue(any(
+            "MODERATION-PENALTY-NONE-RESET" in call.args[0]
+            for call in log_info.call_args_list
+        ))
 
 
     async def test_db_counter_failure_warns_but_never_applies_penalty(self):
@@ -322,6 +327,7 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
                          new=AsyncMock(return_value=None)),
             patch.object(_message_module, "_spawn_tracked_task",
                          side_effect=capture_task),
+            patch.object(_message_module.logger, "info") as log_info,
         ):
             await asyncio.gather(*[
                 MessageHandlers._delete_and_warn(
@@ -341,6 +347,18 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
         complete.assert_awaited_once_with(
             77, -100123, expected_cycle_id=0, threshold=3
         )
+        logged_events = [
+            call.args[0] for call in log_info.call_args_list
+            if call.args
+        ]
+        self.assertTrue(any(
+            "MODERATION-PENALTY-APPLIED" in event
+            for event in logged_events
+        ))
+        self.assertTrue(any(
+            "MODERATION-PENALTY-COMPLETE-SUCCEEDED" in event
+            for event in logged_events
+        ))
 
 
     async def test_claim_database_failure_skips_automatic_penalty(self):
