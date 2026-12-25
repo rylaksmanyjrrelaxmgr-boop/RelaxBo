@@ -2261,6 +2261,7 @@ async def _check_bot_can_delete(bot, chat_id: int) -> Optional[bool]:
         task = asyncio.create_task(_fetch_bot_delete_permission(bot, cid))
         _bot_delete_perm_inflight[cid] = task
 
+    cache_allowed = False
     try:
         can_delete = await asyncio.shield(task)
     except asyncio.CancelledError:
@@ -2278,7 +2279,10 @@ async def _check_bot_can_delete(bot, chat_id: int) -> Optional[bool]:
     finally:
         if task.done() and _bot_delete_perm_inflight.get(cid) is task:
             _bot_delete_perm_inflight.pop(cid, None)
+            cache_allowed = True
 
+    if not cache_allowed:
+        return None
     if can_delete is None:
         logger.warning(
             "DELETE-PERM-CHECK-UNKNOWN | chat=%s | attempting Telegram delete",
@@ -5349,7 +5353,7 @@ class MessageHandlers:
 
         # ═════════════════════════════════════════════════════════════
         # v7.18.60 FIX-PERM-AWARE-DELETE:
-        # فحص صلاحيات الحذف أولاً (cache 300s). إذا البوت بلا
+        # فحص صلاحيات الحذف أولاً (cache 300s). إذا ثبت أنه بلا
         # can_delete_messages → نتخطّى الحذف (<10ms) بدل انتظار 4s،
         # ونستمر بالتحذير والعقوبة (kick/ban/mute قد تنجح).
         # ═════════════════════════════════════════════════════════════
@@ -5361,7 +5365,7 @@ class MessageHandlers:
         _log_moderation_stage(
             "delete_permission", _stage_started, chat_id, violation_type)
 
-        if not _can_delete:
+        if _can_delete is False:
             logger.warning(
                 "⏭️ SKIP-DELETE-NO-PERM | chat=%s msg=%s | "
                 "violation=%s — البوت لا يملك can_delete_messages",
