@@ -4065,18 +4065,43 @@ class BackgroundTasks:
         if not active:
             return
         tasks = list(active.values())
-        for t in tasks:
-            if not t.done():
-                t.cancel()
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+
         try:
-            await asyncio.wait_for(
-                asyncio.gather(*tasks, return_exceptions=True),
-                timeout=timeout)
-        except asyncio.TimeoutError:
-            logger.warning("⏱️ shutdown_auto_publish: مهلة")
-        except Exception as e:
-            logger.debug("shutdown_auto_publish: %s", e)
-        active.clear()
+            _done, pending = await asyncio.wait(
+                tasks,
+                timeout=max(0.1, float(timeout)),
+                return_when=asyncio.ALL_COMPLETED,
+            )
+        except asyncio.CancelledError:
+            # Keep every still-running task discoverable for the next shutdown
+            # attempt; never discard references on caller cancellation.
+            for key, task in list(active.items()):
+                if task.done() and active.get(key) is task:
+                    active.pop(key, None)
+            raise
+        except Exception as exc:
+            logger.warning(
+                "shutdown_auto_publish wait failed: %s", exc,
+                exc_info=True,
+            )
+            pending = {task for task in tasks if not task.done()}
+
+        for key, task in list(active.items()):
+            if task.done() and active.get(key) is task:
+                active.pop(key, None)
+
+        if pending:
+            pending_keys = [
+                key for key, task in active.items() if task in pending
+            ]
+            logger.error(
+                "AUTO-PUBLISH-SHUTDOWN-PENDING count=%d tasks=%s "
+                "references_retained=1",
+                len(pending), pending_keys[:20],
+            )
 
     @staticmethod
     async def auto_backup() -> None:
