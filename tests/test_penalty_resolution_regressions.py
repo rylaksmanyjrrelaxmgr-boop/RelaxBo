@@ -132,6 +132,7 @@ class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
                 "violation",
                 {
                     "violation_penalty": "mute",
+                    "violation_penalty_explicit": 1,
                     "violation_penalty_duration": 1800,
                     "auto_mute_duration": 7200,
                 },
@@ -187,6 +188,7 @@ class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
                 "banned_word",
                 {
                     "violation_penalty": "warn",
+                    "violation_penalty_explicit": 1,
                     "auto_penalty": "ban",
                     "violation_penalty_duration": 1200,
                     "auto_mute_duration": 7200,
@@ -298,6 +300,7 @@ class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
                 "button_link",
                 {
                     "violation_penalty": "warn",
+                    "violation_penalty_explicit": 1,
                     "auto_penalty": "ban",
                     "violation_penalty_duration": 600,
                     "auto_mute_duration": 7200,
