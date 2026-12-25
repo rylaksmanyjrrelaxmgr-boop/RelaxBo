@@ -65,6 +65,7 @@ class BoundedAnalyticsDiagnosticTests(unittest.IsolatedAsyncioTestCase):
             await run("slow", slow_diagnostic)
 
         self.assertTrue(started.is_set())
+        await asyncio.wait_for(cancelled.wait(), timeout=1.0)
         self.assertTrue(cancelled.is_set())
         self.assertTrue(namespace["_ANALYTICS_DIAG_LOCK"].locked())
         self.assertIsNotNone(namespace["_ANALYTICS_DIAG_ACTIVE_TASK"])
