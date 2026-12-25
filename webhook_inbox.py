@@ -405,19 +405,46 @@ class WebhookInboxWorker:
         )
         logger.info("Webhook inbox worker started")
 
-    async def stop(self, timeout: float = 10.0) -> None:
+    async def stop(self, timeout: float = 10.0) -> bool:
         self._stopping = True
         task = self._task
-        self._task = None
         if task is None:
-            return
+            return True
+        if task.done():
+            self._task = None
+            return True
+
         task.cancel()
         try:
-            await asyncio.wait_for(task, timeout=max(0.1, float(timeout)))
+            await asyncio.wait_for(
+                asyncio.shield(task),
+                timeout=max(0.1, float(timeout)),
+            )
         except asyncio.CancelledError:
-            pass
+            # A cancelled worker is a successful stop. If the caller itself
+            # was cancelled, preserve the task reference and propagate.
+            if task.done():
+                self._task = None
+                return True
+            raise
         except asyncio.TimeoutError:
-            logger.warning("Webhook inbox worker did not stop within %.1fs", timeout)
+            logger.error(
+                "WEBHOOK-WORKER-STOP-TIMEOUT timeout=%.1fs "
+                "task_retained=1",
+                timeout,
+            )
+            return False
+        except Exception:
+            logger.exception("Webhook inbox worker failed while stopping")
+            if task.done():
+                self._task = None
+                return True
+            return False
+
+        if task.done():
+            self._task = None
+            return True
+        return False
 
     async def _run(self) -> None:
         while not self._stopping:
@@ -571,16 +598,25 @@ async def start_webhook_inbox_worker(app: Any, db: Any, db_type: str) -> None:
     """Create/verify inbox storage and start the durable update worker."""
     global _WEBHOOK_INBOX_WORKER
     if _WEBHOOK_INBOX_WORKER is not None:
-        await _WEBHOOK_INBOX_WORKER.stop()
+        stopped = await _WEBHOOK_INBOX_WORKER.stop()
+        if not stopped:
+            raise RuntimeError(
+                "Previous webhook inbox worker is still processing; "
+                "refusing to start a second worker"
+            )
+        _WEBHOOK_INBOX_WORKER = None
     worker = WebhookInboxWorker(app, db, db_type)
     await worker.start()
     _WEBHOOK_INBOX_WORKER = worker
 
 
-async def stop_webhook_inbox_worker(timeout: float = 10.0) -> None:
+async def stop_webhook_inbox_worker(timeout: float = 10.0) -> bool:
     """Stop the worker before the application database pool is closed."""
     global _WEBHOOK_INBOX_WORKER
     worker = _WEBHOOK_INBOX_WORKER
-    _WEBHOOK_INBOX_WORKER = None
-    if worker is not None:
-        await worker.stop(timeout=timeout)
+    if worker is None:
+        return True
+    stopped = await worker.stop(timeout=timeout)
+    if stopped and _WEBHOOK_INBOX_WORKER is worker:
+        _WEBHOOK_INBOX_WORKER = None
+    return stopped
