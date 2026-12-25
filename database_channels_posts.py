@@ -285,6 +285,18 @@ class ChannelsPostsMixin:
                 f"_invalidate_post_cache({post_id}): "
                 f"{type(e).__name__}: {e}"
             )
+            # A failed channel lookup must not leave a stale next-post
+            # cache entry eligible for publication. Fall back to clearing
+            # all post caches when targeted invalidation cannot be trusted.
+            try:
+                await posts_cache.invalidate()
+            except Exception as invalidate_error:
+                logger.warning(
+                    "_invalidate_post_cache(%s): global fallback failed: "
+                    "%s: %s",
+                    post_id, type(invalidate_error).__name__,
+                    invalidate_error,
+                )
 
     # ═════════════════════════════════════════════════════════════════
     #                    🎬 دوال القنوات
