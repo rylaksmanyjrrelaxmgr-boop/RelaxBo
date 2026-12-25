@@ -2341,7 +2341,15 @@ async def _start_staggered_background_tasks(task_specs, tasks, stagger_sec):
         for task in pending:
             task.cancel()
         if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
+            _done, still_pending = await asyncio.wait(
+                pending, timeout=4.0
+            )
+            if still_pending:
+                logger.error(
+                    "BG-STARTUP-CANCEL-PENDING count=%d "
+                    "references_retained=1",
+                    len(still_pending),
+                )
         raise
 
 
