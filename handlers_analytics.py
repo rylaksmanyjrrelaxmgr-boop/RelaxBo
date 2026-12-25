@@ -45,6 +45,7 @@ import html as _html_mod
 import traceback as _tb
 import importlib
 import asyncio
+from diagnostic_runner import DiagnosticBusyError, run_bounded_diagnostic
 import ast as _ast_mod
 import json as _json_mod
 import sys as _sys_mod
@@ -2511,7 +2512,9 @@ async def show_full_health(update: Update,
         return
 
     try:
-        report = await diagnose_full(force=True)
+        report = await run_bounded_diagnostic(
+            "full_health", lambda: diagnose_full(force=True)
+        )
         if not report:
             report = "⚠️ لا توجد بيانات."
 
@@ -2545,6 +2548,20 @@ async def show_full_health(update: Update,
                 reply_markup=back_kb,
             )
 
+    except DiagnosticBusyError:
+        await _cleanup_waiting(success=False)
+        busy_text = "⏳ يوجد تشخيص آخر قيد التنفيذ. انتظر انتهاءه ثم أعد المحاولة."
+        if query:
+            await _safe_edit(query, busy_text, _back_keyboard("admin_analytics"))
+        else:
+            await safe_send(context.bot, chat_id, busy_text)
+    except asyncio.TimeoutError:
+        await _cleanup_waiting(success=False)
+        timeout_text = "⏱️ تجاوز التشخيص الشامل المهلة المحددة؛ أُوقف الفحص وأُبقيت حماية منع التداخل حتى ينتهي."
+        if query:
+            await _safe_edit(query, timeout_text, _back_keyboard("admin_analytics"))
+        else:
+            await safe_send(context.bot, chat_id, timeout_text)
     except Exception as e:
         logger.error("show_full_health: %s", e, exc_info=True)
         await _cleanup_waiting(success=False)
@@ -2633,7 +2650,9 @@ async def show_latency(update: Update,
         return
 
     try:
-        report = await diagnose_latency(force=True)
+        report = await _run_bounded_analytics_diagnostic(
+            "latency", lambda: diagnose_latency(force=True)
+        )
         if not report:
             report = "⚠️ لا توجد بيانات."
 
@@ -2667,6 +2686,20 @@ async def show_latency(update: Update,
                 reply_markup=back_kb,
             )
 
+    except _AnalyticsDiagnosticBusy:
+        await _cleanup_waiting(success=False)
+        busy_text = "⏳ يوجد تشخيص آخر قيد التنفيذ. انتظر انتهاءه ثم أعد المحاولة."
+        if query:
+            await _safe_edit(query, busy_text, _back_keyboard("admin_analytics"))
+        else:
+            await safe_send(context.bot, chat_id, busy_text)
+    except asyncio.TimeoutError:
+        await _cleanup_waiting(success=False)
+        timeout_text = "⏱️ تجاوز اختبار الكمون المهلة المحددة؛ أُوقف الفحص وأُبقيت حماية منع التداخل حتى ينتهي."
+        if query:
+            await _safe_edit(query, timeout_text, _back_keyboard("admin_analytics"))
+        else:
+            await safe_send(context.bot, chat_id, timeout_text)
     except Exception as e:
         logger.error("show_latency: %s", e, exc_info=True)
         await _cleanup_waiting(success=False)
@@ -2719,7 +2752,9 @@ async def show_databases(update: Update,
         return
 
     try:
-        report = await diagnose_databases()
+        report = await _run_bounded_analytics_diagnostic(
+            "databases", diagnose_databases
+        )
         if not report:
             report = "⚠️ لا توجد بيانات."
 
@@ -2752,6 +2787,18 @@ async def show_databases(update: Update,
                 reply_markup=back_kb,
             )
 
+    except _AnalyticsDiagnosticBusy:
+        busy_text = "⏳ يوجد تشخيص آخر قيد التنفيذ. انتظر انتهاءه ثم أعد المحاولة."
+        if query:
+            await _safe_edit(query, busy_text, _back_keyboard("admin_analytics"))
+        else:
+            await safe_send(context.bot, chat_id, busy_text)
+    except asyncio.TimeoutError:
+        timeout_text = "⏱️ تجاوز فحص قواعد البيانات المهلة المحددة؛ أُوقف الفحص وأُبقيت حماية منع التداخل حتى ينتهي."
+        if query:
+            await _safe_edit(query, timeout_text, _back_keyboard("admin_analytics"))
+        else:
+            await safe_send(context.bot, chat_id, timeout_text)
     except Exception as e:
         logger.error("show_databases: %s", e, exc_info=True)
         err_html = _err_detail(e)
