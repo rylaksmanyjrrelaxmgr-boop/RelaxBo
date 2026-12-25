@@ -1239,6 +1239,12 @@ class GroupsMixin:
                 f"لا توجد أعمدة لـ chat={chat_id}"
             )
             return False
+        if ("violation_penalty" in kwargs
+                and "violation_penalty_explicit" not in actual_columns):
+            logger.error(
+                "Cannot save violation_penalty without explicit-choice "
+                "column; refusing ambiguous setting for chat=%s", chat_id)
+            return False
 
         valid_kwargs = {}
         skipped_keys = []
