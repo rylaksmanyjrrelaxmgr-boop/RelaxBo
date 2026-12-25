@@ -3763,6 +3763,9 @@ async def main():
                     "Webhook inbox worker remains active; app/DB shutdown "
                     "will be deferred to process exit"
                 )
+        except asyncio.CancelledError:
+            _webhook_inbox_stopped = False
+            logger.warning("Webhook inbox stop was cancelled; preserving resources")
         except Exception:
             _webhook_inbox_stopped = False
             logger.exception("Webhook inbox worker shutdown failed")
@@ -3822,7 +3825,8 @@ async def main():
                 tasks, timeout=max(0.1, float(_BG_TASKS_SHUTDOWN_TIMEOUT))
             )
         except asyncio.CancelledError:
-            raise
+            _pending_bg = {t for t in tasks if not t.done()}
+            logger.warning("Background task wait cancelled during shutdown")
         _background_tasks_stopped = not _pending_bg
         if _pending_bg:
             logger.error(
@@ -3835,6 +3839,9 @@ async def main():
             _auto_publish_stopped = await BackgroundTasks.shutdown_auto_publish(
                 timeout=5.0
             )
+        except asyncio.CancelledError:
+            _auto_publish_stopped = False
+            logger.warning("auto_publish child-task shutdown cancelled")
         except Exception:
             _auto_publish_stopped = False
             logger.exception("auto_publish child-task shutdown failed")
