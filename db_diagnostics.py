@@ -3221,7 +3221,9 @@ async def preview_maintenance() -> Dict[str, Any]:
     return result
 
 
-async def run_maintenance() -> Dict[str, Any]:
+async def run_maintenance(
+    allowed_tables: Optional[List[str]] = None,
+) -> Dict[str, Any]:
     db = _get_db()
     start = time.monotonic()
     result: Dict[str, Any] = {
@@ -3244,7 +3246,16 @@ async def run_maintenance() -> Dict[str, Any]:
                     sizes_map[r["table_name"]] = int(r.get("total_bytes") or 0)
         except Exception as e:
             logger.debug(f"run_maintenance sizes: {e}")
+    allowed_set = (
+        {str(name) for name in allowed_tables if str(name) in deletable}
+        if allowed_tables is not None else None
+    )
     for tbl in deletable:
+        if allowed_set is not None and tbl not in allowed_set:
+            result['skipped'].append({
+                'name': tbl, 'reason': 'not_in_confirmed_plan'
+            })
+            continue
         policy = _CLEANUP_POLICY[tbl]
         col = policy["date_column"]
         days = policy["retention"]
