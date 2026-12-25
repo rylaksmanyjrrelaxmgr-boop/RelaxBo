@@ -78,8 +78,8 @@ class AuditExecutorBoundedTests(unittest.IsolatedAsyncioTestCase):
             return _Report(file=str(path))
 
         executor = ThreadPoolExecutor(max_workers=2)
-        self.addCleanup(release.set)
         self.addCleanup(executor.shutdown, wait=True)
+        self.addCleanup(release.set)
         runner, namespace = _load_runner(executor, slow_audit)
 
         files = [Path(f"slow-{index}.py") for index in range(6)]
