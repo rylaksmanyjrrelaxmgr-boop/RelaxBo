@@ -4060,23 +4060,40 @@ class BackgroundTasks:
             await BackgroundTasks.shutdown_auto_publish()
 
     @staticmethod
-    async def shutdown_auto_publish(timeout: float = 5.0) -> None:
+    async def shutdown_auto_publish(timeout: float = 5.0) -> bool:
+        """Cancel child publishers but retain references to tasks not yet stopped."""
         active = BackgroundTasks._auto_publish_tasks
         if not active:
-            return
-        tasks = list(active.values())
-        for t in tasks:
-            if not t.done():
-                t.cancel()
+            return True
+        tasks = list(active.items())
+        for _channel_id, task in tasks:
+            if not task.done() and not getattr(
+                    task, "cancelling", lambda: 0)():
+                task.cancel()
         try:
-            await asyncio.wait_for(
-                asyncio.gather(*tasks, return_exceptions=True),
-                timeout=timeout)
-        except asyncio.TimeoutError:
-            logger.warning("⏱️ shutdown_auto_publish: مهلة")
+            done, pending = await asyncio.wait(
+                [task for _channel_id, task in tasks],
+                timeout=max(0.1, float(timeout)),
+            )
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
-            logger.debug("shutdown_auto_publish: %s", e)
-        active.clear()
+            logger.warning("shutdown_auto_publish wait failed: %s", e)
+            return False
+
+        done_set = set(done)
+        for channel_id, task in tasks:
+            if task in done_set and active.get(channel_id) is task:
+                active.pop(channel_id, None)
+
+        if pending:
+            logger.warning(
+                "⏱️ shutdown_auto_publish incomplete: %d task(s) remain active; "
+                "references retained",
+                len(pending),
+            )
+            return False
+        return not active
 
     @staticmethod
     async def auto_backup() -> None:
