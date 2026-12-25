@@ -99,6 +99,10 @@ jobs:
         run: python -m unittest discover -s tests -p "test_slow_queries_live_refresh.py" -v
       - name: Test publish lifecycle regressions
         run: python -m unittest discover -s tests -p "test_publish_lifecycle_regressions.py" -v
+      - name: Test post recycle eligibility on PostgreSQL
+        env:
+          RELAXBO_TEST_DATABASE_URL: postgresql://relaxbo_test:relaxbo_test_only@localhost:5432/relaxbo_test
+        run: python -m unittest discover -s tests -p "test_publish_lifecycle_postgres_integration.py" -v
       - name: Test PostgreSQL stale connection recycling
         run: python -m unittest discover -s tests -p "test_postgres_stale_connection_recycle.py" -v
       - name: Test PostgreSQL protocol-abort pool recovery
