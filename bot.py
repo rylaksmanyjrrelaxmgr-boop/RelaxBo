@@ -3753,12 +3753,21 @@ async def main():
         _set_health_ready(False)
         # Stop accepting new webhook updates before draining the worker.
         _utils_module._telegram_app = None
+        _webhook_worker_stopped = False
         try:
-            await _utils_module.webhook_inbox.stop_webhook_inbox_worker(
-                timeout=10.0
+            _webhook_worker_stopped = await (
+                _utils_module.webhook_inbox.stop_webhook_inbox_worker(
+                    timeout=10.0
+                )
             )
         except Exception:
             logger.exception("Webhook inbox worker shutdown failed")
+            _webhook_worker_stopped = False
+        if not _webhook_worker_stopped:
+            logger.critical(
+                "WEBHOOK-WORKER-STILL-ACTIVE: preserving Application and "
+                "DB pool until process exit"
+            )
         try:
             await _shutdown_group_log()
         except Exception:
@@ -3851,7 +3860,7 @@ async def main():
             except Exception:
                 pass
 
-        if not app_shutdown_done:
+        if not app_shutdown_done and _webhook_worker_stopped:
             try:
                 if getattr(app, "running", False):
                     try:
@@ -3867,6 +3876,11 @@ async def main():
                 raise
             except Exception:
                 pass
+        elif not _webhook_worker_stopped:
+            logger.critical(
+                "Skipping Application.shutdown because webhook processing "
+                "has not drained"
+            )
 
         try:
             from managed_bots_runner import stop_all_managed_bots
@@ -3874,10 +3888,16 @@ async def main():
         except Exception as _mb_e:
             logger.warning("⚠️ managed_bots shutdown: %s", _mb_e)
 
-        try:
-            await _shutdown_db_pool(timeout=5.0)
-        except Exception:
-            pass
+        if _webhook_worker_stopped:
+            try:
+                await _shutdown_db_pool(timeout=5.0)
+            except Exception:
+                pass
+        else:
+            logger.critical(
+                "Skipping DB pool close because webhook processing is "
+                "still active; process exit will release resources"
+            )
 
         if _early_runner is not None:
             try:
