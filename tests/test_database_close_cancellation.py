@@ -2,7 +2,7 @@
 
 import asyncio
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import database
 
@@ -41,7 +41,13 @@ class DatabaseCloseCancellationTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.Event().wait()
             except asyncio.CancelledError:
                 cancel_started.set()
-                await allow_cancel_cleanup.wait()
+                while not allow_cancel_cleanup.is_set():
+                    try:
+                        await allow_cancel_cleanup.wait()
+                    except asyncio.CancelledError:
+                        # Keep cleanup alive if the parent gather is cancelled
+                        # while this task is already unwinding.
+                        continue
                 raise
 
         worker = asyncio.create_task(slow_cancelled_task())
@@ -51,7 +57,7 @@ class DatabaseCloseCancellationTests(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(database, "USE_POSTGRES", True), \
              patch.object(database, "USE_MYSQL", False), \
-             patch.object(database, "clear_all_caches", return_value=None):
+             patch.object(database, "clear_all_caches", new_callable=AsyncMock):
             close_task = asyncio.create_task(db.close())
             await cancel_started.wait()
             close_task.cancel()
