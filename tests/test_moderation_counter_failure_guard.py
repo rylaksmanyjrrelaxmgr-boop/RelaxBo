@@ -65,6 +65,14 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
         )
         self._dispatch_log_patch.start()
         self.addCleanup(self._dispatch_log_patch.stop)
+        # Successful-cycle tests do not exercise residual-strike scheduling
+        # unless they explicitly provide a counter snapshot.
+        self._counter_snapshot_patch = patch.object(
+            database.DB, "get_violation_counter_snapshot",
+            new=AsyncMock(return_value=None),
+        )
+        self._counter_snapshot_patch.start()
+        self.addCleanup(self._counter_snapshot_patch.stop)
 
     async def test_no_penalty_configuration_uses_guarded_reset(self):
         reset = AsyncMock(return_value=True)
