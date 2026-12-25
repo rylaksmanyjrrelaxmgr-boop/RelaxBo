@@ -29,6 +29,8 @@ finally:
 class DeletePermissionCacheTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         handlers_message._bot_delete_perm_cache.clear()
+        handlers_message._bot_delete_perm_global_generation = 0
+        handlers_message._bot_delete_perm_chat_generation.clear()
         for task in handlers_message._bot_delete_perm_inflight.values():
             if not task.done():
                 task.cancel()
@@ -103,6 +105,34 @@ class DeletePermissionCacheTests(unittest.IsolatedAsyncioTestCase):
         result = await handlers_message._check_bot_can_delete(bot, -100126)
         self.assertIsNone(result)
         self.assertNotIn(-100126, handlers_message._bot_delete_perm_cache)
+
+    async def test_invalidation_is_scoped_to_the_requested_chat(self):
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def get_member(chat_id, user_id):
+            started.set()
+            await release.wait()
+            return SimpleNamespace(
+                status="administrator", can_delete_messages=True
+            )
+
+        bot = SimpleNamespace(id=77, get_chat_member=AsyncMock(
+            side_effect=get_member
+        ))
+        first = asyncio.create_task(
+            handlers_message._check_bot_can_delete(bot, -100128)
+        )
+        second = asyncio.create_task(
+            handlers_message._check_bot_can_delete(bot, -100129)
+        )
+        await started.wait()
+        await asyncio.sleep(0)
+        handlers_message.invalidate_bot_delete_perm_cache(-100128)
+        release.set()
+        self.assertIsNone(await first)
+        self.assertIs(await second, True)
+        self.assertIn(-100129, handlers_message._bot_delete_perm_cache)
 
     async def test_invalidation_cancels_inflight_result(self):
         started = asyncio.Event()
