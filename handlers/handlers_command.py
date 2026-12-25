@@ -1901,7 +1901,9 @@ class CommandHandlers:
             proc = psutil.Process()
             mem_info = proc.memory_info()
             mem_mb = mem_info.rss / (1024 * 1024)
-            cpu_pct = proc.cpu_percent(interval=0.5)
+            cpu_pct = await asyncio.to_thread(
+                proc.cpu_percent, interval=0.5
+            )
             uptime_s = int(_time.monotonic() - _BOT_METRICS.get("started_at", _time.monotonic()))
             uptime_h = uptime_s // 3600
             uptime_m = (uptime_s % 3600) // 60
