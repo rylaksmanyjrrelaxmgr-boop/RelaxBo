@@ -5738,6 +5738,26 @@ class MessageHandlers:
                         _mute_baseline_expiry = await _get_mute_expiry_snapshot(
                             context.bot, chat_id, user_id)
                     except asyncio.CancelledError:
+                        # The Telegram penalty request has not started yet.
+                        # Release this exact claim so a later handler can retry.
+                        try:
+                            _baseline_claim_released = (
+                                await DB.release_violation_penalty(
+                                    user_id, chat_id,
+                                    expected_cycle_id=(
+                                        violation_generation - violation_count)))
+                        except Exception:
+                            _baseline_claim_released = False
+                            logger.exception(
+                                "MODERATION-PENALTY-BASELINE-CANCEL-RELEASE-FAILED "
+                                "| chat=%s user=%s violation=%s cycle=%s",
+                                chat_id, user_id, violation_type,
+                                violation_generation - violation_count)
+                        logger.warning(
+                            "MODERATION-PENALTY-BASELINE-CANCELLED "
+                            "| chat=%s user=%s violation=%s claim_released=%s",
+                            chat_id, user_id, violation_type,
+                            int(bool(_baseline_claim_released)))
                         raise
                     except Exception as _baseline_error:
                         logger.warning(
