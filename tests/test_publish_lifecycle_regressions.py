@@ -82,6 +82,10 @@ class PublishRecycleRegressionTests(unittest.IsolatedAsyncioTestCase):
             "WHERE channel_db_id = ? AND published = 1",
             db.updates[0][0],
         )
+        self.assertIn(
+            "(fail_count IS NULL OR fail_count < 3)",
+            db.updates[0][0],
+        )
 
     
     async def test_cache_lookup_failure_falls_back_to_global_invalidation(self):
