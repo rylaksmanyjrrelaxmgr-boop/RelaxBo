@@ -2218,20 +2218,30 @@ def _log_moderation_stage(stage, started, chat_id, violation_type):
     return elapsed_ms
 
 
-# cache 300s لصلاحية can_delete_messages — يمنع 4s انتظار في كل
-# رسالة عند البوت بلا صلاحية الحذف (get_chat_member call مكلف).
+# Cache only confirmed Telegram permission results. Transient API failures are
+# UNKNOWN (None), never a cached denial that suppresses deletion for 5 minutes.
 _bot_delete_perm_cache: Dict[int, Tuple[bool, float]] = {}
+_bot_delete_perm_inflight: Dict[int, "asyncio.Task"] = {}
 _BOT_DELETE_PERM_TTL = 300.0
 _BOT_DELETE_PERM_MAX = 2000
 
 
-async def _check_bot_can_delete(bot, chat_id: int) -> bool:
-    """
-    v7.18.60: فحص سريع (مع cache 300s) هل يملك البوت can_delete_messages؟
-    يُوفّر ~4s/رسالة في المجموعات التي لا يملك فيها صلاحية الحذف.
+async def _fetch_bot_delete_permission(bot, chat_id: int) -> bool:
+    me = await asyncio.wait_for(
+        bot.get_chat_member(chat_id, bot.id),
+        timeout=5.0,
+    )
+    status = getattr(me, 'status', None)
+    if status in ('administrator', 'creator'):
+        return bool(getattr(me, 'can_delete_messages', False))
+    return False
 
-    يستخدم get_chat_member مباشرة (وليس check_bot_permissions لأن الأخيرة
-    تختبر can_delete AND can_restrict معاً — لا نحتاج ذلك هنا).
+
+async def _check_bot_can_delete(bot, chat_id: int) -> Optional[bool]:
+    """
+    Return True/False only for a confirmed Telegram response; None means
+    permission could not be checked and deletion should be attempted normally.
+    Concurrent messages in one chat share a single in-flight API request.
     """
     now = time.monotonic()
     try:
@@ -2244,23 +2254,37 @@ async def _check_bot_can_delete(bot, chat_id: int) -> bool:
         cached_val, cached_at = entry
         if now - cached_at < _BOT_DELETE_PERM_TTL:
             return cached_val
+        _bot_delete_perm_cache.pop(cid, None)
 
-    can_delete = False
+    task = _bot_delete_perm_inflight.get(cid)
+    if task is None:
+        task = asyncio.create_task(_fetch_bot_delete_permission(bot, cid))
+        _bot_delete_perm_inflight[cid] = task
+
     try:
-        me = await asyncio.wait_for(
-            bot.get_chat_member(cid, bot.id),
-            timeout=5.0,
-        )
-        status = getattr(me, 'status', None)
-        if status in ('administrator', 'creator'):
-            can_delete = bool(getattr(me, 'can_delete_messages', False))
+        can_delete = await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # A cancelled shared request means the cache was invalidated. Preserve
+        # cancellation of the current message handler itself.
+        if task.cancelled():
+            return None
+        raise
     except asyncio.TimeoutError:
-        logger.debug(
-            "_check_bot_can_delete(%s): timeout 5s", cid)
-        can_delete = False
-    except Exception as _e:
-        logger.debug("_check_bot_can_delete(%s): %s", cid, _e)
-        can_delete = False
+        logger.debug("_check_bot_can_delete(%s): timeout 5s", cid)
+        can_delete = None
+    except Exception as exc:
+        logger.debug("_check_bot_can_delete(%s): %s", cid, exc)
+        can_delete = None
+    finally:
+        if task.done() and _bot_delete_perm_inflight.get(cid) is task:
+            _bot_delete_perm_inflight.pop(cid, None)
+
+    if can_delete is None:
+        logger.warning(
+            "DELETE-PERM-CHECK-UNKNOWN | chat=%s | attempting Telegram delete",
+            cid,
+        )
+        return None
 
     if len(_bot_delete_perm_cache) >= _BOT_DELETE_PERM_MAX:
         try:
@@ -2268,23 +2292,31 @@ async def _check_bot_can_delete(bot, chat_id: int) -> bool:
                 _bot_delete_perm_cache.items(),
                 key=lambda kv: kv[1][1],
             )[:max(1, _BOT_DELETE_PERM_MAX // 5)]
-            for k, _ in oldest:
-                _bot_delete_perm_cache.pop(k, None)
+            for key, _ in oldest:
+                _bot_delete_perm_cache.pop(key, None)
         except Exception:
             pass
-    _bot_delete_perm_cache[cid] = (can_delete, now)
-    return can_delete
+    _bot_delete_perm_cache[cid] = (bool(can_delete), time.monotonic())
+    return bool(can_delete)
 
 
 def invalidate_bot_delete_perm_cache(
     chat_id: Optional[int] = None,
 ) -> None:
-    """v7.18.60: إبطال cache صلاحيات الحذف (لهذه المجموعة أو الجميع)."""
+    """Invalidate cached and in-flight delete-permission checks."""
     try:
         if chat_id is None:
             _bot_delete_perm_cache.clear()
+            pending = list(_bot_delete_perm_inflight.values())
+            _bot_delete_perm_inflight.clear()
         else:
-            _bot_delete_perm_cache.pop(int(chat_id), None)
+            cid = int(chat_id)
+            _bot_delete_perm_cache.pop(cid, None)
+            task = _bot_delete_perm_inflight.pop(cid, None)
+            pending = [task] if task is not None else []
+        for task in pending:
+            if not task.done():
+                task.cancel()
     except Exception:
         pass
     try:
