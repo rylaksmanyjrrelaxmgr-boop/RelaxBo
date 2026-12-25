@@ -2902,6 +2902,42 @@ async def cmd_db_full_check(update, context):
 # Main
 # ═══════════════════════════════════════════════════════════════════
 
+def _cancel_pending_tasks(loop, timeout: float = 5.0) -> int:
+    """Cancel pending tasks without allowing stubborn cleanup to block exit."""
+    if loop is None or loop.is_closed() or loop.is_running():
+        return 0
+    try:
+        pending = {
+            task for task in asyncio.all_tasks(loop)
+            if not task.done()
+        }
+    except Exception:
+        pending = set()
+    if not pending:
+        return 0
+
+    logger.info("⏳ إلغاء %d مهمة معلّقة...", len(pending))
+    for task in pending:
+        task.cancel()
+    try:
+        _done, still_pending = loop.run_until_complete(
+            asyncio.wait(
+                pending,
+                timeout=max(0.01, float(timeout)),
+            )
+        )
+    except Exception as exc:
+        logger.warning("Pending task shutdown wait failed: %s", exc)
+        still_pending = {task for task in pending if not task.done()}
+
+    if still_pending:
+        logger.critical(
+            "EVENT-LOOP-SHUTDOWN-PENDING count=%d timeout=%.1fs",
+            len(still_pending), timeout,
+        )
+    return len(still_pending)
+
+
 async def main():
     _set_health_ready(False)
     t_start = time.monotonic()
@@ -3934,25 +3970,7 @@ if __name__ == "__main__":
     finally:
         if _loop is not None:
             try:
-                try:
-                    pending = asyncio.all_tasks(_loop)
-                except Exception:
-                    pending = set()
-                try:
-                    _current = asyncio.current_task()
-                    pending = {t for t in pending if t is not _current}
-                except Exception:
-                    pass
-                if pending:
-                    logger.info("⏳ إلغاء %d مهمة معلّقة...", len(pending))
-                    for _t in pending:
-                        _t.cancel()
-                    try:
-                        _loop.run_until_complete(
-                            asyncio.gather(*pending, return_exceptions=True)
-                        )
-                    except Exception:
-                        pass
+                _cancel_pending_tasks(_loop, timeout=5.0)
                 try:
                     if _DETECTORS_HAS_SHUTDOWN_HELPER:
                         _result = None
