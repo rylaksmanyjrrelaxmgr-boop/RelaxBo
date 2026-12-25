@@ -3171,6 +3171,7 @@ async def preview_maintenance() -> Dict[str, Any]:
     if db is None:
         return result
     deletable = [k for k, v in _CLEANUP_POLICY.items() if not v.get("protected")]
+    db_type = _get_db_type()
     if not _is_postgres():
         total = 0
         has_errors = False
