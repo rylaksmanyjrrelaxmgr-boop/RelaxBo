@@ -1728,6 +1728,7 @@ class ChannelsPostsMixin:
                           p.media_file_id, p.fail_count
                    FROM posts p
                    WHERE p.channel_db_id = ? AND p.published = 0
+                     AND (p.fail_count IS NULL OR p.fail_count < 3)
                    ORDER BY p.id ASC LIMIT 1""",
                 (channel_db_id,),
             )
