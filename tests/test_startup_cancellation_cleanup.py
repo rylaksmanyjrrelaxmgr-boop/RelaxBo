@@ -19,9 +19,13 @@ def _load_startup_helper():
         and node.name == "_start_staggered_background_tasks"
     )
     helper.decorator_list = []
+    async def run_task_with_retry(task_func, *args, task_name=""):
+        await task_func(*args, task_name=task_name)
+
     namespace = {
         "asyncio": asyncio,
         "logger": logging.getLogger(__name__),
+        "run_task_with_retry": run_task_with_retry,
     }
     isolated = ast.Module(body=[helper], type_ignores=[])
     ast.fix_missing_locations(isolated)
