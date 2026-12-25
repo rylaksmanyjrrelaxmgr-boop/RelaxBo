@@ -5302,16 +5302,16 @@ class MessageHandlers:
         elif MessageHandlers._uses_violation_penalty_setting(
             violation_type
         ):
-            ptype = settings.get('violation_penalty', 'mute')
-            # Legacy rows defaulted this column to 'none'. Treat that legacy
-            # value as unset unless an administrator explicitly selected it.
-            # The explicit marker is written by update_security_settings().
-            explicit_none = (
-                str(ptype or '').strip().lower() == 'none'
-                and _as_bool(settings.get('violation_penalty_explicit', 0), False)
+            # Only a recorded administrator choice may override the
+            # default. This also makes missing/legacy rows safe: three strikes
+            # lead to the configured default mute, never an implicit "none".
+            explicitly_configured = _as_bool(
+                settings.get('violation_penalty_explicit', 0), False
             )
-            if str(ptype or '').strip().lower() == 'none':
-                ptype = 'none' if explicit_none else 'mute'
+            ptype = (
+                settings.get('violation_penalty', 'mute')
+                if explicitly_configured else 'mute'
+            )
         elif violation_type == 'delete_penalty':
             ptype = settings.get('delete_penalty', 'mute')
         elif violation_type == 'warn_penalty':
