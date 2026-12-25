@@ -295,9 +295,9 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
             spawned.append(coro)
             return None
 
-        # Six strikes are present when cycle 0 is claimed. Completing that
-        # cycle consumes three and must schedule cycle 3 immediately, without
-        # polling from the message handler or waiting for another strike.
+        # The first handler captured cycle 0 at three strikes. Three more
+        # strikes arrive while its Telegram action is in flight. Completion
+        # consumes the first three and schedules cycle 3 immediately.
         snapshots = AsyncMock(side_effect=[(3, 6, 0), (0, 6, 3)])
         claim = AsyncMock(return_value=True)
         apply = AsyncMock(return_value=(True, "muted"))
@@ -314,7 +314,7 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
                          new=AsyncMock(return_value=True)),
             patch.object(_message_module, "FEATURE_LOG_DELETIONS", False),
             patch.object(database.DB, "increment_violation_count",
-                         new=AsyncMock(return_value=(6, 6))),
+                         new=AsyncMock(return_value=(3, 3))),
             patch.object(database.DB, "claim_violation_penalty",
                          new=claim),
             patch.object(database.DB, "get_violation_counter_snapshot",
@@ -350,8 +350,8 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 task_index += 1
 
         self.assertEqual(claim.await_count, 2)
-        self.assertEqual(claim.await_args_list[0].kwargs["expected_count"], 6)
-        self.assertEqual(claim.await_args_list[0].kwargs["expected_generation"], 6)
+        self.assertEqual(claim.await_args_list[0].kwargs["expected_count"], 3)
+        self.assertEqual(claim.await_args_list[0].kwargs["expected_generation"], 3)
         self.assertEqual(claim.await_args_list[1].kwargs["expected_count"], 3)
         self.assertEqual(claim.await_args_list[1].kwargs["expected_generation"], 6)
         self.assertEqual(claim.await_args_list[1].kwargs["threshold"], 3)
