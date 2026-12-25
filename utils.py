@@ -4083,8 +4083,20 @@ class BackgroundTasks:
 
         done_set = set(done)
         for channel_id, task in tasks:
-            if task in done_set and active.get(channel_id) is task:
-                active.pop(channel_id, None)
+            if task in done_set:
+                if not task.cancelled():
+                    try:
+                        task_error = task.exception()
+                    except asyncio.CancelledError:
+                        task_error = None
+                    if task_error is not None:
+                        logger.warning(
+                            "auto_publish child task failed during shutdown "
+                            "(channel=%s): %s",
+                            channel_id, task_error,
+                        )
+                if active.get(channel_id) is task:
+                    active.pop(channel_id, None)
 
         if pending:
             logger.warning(
