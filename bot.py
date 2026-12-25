@@ -2648,19 +2648,11 @@ async def cmd_posts_stats(update, context):
 
     _db_type = str(getattr(DB, "DB_TYPE", "sqlite")).lower().strip()
     if _db_type.startswith("postgres"):
-        _interval_24h = "NOW() - INTERVAL '24 hours'"
-        # 🆕 v5.7.24 FIX-PUBLISHED-TRUE: `posts.published` معرّف كـ INTEGER
-        # في database_tables.py. استخدام `published = TRUE` يفشل على
-        # PostgreSQL بـ "operator does not exist: integer = boolean".
-        # الحل: استخدم `1` (INTEGER) بدل `TRUE` (BOOLEAN) — يعمل على
-        # PG/MySQL/SQLite بنفس النتيجة.
-        _pub_true = "1"
+        _recent_cutoff_sql = "NOW() - INTERVAL '24 hours'"
     elif _db_type in ("mysql", "mariadb"):
-        _interval_24h = "NOW() - INTERVAL 24 HOUR"
-        _pub_true = "1"
+        _recent_cutoff_sql = "NOW() - INTERVAL 24 HOUR"
     else:
-        _interval_24h = "datetime('now', '-24 hours')"
-        _pub_true = "1"
+        _recent_cutoff_sql = "datetime('now', '-24 hours')"
 
     async def _try_count(sql: str, params=None):
         try:
@@ -2673,19 +2665,14 @@ async def cmd_posts_stats(update, context):
             return None, f"{type(_e).__name__}: {str(_e)[:60]}"
 
     cnt_total, _ = await _try_count("SELECT COUNT(*) AS n FROM posts")
+    # Keep the time expression in SQL: PostgreSQL expects an integer for
+    # posts.published and a datetime expression for created_at, not strings
+    # bound as query parameters.
     cnt_p1, err_p1 = await _try_count(
-        "SELECT COUNT(*) AS n FROM posts WHERE published = ? AND created_at > ?", (_pub_true, _interval_24h)
+        "SELECT COUNT(*) AS n FROM posts "
+        f"WHERE published = ? AND created_at > {_recent_cutoff_sql}",
+        (1,),
     )
-    # 🆕 v5.7.24: fallback لم يعد مطلوباً (كنا نستخدم TRUE سابقاً).
-    # لكن نُبقيه كطبقة دفاع رخيصة في حال تغيّرت `_interval_24h` مستقبلاً.
-    if err_p1 and _db_type.startswith("postgres"):
-        logger.debug(
-            "posts_stats: %s failed (%s) — fallback to 1",
-            _pub_true, err_p1,
-        )
-        cnt_p1, err_p1 = await _try_count(
-            "SELECT COUNT(*) AS n FROM posts WHERE published = 1 AND created_at > ?", (_interval_24h,)
-        )
 
     lines = ["📊 <b>إحصائيات النشر</b>", ""]
     lines.append(f"✅ total: <b>{cnt_total or 0}</b>")
