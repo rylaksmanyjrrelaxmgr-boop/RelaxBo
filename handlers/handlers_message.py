@@ -5302,9 +5302,16 @@ class MessageHandlers:
         elif MessageHandlers._uses_violation_penalty_setting(
             violation_type
         ):
-            ptype = settings.get(
-                'violation_penalty',
-                settings.get('auto_penalty', 'mute'))
+            ptype = settings.get('violation_penalty', 'mute')
+            # Legacy rows defaulted this column to 'none'. Treat that legacy
+            # value as unset unless an administrator explicitly selected it.
+            # The explicit marker is written by update_security_settings().
+            explicit_none = (
+                str(ptype or '').strip().lower() == 'none'
+                and bool(settings.get('violation_penalty_explicit', 0))
+            )
+            if str(ptype or '').strip().lower() == 'none' and not explicit_none:
+                ptype = 'mute'
         elif violation_type == 'delete_penalty':
             ptype = settings.get('delete_penalty', 'mute')
         elif violation_type == 'warn_penalty':
