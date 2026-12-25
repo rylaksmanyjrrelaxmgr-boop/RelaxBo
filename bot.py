@@ -3981,9 +3981,16 @@ if __name__ == "__main__":
                     for _t in pending:
                         _t.cancel()
                     try:
-                        _loop.run_until_complete(
-                            asyncio.gather(*pending, return_exceptions=True)
+                        _done_pending, _still_pending = _loop.run_until_complete(
+                            asyncio.wait(pending, timeout=5.0)
                         )
+                        if _still_pending:
+                            logger.error(
+                                "Event-loop shutdown deadline reached with "
+                                "%d task(s) still pending; closing loop without "
+                                "waiting indefinitely",
+                                len(_still_pending),
+                            )
                     except Exception:
                         pass
                 try:
