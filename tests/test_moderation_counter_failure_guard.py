@@ -746,5 +746,46 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
         spawn.assert_not_called()
 
 
+    async def test_cancelled_mute_baseline_releases_claim_before_penalty_request(self):
+        get_member = AsyncMock(side_effect=asyncio.CancelledError())
+        context = _FakeContext()
+        context.bot = SimpleNamespace(id=900, get_chat_member=get_member)
+        release = AsyncMock(return_value=True)
+        apply = AsyncMock(return_value=(True, "muted"))
+
+        with (
+            patch.object(_message_module, "_ensure_lang",
+                         new=AsyncMock(return_value="ar")),
+            patch.object(_message_module, "_check_bot_can_delete",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "_safe_delete_message",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "FEATURE_LOG_DELETIONS", False),
+            patch.object(database.DB, "increment_violation_count",
+                         new=AsyncMock(return_value=(3, 3))),
+            patch.object(database.DB, "claim_violation_penalty",
+                         new=AsyncMock(return_value=True)),
+            patch.object(database.DB, "release_violation_penalty",
+                         new=release),
+            patch.object(MessageHandlers, "_resolve_penalty",
+                         new=AsyncMock(return_value=("mute", 600))),
+            patch.object(MessageHandlers, "_send_user_warning",
+                         new=AsyncMock()),
+            patch.object(_message_module, "apply_violation_penalty",
+                         new=apply),
+        ):
+            with self.assertRaises(asyncio.CancelledError):
+                await MessageHandlers._delete_and_warn(
+                    _FakeUpdate(), context, -100123, 77,
+                    "banned_word", {"violation_strikes": 3},
+                )
+
+        get_member.assert_awaited_once_with(chat_id=-100123, user_id=77)
+        release.assert_awaited_once_with(
+            77, -100123, expected_cycle_id=0
+        )
+        apply.assert_not_awaited()
+
+
 if __name__ == "__main__":
     unittest.main()
