@@ -95,6 +95,46 @@ class DatabaseCloseCancellationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(db._closed)
         self.assertFalse(db._closing)
 
+    async def test_close_timeout_keeps_pool_until_slow_task_finishes(self):
+        cancel_seen = asyncio.Event()
+        release = asyncio.Event()
+
+        async def slow_cleanup():
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancel_seen.set()
+                await release.wait()
+                raise
+
+        cleanup_task = asyncio.create_task(slow_cleanup())
+        pool = _FakePool()
+        db = self._database(pool, cleanup_task)
+        db._close_task_wait_timeout = 0.02
+
+        with patch.object(database, "clear_all_caches", new=AsyncMock()):
+            with self.assertRaises(asyncio.TimeoutError):
+                await db.close(raise_on_error=True)
+
+            await asyncio.wait_for(cancel_seen.wait(), timeout=1.0)
+            self.assertIs(db._pool, pool)
+            self.assertFalse(db._closed)
+            self.assertFalse(db._initialized)
+            self.assertTrue(db._closing)
+            self.assertFalse(cleanup_task.done())
+            self.assertEqual(pool.close_calls, 0)
+
+            release.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await cleanup_task
+
+            await db.close(raise_on_error=True)
+
+        self.assertEqual(pool.close_calls, 1)
+        self.assertIsNone(db._pool)
+        self.assertTrue(db._closed)
+        self.assertFalse(db._closing)
+
     async def test_pool_close_failure_keeps_pool_and_blocks_reinitialize(self):
         pool = _FakePool(fail_first_close=True)
         db = self._database(pool)
