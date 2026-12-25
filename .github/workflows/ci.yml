@@ -103,6 +103,8 @@ jobs:
         run: python -m unittest discover -s tests -p "test_publish_db_success_guards.py" -v
       - name: Test concurrent delete-permission cache
         run: python -m unittest discover -s tests -p "test_delete_permission_cache.py" -v
+      - name: Test support-ticket counter concurrency
+        run: python -m unittest discover -s tests -p "test_database_tickets_sql_format.py" -v
       - name: Test publish lifecycle regressions
         run: python -m unittest discover -s tests -p "test_publish_lifecycle_regressions.py" -v
       - name: Test post recycle eligibility on PostgreSQL
