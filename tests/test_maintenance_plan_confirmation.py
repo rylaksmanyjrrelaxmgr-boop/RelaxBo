@@ -106,6 +106,55 @@ class MaintenanceFingerprintTests(unittest.TestCase):
         self.assertNotEqual(fingerprint(first), fingerprint(second))
 
 
+class NonPostgresMaintenancePreviewTests(unittest.IsolatedAsyncioTestCase):
+    async def test_preview_includes_expired_row_counts_for_non_postgres(self):
+        class FakeDB:
+            async def fetchone(self, sql):
+                if "FROM posts " in sql:
+                    return {"cnt": 2}
+                return {"cnt": 0}
+
+        namespace = {
+            "Dict": Dict,
+            "Any": Any,
+            "asyncio": asyncio,
+            "logger": logging.getLogger(__name__),
+            "_get_db": lambda: FakeDB(),
+            "_get_db_type": lambda: "SQLITE",
+            "_is_postgres": lambda: False,
+            "_CLEANUP_POLICY": {
+                "posts": {
+                    "protected": False, "date_column": "created_at",
+                    "retention": 30, "max_mb": 10,
+                },
+                "comments": {
+                    "protected": False, "date_column": "created_at",
+                    "retention": 30, "max_mb": 10,
+                },
+            },
+            "_build_cleanup_where": lambda *args: "created_at < cutoff",
+            "_validate_col": lambda name: name,
+            "_get_all_table_names": AsyncMock(
+                return_value=["posts", "comments"]
+            ),
+        }
+        preview = _load_function(
+            "db_diagnostics.py", "preview_maintenance", namespace
+        )
+        result = await preview()
+
+        self.assertEqual(result["total_deletions"], 2)
+        self.assertFalse(result["has_errors"])
+        self.assertEqual(
+            [item["name"] for item in result["plan"]],
+            ["posts", "comments"],
+        )
+        self.assertTrue(result["plan"][0]["over_limit"])
+        self.assertEqual(result["plan"][0]["count"], 2)
+        self.assertFalse(result["plan"][1]["over_limit"])
+        self.assertEqual(result["plan"][1]["count"], 0)
+
+
 class MaintenanceAllowedTablesTests(unittest.IsolatedAsyncioTestCase):
     async def test_run_maintenance_only_deletes_confirmed_tables(self):
         executed = []
