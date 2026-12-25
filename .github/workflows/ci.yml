@@ -89,6 +89,8 @@ jobs:
           RELAXBO_TEST_DATABASE_URL: postgresql://relaxbo_test:relaxbo_test_only@localhost:5432/relaxbo_test
           RELAXBO_TEST_MYSQL_URL: mysql://relaxbo_test:relaxbo_test_only@localhost:3306/relaxbo_test
         run: python -m unittest discover -s tests -p "test_atomic_violation_counter_live_integration.py" -v
+      - name: Test moderation penalty outcome guards and logs
+        run: python -m unittest discover -s tests -p "test_moderation_counter_failure_guard.py" -v
       - name: Test atomic SQLite restore
         run: python -m unittest discover -s tests -p "test_sqlite_atomic_restore.py" -v
       - name: Test restore safety guards
