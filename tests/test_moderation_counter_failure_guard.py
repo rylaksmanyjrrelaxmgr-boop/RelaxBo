@@ -542,6 +542,7 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
         member = SimpleNamespace(
             status="restricted",
+            is_member=True,
             can_send_messages=False,
             until_date=datetime.now(timezone.utc) + timedelta(minutes=20),
         )
@@ -597,9 +598,10 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_ambiguous_mute_without_matching_telegram_state_keeps_claim(self):
         member = SimpleNamespace(
-            status="member",
-            can_send_messages=True,
-            until_date=None,
+            status="restricted",
+            is_member=False,
+            can_send_messages=False,
+            until_date=datetime.now(timezone.utc) + timedelta(minutes=20),
         )
         get_member = AsyncMock(return_value=member)
         context = _FakeContext()
