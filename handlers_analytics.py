@@ -2650,7 +2650,7 @@ async def show_latency(update: Update,
         return
 
     try:
-        report = await _run_bounded_analytics_diagnostic(
+        report = await run_bounded_diagnostic(
             "latency", lambda: diagnose_latency(force=True)
         )
         if not report:
@@ -2686,7 +2686,7 @@ async def show_latency(update: Update,
                 reply_markup=back_kb,
             )
 
-    except _AnalyticsDiagnosticBusy:
+    except DiagnosticBusyError:
         await _cleanup_waiting(success=False)
         busy_text = "⏳ يوجد تشخيص آخر قيد التنفيذ. انتظر انتهاءه ثم أعد المحاولة."
         if query:
@@ -2752,7 +2752,7 @@ async def show_databases(update: Update,
         return
 
     try:
-        report = await _run_bounded_analytics_diagnostic(
+        report = await run_bounded_diagnostic(
             "databases", diagnose_databases
         )
         if not report:
@@ -2787,7 +2787,7 @@ async def show_databases(update: Update,
                 reply_markup=back_kb,
             )
 
-    except _AnalyticsDiagnosticBusy:
+    except DiagnosticBusyError:
         busy_text = "⏳ يوجد تشخيص آخر قيد التنفيذ. انتظر انتهاءه ثم أعد المحاولة."
         if query:
             await _safe_edit(query, busy_text, _back_keyboard("admin_analytics"))
