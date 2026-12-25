@@ -5585,13 +5585,23 @@ class MessageHandlers:
                     try:
                         # No Telegram penalty was applied. Keep the legacy
                         # reset behavior, guarded by the exact counter snapshot.
-                        await DB.reset_violation_count(
+                        _reset_done = await DB.reset_violation_count(
                             user_id, chat_id,
                             expected_count=violation_count,
                             expected_generation=violation_generation)
-                    except Exception as _rvc:
-                        logger.debug(
-                            "reset_violation_count (no penalty): %s", _rvc)
+                        logger.info(
+                            "MODERATION-PENALTY-NONE-RESET "
+                            "| chat=%s user=%s violation=%s count=%s "
+                            "generation=%s reset=%s",
+                            chat_id, user_id, violation_type,
+                            violation_count, violation_generation,
+                            int(bool(_reset_done)))
+                    except Exception:
+                        logger.exception(
+                            "MODERATION-PENALTY-NONE-RESET-FAILED "
+                            "| chat=%s user=%s violation=%s count=%s generation=%s",
+                            chat_id, user_id, violation_type,
+                            violation_count, violation_generation)
                     return
                 try:
                     max_strikes = int(
@@ -5681,6 +5691,13 @@ class MessageHandlers:
                         "| chat=%s user=%s violation=%s result=%r claim_retained=1",
                         chat_id, user_id, violation_type, _msg)
                     return
+                logger.info(
+                    "MODERATION-PENALTY-APPLIED "
+                    "| chat=%s user=%s violation=%s penalty=%s "
+                    "duration=%s count=%s threshold=%s cycle=%s",
+                    chat_id, user_id, violation_type, penalty_type,
+                    duration_seconds, violation_count, max_strikes,
+                    violation_generation - violation_count)
                 # 🆕 v5.7.31: إشعار log القناة (يستخدم _spawn_tracked_task
                 # داخلياً عبر _dispatch_log → غير معطّل).
                 try:
@@ -5754,12 +5771,20 @@ class MessageHandlers:
                                 max_strikes,
                             )
                             break
-                        if not completed:
+                        if completed:
+                            logger.info(
+                                "MODERATION-PENALTY-COMPLETE-SUCCEEDED "
+                                "| chat=%s user=%s violation=%s cycle=%s threshold=%s",
+                                chat_id, user_id, violation_type,
+                                violation_generation - violation_count,
+                                max_strikes)
+                        else:
                             logger.warning(
                                 "MODERATION-PENALTY-COMPLETE-SKIPPED "
-                                "| chat=%s user=%s violation=%s cycle=%s",
+                                "| chat=%s user=%s violation=%s cycle=%s threshold=%s",
                                 chat_id, user_id, violation_type,
-                                violation_generation - violation_count)
+                                violation_generation - violation_count,
+                                max_strikes)
                         break
                 _spawn_tracked_task(
                     _send_penalty_msg_and_reset(),
