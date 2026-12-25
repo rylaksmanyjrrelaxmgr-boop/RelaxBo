@@ -38,6 +38,11 @@ class _TicketDB(TicketsMixin):
 
 class TicketSQLFormattingTests(unittest.IsolatedAsyncioTestCase):
     async def test_ticket_sql_identifiers_are_interpolated_for_each_backend(self):
+        expected_seed = {
+            "postgres": "ON CONFLICT (key) DO NOTHING",
+            "sqlite": "INSERT OR IGNORE",
+            "mysql": "INSERT IGNORE",
+        }
         expected_upsert = {
             "postgres": "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
             "sqlite": "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -52,13 +57,20 @@ class TicketSQLFormattingTests(unittest.IsolatedAsyncioTestCase):
                 )
 
                 self.assertEqual(ticket_number, 8)
-                select_sql, select_params = db.calls[0]
-                upsert_sql, upsert_params = db.calls[1]
+                seed_sql, seed_params = db.calls[0]
+                select_sql, select_params = db.calls[1]
+                upsert_sql, upsert_params = db.calls[2]
 
+                self.assertIn(expected_seed[backend], seed_sql)
+                self.assertEqual(seed_params, ("last_ticket_number", "0"))
                 self.assertNotIn("{}", select_sql)
                 self.assertIn("SELECT", select_sql)
                 self.assertIn("settings", select_sql)
                 self.assertEqual(select_params, ("last_ticket_number",))
+                if backend in ("postgres", "mysql"):
+                    self.assertIn("FOR UPDATE", select_sql)
+                else:
+                    self.assertNotIn("FOR UPDATE", select_sql)
 
                 self.assertNotIn("{}", upsert_sql)
                 self.assertIn(expected_upsert[backend], upsert_sql)
