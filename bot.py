@@ -1423,14 +1423,21 @@ async def _shutdown_db_pool(timeout: float = 5.0) -> None:
     if not callable(_fn):
         return
     try:
-        result = _fn()
+        result = (
+            _fn(raise_on_error=True)
+            if _fn_name == "close"
+            else _fn()
+        )
         if asyncio.iscoroutine(result):
             await asyncio.wait_for(result, timeout=timeout)
         logger.info("✅ DB.%s() — pool مغلق", _fn_name)
     except asyncio.TimeoutError:
-        logger.warning("⚠️ DB.%s() timeout", _fn_name)
-    except Exception:
-        pass
+        logger.warning("⚠️ DB.%s() timeout — الإغلاق لم يكتمل", _fn_name)
+    except Exception as e:
+        logger.error(
+            "❌ DB.%s() shutdown failed: %s", _fn_name, e,
+            exc_info=True,
+        )
 
 
 # 🆕 v5.7.22: helper داخلي — يقيس كل استدعاء DB.get_admin_list (أو ما شابه)
