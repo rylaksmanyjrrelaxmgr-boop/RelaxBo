@@ -109,6 +109,7 @@ class DatabaseCloseCancellationTests(unittest.IsolatedAsyncioTestCase):
                 raise
 
         cleanup_task = asyncio.create_task(slow_cleanup())
+        await asyncio.sleep(0)
         pool = _FakePool()
         db = self._database(pool, cleanup_task)
         db._close_task_wait_timeout = 0.02
