@@ -117,6 +117,26 @@ class WebhookInboxWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(task, done)
         self.assertTrue(await worker.stop(timeout=1.0))
 
+    async def test_global_start_refuses_duplicate_worker_after_stop_timeout(self):
+        old_worker = SimpleNamespace(stop=AsyncMock(return_value=False))
+        previous = webhook_inbox._WEBHOOK_INBOX_WORKER
+        webhook_inbox._WEBHOOK_INBOX_WORKER = old_worker
+
+        try:
+            with patch.object(
+                webhook_inbox, "WebhookInboxWorker"
+            ) as worker_factory:
+                with self.assertRaisesRegex(
+                    RuntimeError, "refusing to start a second worker"
+                ):
+                    await webhook_inbox.start_webhook_inbox_worker(
+                        _PTBLikeApplication(), self.db, "sqlite"
+                    )
+                worker_factory.assert_not_called()
+            self.assertIs(webhook_inbox._WEBHOOK_INBOX_WORKER, old_worker)
+        finally:
+            webhook_inbox._WEBHOOK_INBOX_WORKER = previous
+
     async def test_global_stop_keeps_worker_registered_after_timeout(self):
         started = asyncio.Event()
         release = asyncio.Event()
