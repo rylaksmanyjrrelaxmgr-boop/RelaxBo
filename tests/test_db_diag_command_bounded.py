@@ -37,6 +37,8 @@ def _load_db_diag(namespace):
 def _namespace(timeout=0.1):
     return {
         "asyncio": asyncio,
+        "Update": type("Update", (), {}),
+        "ContextTypes": SimpleNamespace(DEFAULT_TYPE=object),
         "CONFIG": SimpleNamespace(is_developer=lambda user_id: True),
         "_resolve_target_id": lambda update, context, prefer_chat: 9001,
         "_safe_edit_or_send": AsyncMock(return_value=True),
