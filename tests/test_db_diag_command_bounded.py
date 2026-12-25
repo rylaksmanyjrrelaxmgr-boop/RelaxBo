@@ -99,6 +99,27 @@ class DBCommandBoundedDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         message = namespace["_safe_send_message"].await_args.args[2]
         self.assertIn("انتهت مهلة التشخيص", message)
 
+    async def test_operational_failure_does_not_trigger_second_full_diagnostic(self):
+        namespace = _namespace()
+        handler = _load_db_diag(namespace)
+        diagnostic_module = types.ModuleType("db_diagnostics")
+        diagnostic_module.diagnose_db_split = AsyncMock(
+            side_effect=RuntimeError("database unavailable")
+        )
+        diagnostic_module.diagnose_db = AsyncMock(return_value="fallback")
+        update, context = self._update_context()
+
+        with patch.dict(sys.modules, {"db_diagnostics": diagnostic_module}):
+            await handler(update, context)
+
+        diagnostic_module.diagnose_db_split.assert_awaited_once_with(
+            include_probes=False
+        )
+        diagnostic_module.diagnose_db.assert_not_awaited()
+        namespace["_safe_send_message"].assert_awaited_once()
+        message = namespace["_safe_send_message"].await_args.args[2]
+        self.assertIn("فشل التشخيص", message)
+
     async def test_second_db_diag_is_rejected_while_first_is_running(self):
         namespace = _namespace()
         await namespace["_DB_DIAG_LOCK"].acquire()
