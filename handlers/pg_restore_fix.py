@@ -404,11 +404,16 @@ def _parse_copy_header(line: str):
     return tbl, cols
 
 
-def _dedupe_rows(rows, colnames, spec_list):
-    """حذف الصفوف المكررة (نُبقي الأخير) لكل مفتاح في spec_list.
+class _ConflictingDuplicateRowsError(ValueError):
+    """Different records share a target PostgreSQL unique key."""
 
-    صفوف NULL المفتاح لا تُعتبر مكررة (UNIQUE يسمح بتعددها).
-    يعيد (الصفوف المُبقاة، عدد المحذوفات)."""
+
+def _dedupe_rows(rows, colnames, spec_list, table_name="<unknown>"):
+    """Remove only byte-for-byte identical duplicates for target unique keys.
+
+    NULL-containing keys follow PostgreSQL UNIQUE semantics and are retained.
+    Conflicting records are rejected instead of silently discarding user data.
+    """
     kept = rows
     removed = 0
     for cols in spec_list:
@@ -422,21 +427,29 @@ def _dedupe_rows(rows, colnames, spec_list):
             key = []
             null_key = False
             for i in idxs:
-                v = row[i] if i < len(row) else None
-                if v is None or v == _NULLMARK:
+                value = row[i] if i < len(row) else None
+                if value is None or value == _NULLMARK:
                     null_key = True
                     break
-                key.append(v)
+                key.append(value)
             if null_key:
                 out.append(row)
                 continue
-            k = tuple(key)
-            if k in seen:
-                out[seen[k]] = None     # الصف الأقدم يُسقط — الأخير يبقى
+
+            key_tuple = tuple(key)
+            previous_index = seen.get(key_tuple)
+            if previous_index is not None:
+                if out[previous_index] != row:
+                    raise _ConflictingDuplicateRowsError(
+                        "conflicting duplicate rows in table "
+                        f"{table_name} for unique key {tuple(cols)}"
+                    )
                 removed += 1
-            seen[k] = len(out)
+                continue
+
+            seen[key_tuple] = len(out)
             out.append(row)
-        kept = [r for r in out if r is not None]
+        kept = out
     return kept, removed
 
 
@@ -465,7 +478,7 @@ def _dedupe_plain_sql_file(src: Path, dst: Path) -> int:
             stripped = line.rstrip(_NL)
             if stripped == _ENDMARK:
                 kept, removed = _dedupe_rows(
-                    rows, colnames, spec_list)
+                    rows, colnames, spec_list, table_name=table)
                 removed_total += removed
                 for r in kept:
                     fout.write(_TAB.join(r) + _NL)
@@ -527,7 +540,8 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
         if not _spec_list or not _rows:
             continue
         _kept, _removed = _dedupe_rows(
-            [list(r) for r in _rows], list(_cols_sql), _spec_list)
+            [list(r) for r in _rows], list(_cols_sql), _spec_list,
+            table_name=_t)
         if _removed:
             data[_t] = (_cols_sql, [tuple(r) for r in _kept])
             dedup_removed += _removed
@@ -713,6 +727,23 @@ async def _restore_plain_sql(sql_path: Path, dsn: str, env=None) -> dict:
             except Exception:
                 pass
             tmp_dedup = None
+    except _ConflictingDuplicateRowsError as e:
+        logger.error(
+            "❌ restore aborted: conflicting duplicate data; no SQL was executed: %s",
+            e,
+        )
+        if tmp_dedup is not None:
+            try:
+                tmp_dedup.unlink()
+            except Exception:
+                pass
+        return _err(
+            "تم إيقاف الاستعادة لحماية البيانات: توجد سجلات مختلفة تشترك "
+            "في مفتاح فريد مطلوب في PostgreSQL. لم تُنفذ أي أوامر SQL؛ "
+            "راجع النسخة الاحتياطية قبل إعادة المحاولة. "
+            + str(e)[:180],
+            mode="plain_sql",
+        )
     except Exception as e:
         logger.warning(f"⚠️ dedupe pre-pass: {e} — psql على الملف الأصلي")
         if tmp_dedup is not None:
