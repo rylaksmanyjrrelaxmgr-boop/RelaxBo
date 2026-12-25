@@ -2346,8 +2346,15 @@ async def contest_cleanup(app: Application):
                         try:
                             msg = f"🎉 <b>مبروك!</b>\n\nلقد فزت في <b>{_html_escape(str(w.get('title') or 'مسابقة'))}</b>!"
                             await app.bot.send_message(chat_id=winner_id, text=msg, parse_mode="HTML")
-                        except Exception:
-                            pass
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as notify_error:
+                            logger.error(
+                                "CONTEST-WINNER-NOTIFICATION-FAILED "
+                                "| contest_id=%s winner_id=%s error=%s",
+                                w.get("contest_id"), winner_id, notify_error,
+                                exc_info=True,
+                            )
                         try:
                             await asyncio.sleep(0.5)
                         except asyncio.CancelledError:
