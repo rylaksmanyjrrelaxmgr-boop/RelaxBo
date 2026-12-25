@@ -2,7 +2,7 @@
 
 import asyncio
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import db_diagnostics
 
@@ -58,7 +58,7 @@ class DBSectionsConcurrencyTests(unittest.IsolatedAsyncioTestCase):
             patch.object(db_diagnostics, "_get_db_type", return_value="SQLITE"),
             patch.object(db_diagnostics, "_now_iso", return_value="test"),
             patch.object(db_diagnostics, "preview_maintenance",
-                         new=unittest.mock.AsyncMock(return_value={})),
+                         new=AsyncMock(return_value={})),
             patch.object(db_diagnostics, "format_maintenance_preview",
                          return_value=""),
         ]
