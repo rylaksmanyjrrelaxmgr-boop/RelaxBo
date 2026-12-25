@@ -103,6 +103,8 @@ _BOT_SENDER_IDS = frozenset({ANONYMOUS_BOT_ID, CHANNEL_BOT_ID})
 TELEGRAM_MESSAGE_LIMIT = 4096
 TELEGRAM_BUTTON_TEXT_LIMIT = 64
 DB_DIAG_SPLIT_DELAY = 0.35
+_DB_DIAG_TIMEOUT_SEC = 15.0
+_DB_DIAG_LOCK = asyncio.Lock()
 
 SEND_READ_TIMEOUT = 20.0
 SEND_WRITE_TIMEOUT = 20.0
@@ -3893,6 +3895,14 @@ class CommandHandlers:
                 f"continuing anyway"
             )
 
+        if _DB_DIAG_LOCK.locked():
+            await _safe_send_message(
+                context.bot, target_chat,
+                "⏳ يوجد تشخيص قاعدة بيانات قيد التنفيذ بالفعل. "
+                "انتظر انتهاءه ثم أعد المحاولة.",
+            )
+            return
+
         try:
             from db_diagnostics import diagnose_db_split
             _has_split = True
@@ -3902,7 +3912,11 @@ class CommandHandlers:
 
         if _has_split:
             try:
-                parts = await diagnose_db_split()
+                async with _DB_DIAG_LOCK:
+                    parts = await asyncio.wait_for(
+                        diagnose_db_split(include_probes=False),
+                        timeout=_DB_DIAG_TIMEOUT_SEC,
+                    )
                 if not parts:
                     await _safe_send_message(
                         context.bot, target_chat,
@@ -3924,6 +3938,16 @@ class CommandHandlers:
                     )
                 logger.info(f"✅ db_diag split: أُرسِلت {sent} جزء")
                 return
+            except asyncio.TimeoutError:
+                logger.warning(
+                    "db_diag timed out after %.1fs", _DB_DIAG_TIMEOUT_SEC
+                )
+                await _safe_send_message(
+                    context.bot, target_chat,
+                    "⏱️ انتهت مهلة التشخيص بعد 15 ثانية. "
+                    "لم يُكمل التقرير؛ أعد المحاولة لاحقاً.",
+                )
+                return
             except Exception as e:
                 logger.error(
                     f"db_diag split فشل، fallback: {e}",
@@ -3941,7 +3965,22 @@ class CommandHandlers:
             return
 
         try:
-            result = await diagnose_db()
+            async with _DB_DIAG_LOCK:
+                result = await asyncio.wait_for(
+                    diagnose_db(include_probes=False),
+                    timeout=_DB_DIAG_TIMEOUT_SEC,
+                )
+        except asyncio.TimeoutError:
+            logger.warning(
+                "db_diag fallback timed out after %.1fs",
+                _DB_DIAG_TIMEOUT_SEC,
+            )
+            await _safe_send_message(
+                context.bot, target_chat,
+                "⏱️ انتهت مهلة التشخيص بعد 15 ثانية. "
+                "لم يُكمل التقرير؛ أعد المحاولة لاحقاً.",
+            )
+            return
         except Exception as e:
             logger.error(f"db_diag: {e}", exc_info=True)
             await _safe_send_message(
