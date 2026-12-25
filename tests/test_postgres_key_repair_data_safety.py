@@ -136,6 +136,17 @@ class RestoreDedupSafetyTests(unittest.TestCase):
                 [["referral_code"]],
             )
 
+    def test_null_primary_key_aborts_restore_dedup(self):
+        with self.assertRaisesRegex(
+            pg_restore_fix._RestoreConflictError,
+            "NULL value found in PRIMARY KEY",
+        ):
+            pg_restore_fix._dedupe_rows(
+                [[pg_restore_fix._NULLMARK, "Alice"]],
+                ["user_id", "name"],
+                [("PRIMARY KEY", ["user_id"])],
+            )
+
     def test_multiple_null_unique_keys_are_preserved(self):
         kept, removed = pg_restore_fix._dedupe_rows(
             [
