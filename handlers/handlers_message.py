@@ -5726,12 +5726,65 @@ class MessageHandlers:
                     "penalty_claim_db", _stage_started,
                     chat_id, violation_type)
                 if not claimed:
-                    logger.info(
-                        "MODERATION-PENALTY-CLAIM-SKIPPED "
-                        "| chat=%s user=%s violation=%s count=%s generation=%s",
-                        chat_id, user_id, violation_type,
-                        violation_count, violation_generation)
-                    return
+                    # A previous penalty may still own the old cycle while
+                    # newer strikes accumulate. Wait briefly for its durable
+                    # completion, then re-read and claim the now-current cycle
+                    # if those newer strikes already meet the threshold.
+                    _claim_deadline = time.monotonic() + 3.0
+                    while time.monotonic() < _claim_deadline:
+                        try:
+                            _snapshot = await DB.get_violation_counter_snapshot(
+                                user_id, chat_id)
+                        except Exception as _snapshot_error:
+                            logger.warning(
+                                "MODERATION-PENALTY-CLAIM-RECHECK-FAILED "
+                                "| chat=%s user=%s violation=%s error=%s",
+                                chat_id, user_id, violation_type,
+                                _snapshot_error)
+                            break
+                        if not _snapshot:
+                            break
+                        _current_count, _current_generation, _claimed_cycle = _snapshot
+                        if _current_count < max_strikes:
+                            break
+                        _current_cycle = _current_generation - _current_count
+                        if _claimed_cycle == _current_cycle:
+                            # The current cycle is still in flight (or was
+                            # claimed by another handler); do not duplicate it.
+                            await asyncio.sleep(0.1)
+                            continue
+                        try:
+                            claimed = await DB.claim_violation_penalty(
+                                user_id, chat_id,
+                                expected_count=_current_count,
+                                expected_generation=_current_generation,
+                                threshold=max_strikes)
+                        except Exception as _retry_claim_error:
+                            logger.error(
+                                "MODERATION-PENALTY-CLAIM-RETRY-FAILED "
+                                "| chat=%s user=%s violation=%s error=%s",
+                                chat_id, user_id, violation_type,
+                                _retry_claim_error)
+                            break
+                        if claimed:
+                            violation_count = _current_count
+                            violation_generation = _current_generation
+                            logger.info(
+                                "MODERATION-PENALTY-CLAIM-RETRIED "
+                                "| chat=%s user=%s violation=%s count=%s "
+                                "generation=%s cycle=%s",
+                                chat_id, user_id, violation_type,
+                                violation_count, violation_generation,
+                                _current_cycle)
+                            break
+                        await asyncio.sleep(0.1)
+                    if not claimed:
+                        logger.info(
+                            "MODERATION-PENALTY-CLAIM-SKIPPED "
+                            "| chat=%s user=%s violation=%s count=%s generation=%s",
+                            chat_id, user_id, violation_type,
+                            violation_count, violation_generation)
+                        return
                 _mute_baseline_expiry = None
                 if str(penalty_type).strip().lower() == "mute":
                     try:
