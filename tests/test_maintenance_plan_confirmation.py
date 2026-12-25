@@ -247,6 +247,7 @@ class MaintenanceConfirmationTests(unittest.IsolatedAsyncioTestCase):
             "_is_authorized": lambda user_id: True,
             "_cleanup_stale_pending": Mock(),
             "_CONFIRMATION_TIMEOUT_SEC": 300,
+            "_MANUAL_MAINTENANCE_LOCK": asyncio.Lock(),
             "_preview_has_errors": lambda value: bool(value.get("has_errors")),
             "_maintenance_plan_fingerprint": fingerprint,
             "preview_maintenance": AsyncMock(return_value=preview),
@@ -278,6 +279,24 @@ class MaintenanceConfirmationTests(unittest.IsolatedAsyncioTestCase):
         run.assert_not_awaited()
         self.assertNotIn("_maint_pending", context.user_data)
         self.assertIn("تغيّرت خطة الصيانة", update.message.reply_text.await_args.args[0])
+
+    async def test_overlapping_confirmation_is_rejected(self):
+        fresh = _preview()
+        run = AsyncMock()
+        handler, update, context, namespace, _ = self._namespace(fresh, run)
+        await namespace["_MANUAL_MAINTENANCE_LOCK"].acquire()
+
+        try:
+            await handler(update, context)
+        finally:
+            namespace["_MANUAL_MAINTENANCE_LOCK"].release()
+
+        namespace["preview_maintenance"].assert_not_awaited()
+        run.assert_not_awaited()
+        self.assertIn(
+            "قيد التنفيذ",
+            update.message.reply_text.await_args.args[0],
+        )
 
     async def test_matching_preview_passes_only_over_limit_tables(self):
         fresh = _preview()
