@@ -3505,6 +3505,9 @@ async def _verify_ambiguous_mute_outcome(
     member = await get_member(chat_id=chat_id, user_id=user_id)
     if str(getattr(member, "status", "")).lower() != "restricted":
         return False
+    # A restricted non-member has left the chat; that is not proof of a mute.
+    if getattr(member, "is_member", None) is not True:
+        return False
     if getattr(member, "can_send_messages", None) is not False:
         return False
 
