@@ -5308,7 +5308,7 @@ class MessageHandlers:
             # The explicit marker is written by update_security_settings().
             explicit_none = (
                 str(ptype or '').strip().lower() == 'none'
-                and bool(settings.get('violation_penalty_explicit', 0))
+                and _as_bool(settings.get('violation_penalty_explicit', 0), False)
             )
             if str(ptype or '').strip().lower() == 'none' and not explicit_none:
                 ptype = 'mute'
