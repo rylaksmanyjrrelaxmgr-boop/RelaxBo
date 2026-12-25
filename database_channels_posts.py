@@ -761,7 +761,8 @@ class ChannelsPostsMixin:
         )
         published = await self.fetchval(
             "SELECT COUNT(*) FROM posts "
-            "WHERE channel_db_id = ? AND published = 1",
+            "WHERE channel_db_id = ? AND published = 1 "
+                "AND (fail_count IS NULL OR fail_count < 3)",
             (channel_db_id,), default=0,
         )
         return {
