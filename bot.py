@@ -2321,6 +2321,30 @@ async def run_task_with_retry(task_func, *args, task_name=""):
             delay = min(5 * consecutive_failures, 60)
             await asyncio.sleep(delay)
 
+async def _start_staggered_background_tasks(task_specs, tasks, stagger_sec):
+    """Start background tasks gradually and clean partial starts on cancellation."""
+    try:
+        for index, (name, task_func, args) in enumerate(task_specs):
+            if index:
+                await asyncio.sleep(stagger_sec)
+            tasks.append(asyncio.create_task(
+                run_task_with_retry(
+                    task_func, *args, task_name=name
+                )
+            ))
+            logger.debug(
+                "  ✓ BG-TASK %d/%d: %s",
+                index + 1, len(task_specs), name,
+            )
+    except asyncio.CancelledError:
+        pending = [task for task in tasks if not task.done()]
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        raise
+
+
 async def cleanup_locks():
     while True:
         try:
@@ -3569,74 +3593,64 @@ async def main():
             logger.error("❌ MembershipHandler: %s", _e)
 
     tasks: List[asyncio.Task] = []
-    _bg_task_specs: List[Tuple[str, Any, tuple]] = [
-        ("keep_alive", keep_alive, ()),
-        ("weekly_perf_report", _weekly_perf_report, (app.bot,)),
-        ("auto_publish", BackgroundTasks.auto_publish, (app.bot,)),
-        ("auto_backup", BackgroundTasks.auto_backup, ()),
-        ("reminders", BackgroundTasks.reminders, (app.bot,)),
-        ("heartbeat", BackgroundTasks.heartbeat, (app.bot,)),
-        ("flush_usage", BackgroundTasks.flush_usage_periodically, ()),
-        ("expire_subscriptions", BackgroundTasks.expire_subscriptions, ()),
-        ("sync_admins", BackgroundTasks.sync_admins_periodically, (app.bot,)),
-        ("expire_penalties", BackgroundTasks.expire_penalties_periodically, ()),
-        ("cleanup_old_data", BackgroundTasks.cleanup_old_data, ()),
-        ("cache_cleanup", cache_cleanup_task, ()),
-        ("cleanup_locks", cleanup_locks, ()),
-        ("monitor_pool_alert", BackgroundTasks.monitor_pool_alert, (app.bot,)),
-        ("contest_cleanup", contest_cleanup, (app,)),
-        ("pool_health_monitor", pool_health_monitor, ()),
-        ("admin_logs_cleanup", cleanup_admin_logs_periodically, ()),
-        ("removed_channels_cleanup", cleanup_removed_channels_periodically, ()),
-        # 🆕 v7.9.19: تحديث mv_active_user_limits كل 30 دقيقة (REFRESH CONCURRENTLY)
-        ("mv_refresh", refresh_active_user_limits_mv, ()),
-    ]
-    if _periodic_cleanup_callable is not None:
-        _bg_task_specs.append(("periodic_cleanup", _periodic_cleanup_callable, ()))
-    else:
-        logger.warning("⚠️ periodic_cleanup: skipped (لا callable صالح)")
+    app_shutdown_done = False
+    try:
+        _bg_task_specs: List[Tuple[str, Any, tuple]] = [
+            ("keep_alive", keep_alive, ()),
+            ("weekly_perf_report", _weekly_perf_report, (app.bot,)),
+            ("auto_publish", BackgroundTasks.auto_publish, (app.bot,)),
+            ("auto_backup", BackgroundTasks.auto_backup, ()),
+            ("reminders", BackgroundTasks.reminders, (app.bot,)),
+            ("heartbeat", BackgroundTasks.heartbeat, (app.bot,)),
+            ("flush_usage", BackgroundTasks.flush_usage_periodically, ()),
+            ("expire_subscriptions", BackgroundTasks.expire_subscriptions, ()),
+            ("sync_admins", BackgroundTasks.sync_admins_periodically, (app.bot,)),
+            ("expire_penalties", BackgroundTasks.expire_penalties_periodically, ()),
+            ("cleanup_old_data", BackgroundTasks.cleanup_old_data, ()),
+            ("cache_cleanup", cache_cleanup_task, ()),
+            ("cleanup_locks", cleanup_locks, ()),
+            ("monitor_pool_alert", BackgroundTasks.monitor_pool_alert, (app.bot,)),
+            ("contest_cleanup", contest_cleanup, (app,)),
+            ("pool_health_monitor", pool_health_monitor, ()),
+            ("admin_logs_cleanup", cleanup_admin_logs_periodically, ()),
+            ("removed_channels_cleanup", cleanup_removed_channels_periodically, ()),
+            # 🆕 v7.9.19: تحديث mv_active_user_limits كل 30 دقيقة (REFRESH CONCURRENTLY)
+            ("mv_refresh", refresh_active_user_limits_mv, ()),
+        ]
+        if _periodic_cleanup_callable is not None:
+            _bg_task_specs.append(("periodic_cleanup", _periodic_cleanup_callable, ()))
+        else:
+            logger.warning("⚠️ periodic_cleanup: skipped (لا callable صالح)")
 
-    logger.info(
-        "⏱️ BG-TASKS: إنشاء %d مهمة بتأخير %.1fs بين كل واحدة (%.1fs إجمالي)...",
-        len(_bg_task_specs),
-        _BG_TASK_STAGGER_SEC,
-        len(_bg_task_specs) * _BG_TASK_STAGGER_SEC,
-    )
-    for _idx, (_name, _fn, _args) in enumerate(_bg_task_specs):
-        if _idx > 0:
+        logger.info(
+            "⏱️ BG-TASKS: إنشاء %d مهمة بتأخير %.1fs بين كل واحدة (%.1fs إجمالي)...",
+            len(_bg_task_specs),
+            _BG_TASK_STAGGER_SEC,
+            len(_bg_task_specs) * _BG_TASK_STAGGER_SEC,
+        )
+        await _start_staggered_background_tasks(
+            _bg_task_specs, tasks, _BG_TASK_STAGGER_SEC
+        )
+
+        if _MAINTENANCE_AVAILABLE and callable(_maintenance_loop):
             try:
                 await asyncio.sleep(_BG_TASK_STAGGER_SEC)
             except asyncio.CancelledError:
                 raise
-        tasks.append(asyncio.create_task(
-            run_task_with_retry(_fn, *_args, task_name=_name)
-        ))
-        logger.debug(
-            "  ✓ BG-TASK %d/%d: %s",
-            _idx + 1, len(_bg_task_specs), _name,
+            try:
+                owner_id = int(CONFIG.PRIMARY_OWNER_ID)
+            except (TypeError, ValueError):
+                owner_id = None
+            tasks.append(asyncio.create_task(
+                run_task_with_retry(_maintenance_loop, app.bot, owner_id, task_name="maintenance")
+            ))
+
+        logger.info(
+            "✅ %d مهمة خلفية — اكتمل التوزيع بعد %.1fs",
+            len(tasks),
+            len(tasks) * _BG_TASK_STAGGER_SEC,
         )
 
-    if _MAINTENANCE_AVAILABLE and callable(_maintenance_loop):
-        try:
-            await asyncio.sleep(_BG_TASK_STAGGER_SEC)
-        except asyncio.CancelledError:
-            raise
-        try:
-            owner_id = int(CONFIG.PRIMARY_OWNER_ID)
-        except (TypeError, ValueError):
-            owner_id = None
-        tasks.append(asyncio.create_task(
-            run_task_with_retry(_maintenance_loop, app.bot, owner_id, task_name="maintenance")
-        ))
-
-    logger.info(
-        "✅ %d مهمة خلفية — اكتمل التوزيع بعد %.1fs",
-        len(tasks),
-        len(tasks) * _BG_TASK_STAGGER_SEC,
-    )
-
-    app_shutdown_done = False
-    try:
         if hostname:
             webhook_url = f"https://{hostname}/{bot_token}"
             logger.info("🔗 Webhook: %s", _safe_url(webhook_url))
