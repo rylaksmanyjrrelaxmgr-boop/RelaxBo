@@ -515,6 +515,7 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
         requested_at = 1000.0
         member = SimpleNamespace(
             status="restricted",
+            is_member=True,
             can_send_messages=False,
             # The mute expiry is 5 seconds before request_started_at+600.
             # It is no longer 600 seconds ahead when the timeout is checked.
