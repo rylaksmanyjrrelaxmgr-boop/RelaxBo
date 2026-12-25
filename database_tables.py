@@ -2659,7 +2659,7 @@ async def _repair_missing_key_constraints_postgres(conn, logger) -> int:
     for table, kind, cols in PG_KEY_CONSTRAINTS:
         if table not in tables:
             continue
-        # 🆕 FIX-SQL-INJECTION: تحقق من المُعرّفات قبل بناء SQL
+        # Validate identifiers before building SQL.
         if not _is_valid_index_name(table):
             if logger:
                 logger.warning(f"⚠️ v9.7.34: skip unsafe table name: {table!r}")
@@ -2669,105 +2669,124 @@ async def _repair_missing_key_constraints_postgres(conn, logger) -> int:
                 logger.warning(f"⚠️ v9.7.34: skip unsafe cols on {table}: {cols}")
             continue
         want = set(cols)
-        matches = [e for e in existing.get(table, [])
-                   if set(e["cols"]) == want
-                   and (e["is_pk"] if kind == "PRIMARY KEY" else e["is_uniq"])]
-
-        if any(e["is_valid"] for e in matches):
-            continue  # القيد موجود وصالح — لا شيء لنفعله
+        matches = [
+            entry for entry in existing.get(table, [])
+            if set(entry["cols"]) == want
+            and (
+                entry["is_pk"]
+                if kind == "PRIMARY KEY"
+                else entry["is_uniq"]
+            )
+        ]
+        if any(entry["is_valid"] for entry in matches):
+            continue
 
         cols_sql = ", ".join(cols)
-        nonnull_where = " AND ".join(c + " IS NOT NULL" for c in cols)
+        nonnull_where = " AND ".join(
+            column + " IS NOT NULL" for column in cols
+        )
+        table_dups_removed = 0
+        table_invalid_dropped = 0
         try:
             async with conn.transaction():
-                # Keep the duplicate check, cleanup, and constraint creation
-                # atomic with respect to concurrent INSERT/UPDATE/DELETE.
+                # Keep the check/delete/constraint sequence atomic against writes.
                 await conn.execute("SET LOCAL lock_timeout = '5s'")
                 await conn.execute(
                     "LOCK TABLE " + table +
                     " IN SHARE ROW EXCLUSIVE MODE"
                 )
-                table_dups_removed = 0
-                table_invalid_dropped = 0
-    # PostgreSQL PRIMARY KEY لا يقبل NULL. لا نحذف هذه الصفوف
-    # تلقائياً؛ وجودها يحتاج مراجعة بيانات صريحة.
-    if kind == "PRIMARY KEY":
-        has_null_pk = await conn.fetchval(
-            ("SELECT EXISTS (SELECT 1 FROM {t} WHERE {nulls})").format(
-                t=table,
-                nulls=" OR ".join(c + " IS NULL" for c in cols),
-            )
-        )
-        if has_null_pk:
-            if logger:
-                logger.error(
-                    "KEY-REPAIR-SKIPPED table=%s kind=PRIMARY KEY "
-                    "reason=null_key_rows_preserved",
-                    table,
+
+                # PRIMARY KEY cannot contain NULL; preserve such rows and
+                # skip this constraint instead of deleting them.
+                if kind == "PRIMARY KEY":
+                    has_null_pk = await conn.fetchval(
+                        ("SELECT EXISTS (SELECT 1 FROM {t} WHERE {nulls})").format(
+                            t=table,
+                            nulls=" OR ".join(
+                                column + " IS NULL" for column in cols
+                            ),
+                        )
+                    )
+                    if has_null_pk:
+                        if logger:
+                            logger.error(
+                                "KEY-REPAIR-SKIPPED table=%s kind=PRIMARY KEY "
+                                "reason=null_key_rows_preserved",
+                                table,
+                            )
+                        continue
+
+                # Never choose arbitrarily between different records sharing
+                # the same non-NULL unique key.
+                has_conflicting_duplicates = await conn.fetchval(
+                    ("SELECT EXISTS ("
+                     " SELECT 1 FROM {t} AS _relax_dedup "
+                     " WHERE {nonnull} GROUP BY {c} "
+                     " HAVING COUNT(*) > 1 "
+                     " AND COUNT(DISTINCT to_jsonb(_relax_dedup)) > 1"
+                     ")").format(
+                        t=table, nonnull=nonnull_where, c=cols_sql
+                    )
                 )
-            continue
-     # لا نختَر صفاً اعتباطياً إذا كانت الصفوف المتعارضة تحمل
-    # بيانات مختلفة. يسمح بالإزالة فقط عندما تكون النسخ متطابقة.
-    has_conflicting_duplicates = await conn.fetchval(
-        ("SELECT EXISTS ("
-         " SELECT 1 FROM {t} AS _relax_dedup "
-         " WHERE {nonnull} GROUP BY {c} "
-         " HAVING COUNT(*) > 1 "
-         " AND COUNT(DISTINCT to_jsonb(_relax_dedup)) > 1"
-         ")").format(
-            t=table, nonnull=nonnull_where, c=cols_sql
-        )
-    )
-    if has_conflicting_duplicates:
-        if logger:
-            logger.error(
-                "KEY-REPAIR-SKIPPED table=%s kind=%s "
-                "reason=conflicting_duplicate_rows_preserved",
-                table, kind,
-            )
-        continue
-     # فهرس موجود لكنه INVALID → احذفه فقط بعد التأكد من أن
-    # إصلاح التكرارات لا يتطلب إسقاط بيانات متعارضة.
-    for e in matches:
-        if not e["is_valid"]:
-            idx_n = e["name"]
-            if not _is_valid_index_name(idx_n):
-                continue
-            await conn.execute("DROP INDEX IF EXISTS " + idx_n)
-            table_invalid_dropped += 1
-     # PostgreSQL UNIQUE يسمح بتكرار NULL؛ لذلك لا ندخل صفوف
-    # المفتاح الفارغ في إزالة التكرار. وPK null rows رُفضت أعلاه.
-    deleted = await conn.fetchval(
-        ("WITH d AS ("
-         "  DELETE FROM {t} WHERE ctid IN ("
-         "    SELECT ctid FROM ("
-         "      SELECT ctid, ROW_NUMBER() OVER ("
-         "        PARTITION BY {c} ORDER BY ctid DESC) rn"
-         "      FROM {t} WHERE {nonnull}"
-         "    ) x WHERE rn > 1"
-         "  ) RETURNING 1"
-         ") SELECT COUNT(*) FROM d").format(
-            t=table, c=cols_sql, nonnull=nonnull_where
-        )
-    )
-    table_dups_removed = int(deleted or 0)
-     if kind == "PRIMARY KEY":
-        name = table + "_pkey"
-        stmt = ("ALTER TABLE " + table + " ADD CONSTRAINT " + name +
-                " PRIMARY KEY (" + cols_sql + ")")
-    else:
-        name = table + "_" + "_".join(cols) + "_key"
-        stmt = ("ALTER TABLE " + table + " ADD CONSTRAINT " + name +
-                " UNIQUE (" + cols_sql + ")")
-    await conn.execute(stmt)
-    repaired += 1
-                dups_removed += table_dups_removed
-                invalid_dropped += table_invalid_dropped
-    if logger:
-        logger.info(
-            f"🔧 v9.7.34: أُضيف القيد {name} على {table} "
-            f"(حُذف {int(deleted or 0)} صف متطابق مكرر)"
-        )
+                if has_conflicting_duplicates:
+                    if logger:
+                        logger.error(
+                            "KEY-REPAIR-SKIPPED table=%s kind=%s "
+                            "reason=conflicting_duplicate_rows_preserved",
+                            table, kind,
+                        )
+                    continue
+
+                # Drop an invalid index only after proving the repair is safe.
+                for entry in matches:
+                    if not entry["is_valid"]:
+                        index_name = entry["name"]
+                        if not _is_valid_index_name(index_name):
+                            continue
+                        await conn.execute(
+                            "DROP INDEX IF EXISTS " + index_name
+                        )
+                        table_invalid_dropped += 1
+
+                # UNIQUE permits multiple NULL keys; exclude them from cleanup.
+                deleted = await conn.fetchval(
+                    ("WITH d AS ("
+                     "  DELETE FROM {t} WHERE ctid IN ("
+                     "    SELECT ctid FROM ("
+                     "      SELECT ctid, ROW_NUMBER() OVER ("
+                     "        PARTITION BY {c} ORDER BY ctid DESC) rn"
+                     "      FROM {t} WHERE {nonnull}"
+                     "    ) x WHERE rn > 1"
+                     "  ) RETURNING 1"
+                     ") SELECT COUNT(*) FROM d").format(
+                        t=table, c=cols_sql, nonnull=nonnull_where
+                    )
+                )
+                table_dups_removed = int(deleted or 0)
+
+                if kind == "PRIMARY KEY":
+                    name = table + "_pkey"
+                    statement = (
+                        "ALTER TABLE " + table + " ADD CONSTRAINT " + name +
+                        " PRIMARY KEY (" + cols_sql + ")"
+                    )
+                else:
+                    name = table + "_" + "_".join(cols) + "_key"
+                    statement = (
+                        "ALTER TABLE " + table + " ADD CONSTRAINT " + name +
+                        " UNIQUE (" + cols_sql + ")"
+                    )
+                await conn.execute(statement)
+
+            # Count only changes committed by the transaction.
+            repaired += 1
+            dups_removed += table_dups_removed
+            invalid_dropped += table_invalid_dropped
+            if logger:
+                logger.info(
+                    f"🔧 v9.7.34: أُضيف القيد {name} على {table} "
+                    f"(حُذف {table_dups_removed} صف متطابق مكرر)"
+                )
         except Exception as e:
             if logger:
                 logger.warning(
