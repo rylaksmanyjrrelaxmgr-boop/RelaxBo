@@ -3885,7 +3885,7 @@ class CommandHandlers:
 
         ok = await _safe_edit_or_send(
             update, context,
-            "⏳ <b>جاري التشخيص...</b>\\n\\n"
+            "⏳ <b>جاري التشخيص...</b>\n\n"
             "<i>قد يستغرق 5-10 ثواني</i>",
             parse_mode='HTML',
         )
