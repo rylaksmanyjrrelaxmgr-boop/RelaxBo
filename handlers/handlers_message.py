@@ -2222,7 +2222,8 @@ def _log_moderation_stage(stage, started, chat_id, violation_type):
 # UNKNOWN (None), never a cached denial that suppresses deletion for 5 minutes.
 _bot_delete_perm_cache: Dict[int, Tuple[bool, float]] = {}
 _bot_delete_perm_inflight: Dict[int, "asyncio.Task"] = {}
-_bot_delete_perm_generation = 0
+_bot_delete_perm_global_generation = 0
+_bot_delete_perm_chat_generation: Dict[int, int] = {}
 _BOT_DELETE_PERM_TTL = 300.0
 _BOT_DELETE_PERM_MAX = 2000
 
@@ -2257,7 +2258,10 @@ async def _check_bot_can_delete(bot, chat_id: int) -> Optional[bool]:
             return cached_val
         _bot_delete_perm_cache.pop(cid, None)
 
-    generation = _bot_delete_perm_generation
+    generation = (
+        _bot_delete_perm_global_generation,
+        _bot_delete_perm_chat_generation.get(cid, 0),
+    )
     task = _bot_delete_perm_inflight.get(cid)
     if task is None:
         task = asyncio.create_task(_fetch_bot_delete_permission(bot, cid))
@@ -2279,7 +2283,10 @@ async def _check_bot_can_delete(bot, chat_id: int) -> Optional[bool]:
         logger.debug("_check_bot_can_delete(%s): %s", cid, exc)
         can_delete = None
     finally:
-        cache_allowed = generation == _bot_delete_perm_generation
+        cache_allowed = generation == (
+            _bot_delete_perm_global_generation,
+            _bot_delete_perm_chat_generation.get(cid, 0),
+        )
         if task.done() and _bot_delete_perm_inflight.get(cid) is task:
             _bot_delete_perm_inflight.pop(cid, None)
 
@@ -2310,15 +2317,18 @@ def invalidate_bot_delete_perm_cache(
     chat_id: Optional[int] = None,
 ) -> None:
     """Invalidate cached and in-flight delete-permission checks."""
-    global _bot_delete_perm_generation
+    global _bot_delete_perm_global_generation
     try:
-        _bot_delete_perm_generation += 1
         if chat_id is None:
+            _bot_delete_perm_global_generation += 1
             _bot_delete_perm_cache.clear()
             pending = list(_bot_delete_perm_inflight.values())
             _bot_delete_perm_inflight.clear()
         else:
             cid = int(chat_id)
+            _bot_delete_perm_chat_generation[cid] = (
+                _bot_delete_perm_chat_generation.get(cid, 0) + 1
+            )
             _bot_delete_perm_cache.pop(cid, None)
             task = _bot_delete_perm_inflight.pop(cid, None)
             pending = [task] if task is not None else []
