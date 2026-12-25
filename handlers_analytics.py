@@ -114,6 +114,34 @@ _AUDIT_EXECUTOR_TYPE = "uninitialized"
 # lazy pool replacement. Without these, /audit crashes with NameError.
 _AUDIT_EXECUTOR_MAX_WORKERS = 2
 _AUDIT_SEMAPHORE_LIMIT = 2
+_AUDIT_EXECUTOR_SEMAPHORE = asyncio.Semaphore(_AUDIT_SEMAPHORE_LIMIT)
+
+
+async def _run_audit_executor(
+    fn: Callable[..., Any],
+    *args: Any,
+    timeout: float,
+) -> Any:
+    """
+    Run audit work without releasing capacity when the caller times out.
+
+    The shield keeps the executor future alive; its callback releases the
+    shared slot only after the actual worker has finished. This prevents
+    timed-out ProcessPool jobs from being replaced by an unbounded queue.
+    """
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    semaphore = _AUDIT_EXECUTOR_SEMAPHORE
+    await asyncio.wait_for(semaphore.acquire(), timeout=timeout)
+    try:
+        future = loop.run_in_executor(_get_audit_executor(), fn, *args)
+    except BaseException:
+        semaphore.release()
+        raise
+
+    future.add_done_callback(lambda _future: semaphore.release())
+    remaining = max(0.001, timeout - (loop.time() - started))
+    return await asyncio.wait_for(asyncio.shield(future), timeout=remaining)
 
 
 def _get_audit_executor() -> concurrent.futures.Executor:
@@ -985,31 +1013,24 @@ async def _audit_run_reports(
         - النتيجة: `handle_group` لا ينتظر انتهاء /audit.
     """
     reports: List[_AuditReport] = []
-    sem = asyncio.Semaphore(_AUDIT_SEMAPHORE_LIMIT)
-    loop = asyncio.get_running_loop()
-    audit_executor = _get_audit_executor()
 
     async def _one(p: Path) -> Optional[_AuditReport]:
-        async with sem:
-            try:
-                return await asyncio.wait_for(
-                    loop.run_in_executor(
-                        audit_executor,
-                        _audit_file_sync,
-                        p,
-                    ),
-                    timeout=timeout,
-                )
-            except asyncio.TimeoutError:
-                return _AuditReport(
-                    file=str(p),
-                    parse_error=f"timeout بعد {timeout}s",
-                )
-            except Exception as e:
-                return _AuditReport(
-                    file=str(p),
-                    parse_error=f"{type(e).__name__}: {str(e)[:100]}",
-                )
+        try:
+            return await _run_audit_executor(
+                _audit_file_sync,
+                p,
+                timeout=timeout,
+            )
+        except asyncio.TimeoutError:
+            return _AuditReport(
+                file=str(p),
+                parse_error=f"timeout بعد {timeout}s",
+            )
+        except Exception as e:
+            return _AuditReport(
+                file=str(p),
+                parse_error=f"{type(e).__name__}: {str(e)[:100]}",
+            )
 
     try:
         tasks = [asyncio.create_task(_one(p)) for p in files]
@@ -1074,12 +1095,9 @@ async def _audit_collect_files(root: Path) -> List[Path]:
     """
     loop = asyncio.get_running_loop()
     try:
-        return await asyncio.wait_for(
-            loop.run_in_executor(
-                _get_audit_executor(),
-                _audit_collect_files_sync,
-                root,
-            ),
+        return await _run_audit_executor(
+            _audit_collect_files_sync,
+            root,
             timeout=15.0,
         )
     except asyncio.TimeoutError:
