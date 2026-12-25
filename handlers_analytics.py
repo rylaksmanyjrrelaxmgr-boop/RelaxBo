@@ -140,6 +140,39 @@ def _audit_track_future(future) -> None:
     future.add_done_callback(_finished)
 
 
+async def _run_tracked_audit_job(name, func, *args, timeout: float = 60.0):
+    """Run /files work through the same single-flight executor guard as /audit."""
+    global _AUDIT_RUN_ACTIVE
+
+    if _AUDIT_RUN_LOCK.locked() or _AUDIT_ACTIVE_FUTURES:
+        raise _AuditBusyError(
+            "audit executor is still processing an earlier run"
+        )
+
+    await _AUDIT_RUN_LOCK.acquire()
+    _AUDIT_RUN_ACTIVE = True
+    try:
+        loop = asyncio.get_running_loop()
+        future = loop.run_in_executor(
+            _get_audit_executor(), func, *args
+        )
+        _audit_track_future(future)
+        return await asyncio.wait_for(
+            asyncio.shield(future), timeout=timeout
+        )
+    except asyncio.TimeoutError:
+        logger.warning(
+            "AUDIT-EXECUTOR-JOB-TIMEOUT name=%s timeout=%.1fs "
+            "future_retained_until_done=1",
+            name, timeout,
+        )
+        raise
+    finally:
+        _AUDIT_RUN_ACTIVE = False
+        if not _AUDIT_ACTIVE_FUTURES and _AUDIT_RUN_LOCK.locked():
+            _AUDIT_RUN_LOCK.release()
+
+
 def _get_audit_executor() -> concurrent.futures.Executor:
     """يعيد executor audit المخصص. Lazy init عند أول استدعاء."""
     global _AUDIT_EXECUTOR, _AUDIT_EXECUTOR_TYPE
@@ -3094,17 +3127,24 @@ async def cmd_files(update: Update,
     try:
         root = _find_project_root()
 
-        # 🆕 v1.3.8 FIX-CMD-FILES-SYNC: المسح والاستيراد في thread منفصل
-        loop = asyncio.get_running_loop()
+        # Share the audit executor single-flight guard so /files cannot
+        # queue behind timed-out /audit workers (or vice versa).
         try:
-            loaded, no_version, failed, total = await asyncio.wait_for(
-                loop.run_in_executor(
-                    _get_audit_executor(),
-                    _cmd_files_scan_sync,
-                    root,
-                ),
-                timeout=60.0,
+            loaded, no_version, failed, total = await _run_tracked_audit_job(
+                "files", _cmd_files_scan_sync, root, timeout=60.0
             )
+        except _AuditBusyError:
+            await _cleanup_waiting_msg(waiting_msg)
+            busy = (
+                "⏳ يوجد فحص ملفات آخر ما زال يعمل. "
+                "لن يبدأ فحص جديد حتى ينتهي العامل الحالي."
+            )
+            if query:
+                await _safe_edit(
+                    query, busy, _back_keyboard("admin_analytics"))
+            elif chat_id is not None:
+                await safe_send(context.bot, chat_id, busy)
+            return
         except asyncio.TimeoutError:
             logger.warning("cmd_files: timeout 60s")
             await _cleanup_waiting_msg(waiting_msg)
