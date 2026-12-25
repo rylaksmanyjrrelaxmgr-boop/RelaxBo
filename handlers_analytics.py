@@ -292,6 +292,7 @@ _SEVERITY_ICONS = {
 }
 _MAX_AUDIT_FILES = 200
 _AUDIT_TIMEOUT_SEC = 30
+_AUDIT_TOTAL_TIMEOUT_SEC = 60.0
 
 
 @_dataclass
@@ -3254,7 +3255,9 @@ async def cmd_audit(update: Update,
                 await safe_send(context.bot, chat_id, err)
             return
 
-        reports = await _audit_run_reports(files)
+        reports = await asyncio.wait_for(
+            _audit_run_reports(files), timeout=_AUDIT_TOTAL_TIMEOUT_SEC
+        )
         summary = _audit_summary_html(reports, root)
 
         kb = InlineKeyboardMarkup([
@@ -3499,10 +3502,30 @@ async def cmd_audit_critical(update: Update,
         await _reject_non_dev(context.bot, chat_id, query)
         return
 
+    waiting_msg = None
+    waiting_text = (
+        "🔴 <b>جاري فحص CRITICAL/HIGH...</b>\\n"
+        "━━━━━━━━━━━━━━━━━━━━━━\\n"
+        f"📂 حتى {_MAX_AUDIT_FILES} ملف\\n"
+        "⏳ مهلة الفحص الإجمالية 60 ثانية"
+    )
+    if query:
+        await _safe_edit(query, waiting_text, None)
+    elif chat_id is not None:
+        try:
+            waiting_msg = await context.bot.send_message(
+                chat_id, waiting_text, parse_mode="HTML",
+                disable_web_page_preview=True,
+            )
+        except Exception as e:
+            logger.debug("cmd_audit_critical waiting message: %s", e)
+
     try:
         root = _find_project_root()
         files = await _audit_collect_files(root)
-        reports = await _audit_run_reports(files)
+        reports = await asyncio.wait_for(
+            _audit_run_reports(files), timeout=_AUDIT_TOTAL_TIMEOUT_SEC
+        )
 
         critical_only = []
         for r in reports:
@@ -3560,6 +3583,11 @@ async def cmd_audit_critical(update: Update,
         elif chat_id is not None:
             await _safe_send_long(
                 context.bot, chat_id, text, reply_markup=kb)
+        if waiting_msg is not None:
+            try:
+                await waiting_msg.delete()
+            except Exception:
+                pass
 
     except Exception as e:
         logger.error("cmd_audit_critical: %s", e, exc_info=True)
@@ -3572,6 +3600,11 @@ async def cmd_audit_critical(update: Update,
                 query, err_text, _back_keyboard("admin_analytics"))
         elif chat_id is not None:
             await safe_send(context.bot, chat_id, err_text)
+        if waiting_msg is not None:
+            try:
+                await waiting_msg.delete()
+            except Exception:
+                pass
 
 
 # ═══════════════════════════════════════════════════════════════════════
