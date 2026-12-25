@@ -3924,7 +3924,7 @@ class CommandHandlers:
                         context.bot, target_chat, "⚠️ التقرير فارغ."
                     )
                     return
-                report = "\\n\\n".join(result)
+                report = "\n\n".join(result)
             else:
                 from db_diagnostics import diagnose_db
                 report = await run_bounded_diagnostic(
