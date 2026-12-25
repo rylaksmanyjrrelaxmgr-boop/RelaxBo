@@ -128,7 +128,7 @@ class WebhookInboxWorkerTests(unittest.IsolatedAsyncioTestCase):
                 webhook_inbox, "WebhookInboxWorker"
             ) as worker_factory:
                 with self.assertRaisesRegex(
-                    RuntimeError, "refusing to start a second worker"
+                    RuntimeError, "refusing duplicate start"
                 ):
                     await webhook_inbox.start_webhook_inbox_worker(
                         _PTBLikeApplication(), self.db, "sqlite"
