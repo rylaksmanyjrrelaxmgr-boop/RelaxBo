@@ -23,7 +23,18 @@ pg_restore_fix = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(pg_restore_fix)
 
 
+class _FakeTransaction:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return False
+
+
 class _FakeRepairConnection:
+    def transaction(self):
+        return _FakeTransaction()
+
     def __init__(self, *, has_null=False, conflicting=False, deleted=0):
         self.has_null = has_null
         self.conflicting = conflicting
