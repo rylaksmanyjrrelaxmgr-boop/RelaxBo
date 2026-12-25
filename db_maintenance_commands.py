@@ -613,19 +613,17 @@ async def db_maintenance_command(
             return
 
         plan = fresh_preview.get('plan') or []
-        allowed_tables = None
-        if plan:
-            allowed_tables = [
-                str(item.get('name'))
-                for item in plan
-                if (
-                    isinstance(item, dict)
-                    and item.get('name')
-                    and item.get('over_limit')
-                    and not item.get('error')
-                    and int(item.get('count', 0) or 0) >= 0
-                )
-            ]
+        allowed_tables = [
+            str(item.get('name'))
+            for item in plan
+            if (
+                isinstance(item, dict)
+                and item.get('name')
+                and item.get('over_limit')
+                and not item.get('error')
+                and int(item.get('count', 0) or 0) >= 0
+            )
+        ]
 
         context.user_data.pop('_maint_pending', None)
 
