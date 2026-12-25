@@ -166,6 +166,7 @@ class DBCommandBoundedDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
             "فشل التشخيص",
             namespace["_safe_send_message"].await_args.args[2],
         )
+        await self._wait_until_idle()
 
 
 if __name__ == "__main__":
