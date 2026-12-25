@@ -119,6 +119,14 @@ class PostgresKeyRepairSafetyTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(repaired, 1)
         self.assertTrue(any("WITH d AS" in q for q in conn.fetchval_queries))
+        self.assertGreaterEqual(len(conn.executed), 3)
+        self.assertEqual(
+            conn.executed[0], "SET LOCAL lock_timeout = '5s'"
+        )
+        self.assertEqual(
+            conn.executed[1],
+            "LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE",
+        )
         self.assertTrue(any(
             "ADD CONSTRAINT users_pkey PRIMARY KEY"
             in q for q in conn.executed
