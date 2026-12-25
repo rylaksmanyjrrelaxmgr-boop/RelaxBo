@@ -72,9 +72,6 @@ class DatabaseCloseCancellationTests(unittest.IsolatedAsyncioTestCase):
             close_task = asyncio.create_task(db.close())
             await asyncio.wait_for(cancel_seen.wait(), timeout=1.0)
             close_task.cancel()
-            await asyncio.sleep(0)
-            self.assertFalse(close_task.done())
-            release.set()
             with self.assertRaises(asyncio.CancelledError):
                 await close_task
 
@@ -82,12 +79,16 @@ class DatabaseCloseCancellationTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(db._closed)
             self.assertFalse(db._initialized)
             self.assertTrue(db._closing)
+            self.assertFalse(cleanup_task.done())
             self.assertEqual(pool.close_calls, 0)
 
             with self.assertRaisesRegex(RuntimeError, "Database is closing"):
                 await db.initialize()
 
             # A later close can finish after the interrupted cleanup task is gone.
+            release.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await cleanup_task
             await db.close(raise_on_error=True)
 
         self.assertEqual(pool.close_calls, 1)
