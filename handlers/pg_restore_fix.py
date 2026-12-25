@@ -363,8 +363,7 @@ class _RestoreConflictError(ValueError):
 
 
 def _key_specs() -> dict:
-    """🆕 v9.7.34: {table: [[cols...], ...]} — مفاتيح كل جدول المتوقعة
-    (PRIMARY KEY/UNIQUE من database_tables.PG_KEY_CONSTRAINTS)."""
+    """Return {table: [(constraint_kind, columns), ...]} from PG schema specs."""
     try:
         from database_tables import PG_KEY_CONSTRAINTS
         specs = {}
@@ -417,7 +416,7 @@ def _parse_copy_header(line: str):
 def _dedupe_rows(rows, colnames, spec_list):
     """Remove only identical duplicate rows for each target key.
 
-    NULL keys are preserved (PostgreSQL UNIQUE allows multiple NULLs).
+    NULL UNIQUE keys are preserved; NULL PRIMARY KEY values abort restore.
     Conflicting rows sharing a non-NULL key raise _RestoreConflictError.
     Returns (kept rows, removed identical copies)."""
     kept = rows
