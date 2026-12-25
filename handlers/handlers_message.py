@@ -5658,6 +5658,7 @@ class MessageHandlers:
                 logger.warning("⚠️ warn_branch failed: %s", _we)
 
         async def _penalty_branch():
+            nonlocal violation_count, violation_generation
             try:
                 if violation_count is None:
                     logger.warning(
