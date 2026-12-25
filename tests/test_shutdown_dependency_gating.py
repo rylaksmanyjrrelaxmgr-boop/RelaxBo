@@ -57,17 +57,8 @@ class ShutdownDependencyGatingTests(unittest.TestCase):
     def test_final_event_loop_drain_uses_a_bounded_wait(self):
         source = (ROOT / "bot.py").read_text(encoding="utf-8")
         module = ast.parse(source)
-        main_guard = next(
-            node for node in module.body
-            if isinstance(node, ast.If)
-            and isinstance(node.test, ast.Compare)
-            and any(
-                isinstance(part, ast.Constant) and part.value == "__main__"
-                for part in node.test.comparators
-            )
-        )
         calls = [
-            node for node in _walk(main_guard)
+            node for node in _walk(module)
             if isinstance(node, ast.Call)
         ]
         bounded_wait = any(
