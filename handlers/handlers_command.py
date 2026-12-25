@@ -3952,9 +3952,15 @@ class CommandHandlers:
                 return
             except Exception as e:
                 logger.error(
-                    f"db_diag split فشل، fallback: {e}",
-                    exc_info=True,
+                    "db_diag split failed; refusing a second full diagnostic: %s",
+                    e, exc_info=True,
                 )
+                await _safe_send_message(
+                    context.bot, target_chat,
+                    f"❌ فشل التشخيص: <code>{escape(str(e)[:200])}</code>",
+                    parse_mode='HTML',
+                )
+                return
 
         try:
             from db_diagnostics import diagnose_db
