@@ -1,5 +1,8 @@
 import asyncio
+import os
+import tempfile
 import unittest
+import aiosqlite
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
@@ -75,6 +78,82 @@ class TicketSQLFormattingTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("{}", upsert_sql)
                 self.assertIn(expected_upsert[backend], upsert_sql)
                 self.assertEqual(upsert_params, ("last_ticket_number", "8"))
+
+
+    async def test_ticket_numbers_are_unique_across_independent_sqlite_clients(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, "tickets.sqlite3")
+            async with aiosqlite.connect(db_path) as conn:
+                await conn.execute(
+                    "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)"
+                )
+                await conn.execute(
+                    """CREATE TABLE support_tickets (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        user_id INTEGER, username TEXT, message TEXT,
+                        media_type TEXT, media_file_id TEXT,
+                        ticket_number INTEGER, status TEXT, created_at TEXT
+                    )"""
+                )
+                await conn.commit()
+
+            class SQLiteClient(TicketsMixin):
+                USE_POSTGRES = False
+                USE_MYSQL = False
+
+                def __init__(self):
+                    self._lock = asyncio.Lock()
+                    self.TimeUtils = _TimeUtils
+
+                async def _get_user_lock(self, user_id):
+                    # Each client owns a different process-local lock.
+                    return asyncio.Lock()
+
+                @asynccontextmanager
+                async def transaction(self):
+                    conn = await aiosqlite.connect(db_path, timeout=10)
+                    await conn.execute("BEGIN IMMEDIATE")
+                    try:
+                        yield conn
+                        await conn.commit()
+                    except BaseException:
+                        await conn.rollback()
+                        raise
+                    finally:
+                        await conn.close()
+
+                async def _fetchval_with_conn(
+                    self, conn, query, *params, default=None
+                ):
+                    cursor = await conn.execute(query, params)
+                    row = await cursor.fetchone()
+                    return row[0] if row else default
+
+                async def _execute_with_conn(self, conn, query, *params):
+                    cursor = await conn.execute(query, params)
+                    return cursor.rowcount
+
+            clients = [SQLiteClient(), SQLiteClient()]
+            results = await asyncio.gather(*[
+                clients[index % 2].create_ticket(
+                    user_id=1000 + index,
+                    username=f"user{index}",
+                    content=f"ticket {index}",
+                )
+                for index in range(20)
+            ])
+
+            self.assertTrue(all(number > 0 for number in results))
+            self.assertEqual(sorted(results), list(range(1, 21)))
+            async with aiosqlite.connect(db_path) as conn:
+                cursor = await conn.execute(
+                    "SELECT COUNT(DISTINCT ticket_number), COUNT(*) "
+                    "FROM support_tickets"
+                )
+                unique_count, total_count = await cursor.fetchone()
+            self.assertEqual(unique_count, 20)
+            self.assertEqual(total_count, 20)
+
 
 
 if __name__ == "__main__":
