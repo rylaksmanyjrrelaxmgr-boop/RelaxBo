@@ -114,6 +114,30 @@ _AUDIT_EXECUTOR_TYPE = "uninitialized"
 # lazy pool replacement. Without these, /audit crashes with NameError.
 _AUDIT_EXECUTOR_MAX_WORKERS = 2
 _AUDIT_SEMAPHORE_LIMIT = 2
+_AUDIT_TOTAL_TIMEOUT_SEC = 45.0
+_AUDIT_RUN_LOCK = asyncio.Lock()
+_AUDIT_ACTIVE_FUTURES = set()
+_AUDIT_RUN_ACTIVE = False
+
+
+class _AuditBusyError(RuntimeError):
+    """Raised when an earlier audit still owns or uses the audit executor."""
+
+
+def _audit_track_future(future) -> None:
+    """Track executor work until it truly finishes, even after caller timeout."""
+    _AUDIT_ACTIVE_FUTURES.add(future)
+
+    def _finished(done):
+        _AUDIT_ACTIVE_FUTURES.discard(done)
+        if (
+            not _AUDIT_RUN_ACTIVE
+            and not _AUDIT_ACTIVE_FUTURES
+            and _AUDIT_RUN_LOCK.locked()
+        ):
+            _AUDIT_RUN_LOCK.release()
+
+    future.add_done_callback(_finished)
 
 
 def _get_audit_executor() -> concurrent.futures.Executor:
@@ -974,55 +998,107 @@ def _audit_to_markdown(reports: List[_AuditReport],
 async def _audit_run_reports(
     files: List[Path],
     timeout: float = _AUDIT_TIMEOUT_SEC,
+    overall_timeout: float = _AUDIT_TOTAL_TIMEOUT_SEC,
 ) -> List[_AuditReport]:
     """
-    تشغيل الفحص على قائمة ملفات.
+    Run bounded audit workers.
 
-    🆕 v1.3.8 FIX-AUDIT-EXECUTOR:
-        - يستخدم `_AUDIT_EXECUTOR` المخصص (معزول عن ThreadPool المشترك
-          مع handle_group في handlers_message.py).
-        - `Semaphore(2)` مطابق لـ max_workers=2.
-        - النتيجة: `handle_group` لا ينتظر انتهاء /audit.
+    A timed-out executor future is shielded and remains tracked until its
+    process actually finishes. Its worker stops submitting more files, so
+    timed-out work cannot release a semaphore slot and build an unbounded
+    executor queue. A second audit is rejected while any prior work remains.
     """
-    reports: List[_AuditReport] = []
-    sem = asyncio.Semaphore(_AUDIT_SEMAPHORE_LIMIT)
+    global _AUDIT_RUN_ACTIVE
+
+    if not files:
+        return []
+    if _AUDIT_RUN_LOCK.locked() or _AUDIT_ACTIVE_FUTURES:
+        raise _AuditBusyError("audit executor is still processing an earlier run")
+
+    await _AUDIT_RUN_LOCK.acquire()
+    _AUDIT_RUN_ACTIVE = True
+    reports: List[Optional[_AuditReport]] = [None] * len(files)
     loop = asyncio.get_running_loop()
     audit_executor = _get_audit_executor()
+    next_index = 0
+    next_index_lock = asyncio.Lock()
 
-    async def _one(p: Path) -> Optional[_AuditReport]:
-        async with sem:
+    async def _worker() -> None:
+        nonlocal next_index
+        while True:
+            async with next_index_lock:
+                if next_index >= len(files):
+                    return
+                index = next_index
+                next_index += 1
+            path = files[index]
+            future = loop.run_in_executor(
+                audit_executor, _audit_file_sync, path
+            )
+            _audit_track_future(future)
             try:
-                return await asyncio.wait_for(
-                    loop.run_in_executor(
-                        audit_executor,
-                        _audit_file_sync,
-                        p,
-                    ),
-                    timeout=timeout,
+                reports[index] = await asyncio.wait_for(
+                    asyncio.shield(future), timeout=timeout
                 )
             except asyncio.TimeoutError:
-                return _AuditReport(
-                    file=str(p),
-                    parse_error=f"timeout بعد {timeout}s",
+                reports[index] = _AuditReport(
+                    file=str(path),
+                    parse_error=f"timeout بعد {timeout}s؛ "
+                                "أُوقف إرسال ملفات جديدة لهذا العامل",
                 )
-            except Exception as e:
-                return _AuditReport(
-                    file=str(p),
-                    parse_error=f"{type(e).__name__}: {str(e)[:100]}",
+                return
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                reports[index] = _AuditReport(
+                    file=str(path),
+                    parse_error=(
+                        f"{type(exc).__name__}: {str(exc)[:100]}"
+                    ),
                 )
 
+    tasks = [
+        asyncio.create_task(_worker())
+        for _ in range(min(_AUDIT_SEMAPHORE_LIMIT, len(files)))
+    ]
     try:
-        tasks = [asyncio.create_task(_one(p)) for p in files]
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-        for r in results:
-            if isinstance(r, _AuditReport):
-                reports.append(r)
-            elif isinstance(r, Exception):
-                logger.debug(f"_audit_run_reports: {r}")
-    except Exception as e:
-        logger.error(f"_audit_run_reports: {e}")
+        _done, pending = await asyncio.wait(
+            tasks, timeout=max(0.1, float(overall_timeout))
+        )
+        if pending:
+            logger.warning(
+                "AUDIT-OVERALL-TIMEOUT files=%d workers_pending=%d "
+                "timeout=%.1fs",
+                len(files), len(pending), overall_timeout,
+            )
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+        else:
+            await asyncio.gather(*tasks, return_exceptions=True)
+    except asyncio.CancelledError:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+    except Exception as exc:
+        logger.error("_audit_run_reports: %s", exc, exc_info=True)
+    finally:
+        _AUDIT_RUN_ACTIVE = False
+        if not _AUDIT_ACTIVE_FUTURES and _AUDIT_RUN_LOCK.locked():
+            _AUDIT_RUN_LOCK.release()
 
-    return reports
+    for index, report in enumerate(reports):
+        if report is None:
+            reports[index] = _AuditReport(
+                file=str(files[index]),
+                parse_error=(
+                    "لم يُفحص الملف بسبب انتهاء المهلة الإجمالية "
+                    "أو استنفاد عمال الفحص"
+                ),
+            )
+    return [report for report in reports if report is not None]
 
 
 def _audit_collect_files_sync(root: Path) -> List[Path]:
@@ -1065,28 +1141,30 @@ def _audit_collect_files_sync(root: Path) -> List[Path]:
 
 async def _audit_collect_files(root: Path) -> List[Path]:
     """
-    جمع ملفات .py من الجذر.
-
-    🆕 v1.3.8 FIX-COLLECT-FILES-SYNC:
-        - التنفيذ الفعلي في `_AUDIT_EXECUTOR` (لا يحجب الحلقة).
-        - timeout 15s.
-        - يستثني handlers_analytics.py من self-scan.
+    Collect project files using the same tracked executor lifecycle as reports.
     """
+    if _AUDIT_RUN_LOCK.locked() or _AUDIT_ACTIVE_FUTURES:
+        raise _AuditBusyError("audit executor is still processing an earlier run")
     loop = asyncio.get_running_loop()
+    future = loop.run_in_executor(
+        _get_audit_executor(),
+        _audit_collect_files_sync,
+        root,
+    )
+    _audit_track_future(future)
     try:
         return await asyncio.wait_for(
-            loop.run_in_executor(
-                _get_audit_executor(),
-                _audit_collect_files_sync,
-                root,
-            ),
-            timeout=15.0,
+            asyncio.shield(future), timeout=15.0
         )
     except asyncio.TimeoutError:
-        logger.warning("_audit_collect_files: timeout 15s")
+        logger.warning(
+            "AUDIT-COLLECT-TIMEOUT; executor work remains tracked until done"
+        )
         return []
-    except Exception as e:
-        logger.warning(f"_audit_collect_files: {e}")
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.warning("_audit_collect_files: %s", exc)
         return []
 
 
