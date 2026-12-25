@@ -61,7 +61,53 @@ class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
             result = await MessageHandlers._resolve_penalty(
                 -100123,
                 "violation",
-                {"violation_penalty": "none", "auto_penalty": "ban"},
+                {"violation_penalty": "none", "violation_penalty_explicit": 1, "auto_penalty": "ban"},
+            )
+
+        self.assertEqual(result, (None, 0))
+
+    async def test_legacy_none_without_explicit_marker_defaults_to_mute(self):
+        with patch.object(
+            _handlers_message_module.DB, "get_violation_penalty",
+            new=AsyncMock(return_value=None),
+        ):
+            result = await MessageHandlers._resolve_penalty(
+                -100123,
+                "banned_word",
+                {
+                    "violation_penalty": "none",
+                    "violation_penalty_explicit": 0,
+                    "violation_penalty_duration": 3600,
+                },
+            )
+
+        self.assertEqual(result, ("mute", 3600))
+
+    async def test_missing_violation_penalty_defaults_to_mute_for_one_hour(self):
+        with patch.object(
+            _handlers_message_module.DB, "get_violation_penalty",
+            new=AsyncMock(return_value=None),
+        ):
+            result = await MessageHandlers._resolve_penalty(
+                -100123,
+                "banned_word",
+                {"violation_strikes": 3},
+            )
+
+        self.assertEqual(result, ("mute", 3600))
+
+    async def test_explicit_none_marker_is_the_only_group_none_opt_out(self):
+        with patch.object(
+            _handlers_message_module.DB, "get_violation_penalty",
+            new=AsyncMock(return_value=None),
+        ):
+            result = await MessageHandlers._resolve_penalty(
+                -100123,
+                "banned_word",
+                {
+                    "violation_penalty": "none",
+                    "violation_penalty_explicit": 1,
+                },
             )
 
         self.assertEqual(result, (None, 0))
@@ -86,6 +132,7 @@ class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
                 "violation",
                 {
                     "violation_penalty": "mute",
+                    "violation_penalty_explicit": 1,
                     "violation_penalty_duration": 1800,
                     "auto_mute_duration": 7200,
                 },
@@ -141,6 +188,7 @@ class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
                 "banned_word",
                 {
                     "violation_penalty": "warn",
+                    "violation_penalty_explicit": 1,
                     "auto_penalty": "ban",
                     "violation_penalty_duration": 1200,
                     "auto_mute_duration": 7200,
@@ -157,7 +205,7 @@ class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
             result = await MessageHandlers._resolve_penalty(
                 -100123,
                 "banned_word",
-                {"violation_penalty": "none", "auto_penalty": "mute"},
+                {"violation_penalty": "none", "violation_penalty_explicit": 1, "auto_penalty": "mute"},
             )
 
         self.assertEqual(result, (None, 0))
@@ -252,6 +300,7 @@ class PenaltyResolutionRegressionTests(unittest.IsolatedAsyncioTestCase):
                 "button_link",
                 {
                     "violation_penalty": "warn",
+                    "violation_penalty_explicit": 1,
                     "auto_penalty": "ban",
                     "violation_penalty_duration": 600,
                     "auto_mute_duration": 7200,

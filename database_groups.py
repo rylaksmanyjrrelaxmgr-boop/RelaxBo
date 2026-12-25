@@ -1227,12 +1227,24 @@ class GroupsMixin:
                         (alias, f"{real_col} (already present)")
                     )
 
+        # Setting violation_penalty through any supported UI/API path is an
+        # explicit administrator choice, including the intentional value 'none'.
+        # Apply after alias normalization so legacy column aliases are covered.
+        if "violation_penalty" in kwargs:
+            kwargs.setdefault("violation_penalty_explicit", 1)
+
         actual_columns = await self._get_group_security_columns()
         if not actual_columns:
             logger.error(
                 "❌ update_security_settings: "
                 f"لا توجد أعمدة لـ chat={chat_id}"
             )
+            return False
+        if ("violation_penalty" in kwargs
+                and "violation_penalty_explicit" not in actual_columns):
+            logger.error(
+                "Cannot save violation_penalty without explicit-choice "
+                "column; refusing ambiguous setting for chat=%s", chat_id)
             return False
 
         valid_kwargs = {}

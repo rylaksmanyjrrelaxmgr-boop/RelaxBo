@@ -2754,7 +2754,8 @@ async def _repair_missing_key_constraints_postgres(conn, logger) -> int:
 # =====================================================================
 
 _GROUP_SECURITY_NEW_COLUMNS = [
-    ("violation_penalty", "TEXT DEFAULT 'none'"),
+    ("violation_penalty", "TEXT DEFAULT 'mute'"),
+    ("violation_penalty_explicit", "INTEGER DEFAULT 0"),
     ("violation_penalty_duration", "INTEGER DEFAULT 3600"),
     ("delete_at_channel", "INTEGER DEFAULT 0"),
     ("delete_tg_scheme", "INTEGER DEFAULT 1"),
@@ -3067,7 +3068,8 @@ async def _migrate_missing_columns_mysql(conn, logger):
     await _ensure_auto_blocked_table_mysql(conn, logger)
 
     _mysql_group_security_cols = [
-        ("violation_penalty", "VARCHAR(50) DEFAULT 'none'"),
+        ("violation_penalty", "VARCHAR(50) DEFAULT 'mute'"),
+        ("violation_penalty_explicit", "TINYINT(1) DEFAULT 0"),
         ("violation_penalty_duration", "INT DEFAULT 3600"),
         ("delete_at_channel", "TINYINT(1) DEFAULT 0"),
         ("delete_tg_scheme", "TINYINT(1) DEFAULT 1"),
@@ -4454,7 +4456,8 @@ async def create_tables_sqlite(conn, logger, TimeUtils):
             auto_remove_penalties INTEGER DEFAULT 1,
             violation_strikes INTEGER DEFAULT 3,
             violation_duration INTEGER DEFAULT 60,
-            violation_penalty TEXT DEFAULT 'none',
+            violation_penalty TEXT DEFAULT 'mute',
+                violation_penalty_explicit INTEGER DEFAULT 0,
             violation_penalty_duration INTEGER DEFAULT 3600,
             delete_at_channel INTEGER DEFAULT 0,
             delete_tg_scheme INTEGER DEFAULT 1,
@@ -5208,7 +5211,8 @@ async def create_tables_postgres(
             auto_remove_penalties INTEGER DEFAULT 1,
             violation_strikes INTEGER DEFAULT 3,
             violation_duration INTEGER DEFAULT 60,
-            violation_penalty TEXT DEFAULT 'none',
+            violation_penalty TEXT DEFAULT 'mute',
+                violation_penalty_explicit INTEGER DEFAULT 0,
             violation_penalty_duration INTEGER DEFAULT 3600,
             delete_at_channel INTEGER DEFAULT 0,
             delete_tg_scheme INTEGER DEFAULT 1,
@@ -5958,7 +5962,8 @@ async def create_tables_mysql(conn, logger, TimeUtils):
                 auto_remove_penalties TINYINT(1) DEFAULT 1,
                 violation_strikes INT DEFAULT 3,
                 violation_duration INT DEFAULT 60,
-                violation_penalty VARCHAR(50) DEFAULT 'none',
+                violation_penalty VARCHAR(50) DEFAULT 'mute',
+                violation_penalty_explicit TINYINT(1) DEFAULT 0,
                 violation_penalty_duration INT DEFAULT 3600,
                 delete_at_channel TINYINT(1) DEFAULT 0,
                 delete_tg_scheme TINYINT(1) DEFAULT 1,
