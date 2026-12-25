@@ -5,6 +5,7 @@ import asyncio
 import logging
 import unittest
 from pathlib import Path
+from typing import Any
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -103,9 +104,11 @@ class RetainedWorkerTaskTests(unittest.IsolatedAsyncioTestCase):
             {"asyncio": asyncio, "logger": logging.getLogger(__name__)},
         )
         cancel_seen = asyncio.Event()
+        started = asyncio.Event()
         release = asyncio.Event()
 
         async def slow_worker():
+            started.set()
             try:
                 await asyncio.Event().wait()
             except asyncio.CancelledError:
@@ -114,6 +117,7 @@ class RetainedWorkerTaskTests(unittest.IsolatedAsyncioTestCase):
 
         task = asyncio.create_task(slow_worker())
         worker = SimpleNamespace(_stopping=False, _task=task)
+        await asyncio.wait_for(started.wait(), timeout=1.0)
 
         stopped = await stop(worker, timeout=0.01)
         self.assertFalse(stopped)
@@ -168,9 +172,11 @@ class RetainedWorkerTaskTests(unittest.IsolatedAsyncioTestCase):
             {"asyncio": asyncio, "logger": logging.getLogger(__name__)},
         )
         cancel_seen = asyncio.Event()
+        started = asyncio.Event()
         release = asyncio.Event()
 
         async def slow_publish():
+            started.set()
             try:
                 await asyncio.Event().wait()
             except asyncio.CancelledError:
@@ -178,6 +184,7 @@ class RetainedWorkerTaskTests(unittest.IsolatedAsyncioTestCase):
                 await release.wait()
 
         task = asyncio.create_task(slow_publish())
+        await asyncio.wait_for(started.wait(), timeout=1.0)
         active = {"channel-1": task}
         namespace = SimpleNamespace(_auto_publish_tasks=active)
         shutdown_globals = shutdown.__globals__
