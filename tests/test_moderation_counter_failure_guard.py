@@ -526,7 +526,8 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
         )
 
         confirmed = await _message_module._verify_ambiguous_mute_outcome(
-            bot, -100123, 77, 600, requested_at=requested_at
+            bot, -100123, 77, 600, requested_at=requested_at,
+            baseline_expiry=0.0,
         )
 
         self.assertTrue(confirmed)
