@@ -889,67 +889,10 @@ def _read_bot_metrics() -> Dict:
 
 
 async def _read_posts_count_from_db(hours: int = 24) -> Optional[int]:
-    """🆕 v9.7.31: قراءة عدد المنشورات من DB (مصدر الحقيقة)."""
-    db_type = str(getattr(DB, "DB_TYPE", "sqlite")).lower()
-    h = int(max(1, hours))
-    if db_type == "postgres":
-        # 🆕 FIX-PUBLISHED-TRUE (v9.7.32): حذف خيار `published = TRUE`
-        # لأنه يفشل دائماً على PostgreSQL بـ:
-        #   ERROR: operator does not exist: integer = boolean
-        # (العمود `posts.published` معرّف كـ INTEGER في database_tables.py).
-        # كان هذا الخيار يُولّد تحذيراً في السجل عند كل استدعاء قبل
-        # السقوط على fallback `published = 1` الذي يعمل على كل DBs.
-        # `published = 1` يعمل على PG/MySQL/SQLite بنفس النتيجة.
-        variants = [
-            "SELECT COUNT(*) AS n FROM posts "
-            "WHERE published = 1 "
-            f"AND created_at > NOW() - INTERVAL '{h} hours'",
-            "SELECT COUNT(*) AS n FROM posts "
-            "WHERE published_at IS NOT NULL "
-            f"AND published_at > NOW() - INTERVAL '{h} hours'",
-            "SELECT COUNT(*) AS n FROM posts "
-            "WHERE sent_at IS NOT NULL "
-            f"AND sent_at > NOW() - INTERVAL '{h} hours'",
-        ]
-    elif db_type == "mysql":
-        variants = [
-            "SELECT COUNT(*) AS n FROM posts "
-            "WHERE published = 1 "
-            f"AND created_at > NOW() - INTERVAL {h} HOUR",
-            "SELECT COUNT(*) AS n FROM posts "
-            "WHERE published_at IS NOT NULL "
-            f"AND published_at > NOW() - INTERVAL {h} HOUR",
-        ]
-    else:
-        variants = [
-            "SELECT COUNT(*) AS n FROM posts "
-            "WHERE published = 1 "
-            f"AND created_at > datetime('now', '-{h} hours')",
-            "SELECT COUNT(*) AS n FROM posts "
-            "WHERE published_at IS NOT NULL "
-            f"AND published_at > datetime('now', '-{h} hours')",
-        ]
-    for sql in variants:
-        try:
-            row = await DB.fetchone(sql)
-            if row is None:
-                return 0
-            if isinstance(row, dict):
-                n = (row.get('n') or row.get('count')
-                     or row.get('COUNT(*)') or 0)
-            else:
-                try: n = row[0]
-                except (TypeError, IndexError): n = 0
-            try:
-                return int(n or 0)
-            except (TypeError, ValueError):
-                continue
-        except Exception as _e:
-            logger.debug(
-                "_read_posts_count_from_db variant failed "
-                f"({db_type}): {_e}")
-            continue
-    return None
+    """Read published-post counts using the actual publication timestamp."""
+    from post_metrics import read_posts_count_from_db
+
+    return await read_posts_count_from_db(DB, hours=hours)
 
 
 class CircuitBreaker:
