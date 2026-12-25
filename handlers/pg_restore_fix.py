@@ -357,6 +357,11 @@ _NULLMARK = chr(92) + "N"         # NULL في صيغة COPY النصية
 _ENDMARK = chr(92) + "."           # نهاية COPY block
 
 
+class _RestoreConflictError(ValueError):
+    """A backup has conflicting rows for a target PRIMARY KEY/UNIQUE key."""
+
+
+
 def _key_specs() -> dict:
     """🆕 v9.7.34: {table: [[cols...], ...]} — مفاتيح كل جدول المتوقعة
     (PRIMARY KEY/UNIQUE من database_tables.PG_KEY_CONSTRAINTS)."""
@@ -434,7 +439,7 @@ def _dedupe_rows(rows, colnames, spec_list):
             if k in seen:
                 previous = out[seen[k]]
                 if previous != row:
-                    raise ValueError(
+                    raise _RestoreConflictError(
                         "conflicting rows share a non-null unique key "
                         f"({', '.join(cols)}); refusing to discard data"
                     )
@@ -719,6 +724,16 @@ async def _restore_plain_sql(sql_path: Path, dsn: str, env=None) -> dict:
             except Exception:
                 pass
             tmp_dedup = None
+    except _RestoreConflictError as e:
+        if tmp_dedup is not None:
+            try:
+                tmp_dedup.unlink()
+            except Exception:
+                pass
+        return _err(
+            "تم إيقاف الاستعادة لحماية البيانات: " + str(e),
+            mode="plain_sql",
+        )
     except Exception as e:
         logger.warning(f"⚠️ dedupe pre-pass: {e} — psql على الملف الأصلي")
         if tmp_dedup is not None:
