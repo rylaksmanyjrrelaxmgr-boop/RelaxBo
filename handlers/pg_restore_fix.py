@@ -432,7 +432,13 @@ def _dedupe_rows(rows, colnames, spec_list):
                 continue
             k = tuple(key)
             if k in seen:
-                out[seen[k]] = None     # الصف الأقدم يُسقط — الأخير يبقى
+                previous = out[seen[k]]
+                if previous != row:
+                    raise ValueError(
+                        "conflicting rows share a non-null unique key "
+                        f"({', '.join(cols)}); refusing to discard data"
+                    )
+                out[seen[k]] = None
                 removed += 1
             seen[k] = len(out)
             out.append(row)
