@@ -9,7 +9,7 @@ from unittest.mock import patch
 import database
 
 
-def _load_get_next_post():
+def _load_method(method_name):
     source = Path("database_channels_posts.py").read_text(encoding="utf-8")
     module = ast.parse(source)
     mixin = next(
@@ -20,7 +20,7 @@ def _load_get_next_post():
     method = next(
         node for node in mixin.body
         if isinstance(node, ast.AsyncFunctionDef)
-        and node.name == "get_next_post"
+        and node.name == method_name
     )
     method.decorator_list = []
     isolated = ast.Module(body=[method], type_ignores=[])
@@ -31,7 +31,15 @@ def _load_get_next_post():
         "Dict": Dict,
     }
     exec(compile(isolated, "database_channels_posts.py", "exec"), namespace)
-    return namespace["get_next_post"]
+    return namespace[method_name]
+
+
+def _load_get_next_post():
+    return _load_method("get_next_post")
+
+
+def _load_invalidate_post_cache():
+    return _load_method("_invalidate_post_cache")
 
 
 class _RecycleDB:
@@ -72,6 +80,30 @@ class PublishRecycleRegressionTests(unittest.IsolatedAsyncioTestCase):
             "WHERE channel_db_id = ? AND published = 1",
             db.updates[0][0],
         )
+
+    
+    async def test_cache_lookup_failure_falls_back_to_global_invalidation(self):
+        class _FailingLookupDB:
+            async def fetchval(self, query, params):
+                raise RuntimeError("temporary database lookup failure")
+
+        class _RecordingPostsCache:
+            def __init__(self):
+                self.invalidations = []
+
+            async def invalidate(self, channel_db_id=None):
+                self.invalidations.append(channel_db_id)
+
+        cache = _RecordingPostsCache()
+        invalidate = _load_invalidate_post_cache()
+        with (
+            patch.object(database, "CACHE_AVAILABLE", True),
+            patch.object(database, "posts_cache", cache),
+        ):
+            await invalidate(_FailingLookupDB(), 123)
+
+        self.assertEqual(cache.invalidations, [None])
+
 
 
 if __name__ == "__main__":
