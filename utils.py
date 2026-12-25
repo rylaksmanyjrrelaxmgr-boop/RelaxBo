@@ -3843,7 +3843,7 @@ class BackgroundTasks:
 
     @staticmethod
     async def _publish_single_channel(bot, ch, published_count,
-                                       has_sub: bool = None) -> bool:
+                                       has_sub: bool = None) -> bool | str:
         user_id = None
         try:
             user_id = ch.get('user_id') if isinstance(ch, dict) else None
@@ -3865,9 +3865,15 @@ class BackgroundTasks:
                 last_err = None
                 for attempt in range(3):
                     try:
-                        await DB.mark_published_and_advance(
-                            ch['id'], post['id'])
-                        mark_ok = True
+                        mark_ok = await DB.mark_published_and_advance(
+                            ch['id'], post['id']) is True
+                        if mark_ok:
+                            break
+                        last_err = RuntimeError(
+                            "mark_published_and_advance returned False")
+                        # False means the post/channel relationship or the
+                        # database write could not be confirmed; retrying it
+                        # cannot safely establish a successful publication.
                         break
                     except Exception as _e:
                         last_err = _e
@@ -3875,17 +3881,11 @@ class BackgroundTasks:
                             await asyncio.sleep(0.5 * (attempt + 1))
                 if not mark_ok:
                     logger.critical(
-                        "🚨 نُشر في %s لكن فشل mark_published "
-                        "بعد 3 محاولات: %s — طابور pending",
-                        ch['channel_id'], last_err)
-                    try:
-                        if hasattr(DB, 'mark_post_published_pending'):
-                            await DB.mark_post_published_pending(
-                                ch['id'], post['id'])
-                    except Exception as _pe:
-                        logger.critical(
-                            "🚨 فشل حتى pending: %s — "
-                            "قد تُنشر الرسالة مرتين", _pe)
+                        "🚨 Telegram accepted publish for %s, but database "
+                        "confirmation failed for post=%s: %s. "
+                        "Delivery state is ambiguous; not counting success.",
+                        ch['channel_id'], post['id'], last_err)
+                    return "db_pending"
                 if published_count == 0 or recycled:
                     if user_id:
                         with suppress(Exception):
@@ -4009,11 +4009,18 @@ class BackgroundTasks:
                                     success = await BackgroundTasks._publish_single_channel(
                                         bot, ch, published_count,
                                         has_sub=has_sub)
-                                if success:
+                                if success is True:
                                     logger.info(
-                                        "✅ قناة %s نشرت. "
+                                        "✅ قناة %s نشرت وتم تأكيد حفظها. "
                                         "انتظار %d دقيقة...",
                                         ch['id'], sleep_seconds // 60)
+                                    await asyncio.sleep(sleep_seconds)
+                                elif success == "db_pending":
+                                    logger.critical(
+                                        "⚠️ Telegram publish for channel %s "
+                                        "was accepted but DB confirmation is "
+                                        "pending; cooling down to avoid resend.",
+                                        ch['id'])
                                     await asyncio.sleep(sleep_seconds)
                             except asyncio.CancelledError:
                                 logger.debug(

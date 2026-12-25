@@ -136,11 +136,41 @@ class TicketsMixin:
                     key_col = self._tq("key")
                     value_col = self._tq("value")
 
-                    # ✅ v7.4.2: parameterized query
+                    # Create the singleton counter row before reading it.
+                    # The write + row lock serializes increments across users
+                    # and across application workers (not merely per-user locks).
+                    if getattr(self, "USE_POSTGRES", False):
+                        await self._execute_with_conn(
+                            conn,
+                            "INSERT INTO settings "
+                            f"({key_col}, {value_col}) VALUES ($1, $2) "
+                            f"ON CONFLICT ({key_col}) DO NOTHING",
+                            "last_ticket_number", "0",
+                        )
+                        _counter_lock = " FOR UPDATE"
+                    elif getattr(self, "USE_MYSQL", False):
+                        await self._execute_with_conn(
+                            conn,
+                            "INSERT INTO settings "
+                            f"({key_col}, {value_col}) VALUES (%s, %s) "
+                            f"ON DUPLICATE KEY UPDATE {key_col} = VALUES({key_col})",
+                            "last_ticket_number", "0",
+                        )
+                        _counter_lock = " FOR UPDATE"
+                    else:  # SQLite obtains its write reservation on INSERT OR IGNORE.
+                        await self._execute_with_conn(
+                            conn,
+                            "INSERT INTO settings "
+                            f"({key_col}, {value_col}) VALUES (?, ?) "
+                            f"ON CONFLICT({key_col}) DO NOTHING",
+                            "last_ticket_number", "0",
+                        )
+                        _counter_lock = ""
+
                     next_num_str = await self._fetchval_with_conn(
                         conn,
                         f"SELECT {value_col} FROM settings "
-                        f"WHERE {key_col} = ?",
+                        f"WHERE {key_col} = ?{_counter_lock}",
                         "last_ticket_number",
                         default="0",
                     )

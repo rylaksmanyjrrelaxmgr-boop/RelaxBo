@@ -7620,12 +7620,12 @@ class Database(
                     conn,
                     "UPDATE posts SET published = 1, "
                     "published_at = ?, fail_count = 0 "
-                    "WHERE id = ?",
-                    now, post_id)
+                    "WHERE id = ? AND channel_db_id = ?",
+                    now, post_id, channel_db_id)
                 if not updated:
                     logger.warning(
                         f"⚠️ mark_published_and_advance: "
-                        f"المنشور {post_id} غير موجود")
+                        f"المنشور {post_id} غير موجود أو لا يتبع القناة {channel_db_id}")
                     return False
                 await self._execute_with_conn(
                     conn,

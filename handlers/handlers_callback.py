@@ -2898,7 +2898,7 @@ class CallbackHandlers:
                         return
                     result = await CallbackHandlers._publish_single(
                         context, bot, active, ch_id, post)
-                if result:
+                if result is True:
                     try:
                         await _invalidate_after_channel_change(
                             user_id, active)
@@ -2908,6 +2908,12 @@ class CallbackHandlers:
                            if recycled_flag else
                            await _trans('publish_success', lang, "✅"))
                     await safe_send(bot, user_id, msg)
+                elif result == "db_pending":
+                    await safe_send(
+                        bot, user_id,
+                        "⚠️ أُرسل المنشور إلى تيليجرام، لكن تعذّر تأكيد "
+                        "تحديث حالته في قاعدة البيانات. لا تعاود نشره الآن "
+                        "حتى يتم التحقق لتجنب التكرار.")
                 else:
                     msg = (await _trans(
                         'publish_failed_recycled', lang, "❌")
@@ -3115,6 +3121,11 @@ class CallbackHandlers:
         if circuit.is_open():
             _metrics_inc('circuit_blocked'); return False
         post_id = post.get('id')
+        if post_id is None:
+            logger.error(
+                "❌ manual publish rejected: post id is missing "
+                "(channel_db_id=%s)", ch_db_id)
+            return False
         try:
             text = post.get('text', '') or ''
             media_type = post.get('media_type')
@@ -3183,9 +3194,39 @@ class CallbackHandlers:
                 else:
                     await bot.send_message(
                         ch_tele, text if text else ".")
-            if post_id: await DB.mark_post_published(post_id)
-            await DB.update_last_publish(ch_db_id)
-            await DB.update_next_publish(ch_db_id)
+            try:
+                marked = await DB.mark_post_published(post_id)
+            except Exception as mark_error:
+                logger.critical(
+                    "🚨 Telegram accepted manual publish for %s, but "
+                    "database marking raised for post=%s: %s. "
+                    "Schedule unchanged; delivery state is ambiguous.",
+                    ch_tele, post_id, mark_error, exc_info=True)
+                circuit.release_half_open()
+                return "db_pending"
+            if marked is not True:
+                logger.critical(
+                    "🚨 Telegram accepted manual publish for %s, but "
+                    "database did not confirm post=%s; schedule unchanged.",
+                    ch_tele, post_id)
+                circuit.release_half_open()
+                return "db_pending"
+            try:
+                last_updated = await DB.update_last_publish(ch_db_id)
+                if last_updated is not True:
+                    raise RuntimeError(
+                        "update_last_publish returned False")
+                next_updated = await DB.update_next_publish(ch_db_id)
+                if next_updated is not True:
+                    raise RuntimeError(
+                        "update_next_publish returned False")
+            except Exception as schedule_error:
+                logger.critical(
+                    "🚨 Telegram accepted manual publish and post=%s was "
+                    "marked, but schedule update failed for channel=%s: %s.",
+                    post_id, ch_db_id, schedule_error, exc_info=True)
+                circuit.release_half_open()
+                return "db_pending"
             circuit.record_success()
             _metrics_inc('publishes_success')
             return True
@@ -3263,7 +3304,7 @@ class CallbackHandlers:
         lang = 'ar'
         try: lang = await DB.get_user_language(user_id) or 'ar'
         except Exception: pass
-        published = 0; failed = 0; tasks = []
+        published = 0; failed = 0; db_pending = 0; tasks = []
         banned_count = 0; no_post_count = 0; lost_count = 0
         published_ch_ids: List[int] = []
         pending_batch_tasks: List[asyncio.Task] = []
@@ -3342,6 +3383,8 @@ class CallbackHandlers:
                     if r is True:
                         published += 1
                         published_ch_ids.append(ch_db_id)
+                    elif r == "db_pending":
+                        db_pending += 1
                     else:
                         failed += 1
             if lost_count:
@@ -3353,6 +3396,11 @@ class CallbackHandlers:
                 summary = _fmt(await _trans(
                     'publish_summary', lang, "✅ {published} ❌ {failed}"),
                     published=published, failed=failed)
+            if db_pending:
+                summary += (
+                    f"\n⚠️ {db_pending} منشور أُرسل إلى تيليجرام "
+                    "لكن لم يتأكد حفظ حالته في قاعدة البيانات. "
+                    "تحقق قبل إعادة نشره.")
             await safe_send(bot, user_id, summary)
             try: await invalidate_user_cache(user_id)
             except Exception: pass

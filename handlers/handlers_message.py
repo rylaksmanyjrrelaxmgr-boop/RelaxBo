@@ -2218,20 +2218,32 @@ def _log_moderation_stage(stage, started, chat_id, violation_type):
     return elapsed_ms
 
 
-# cache 300s لصلاحية can_delete_messages — يمنع 4s انتظار في كل
-# رسالة عند البوت بلا صلاحية الحذف (get_chat_member call مكلف).
+# Cache only confirmed Telegram permission results. Transient API failures are
+# UNKNOWN (None), never a cached denial that suppresses deletion for 5 minutes.
 _bot_delete_perm_cache: Dict[int, Tuple[bool, float]] = {}
+_bot_delete_perm_inflight: Dict[int, "asyncio.Task"] = {}
+_bot_delete_perm_global_generation = 0
+_bot_delete_perm_chat_generation: Dict[int, int] = {}
 _BOT_DELETE_PERM_TTL = 300.0
 _BOT_DELETE_PERM_MAX = 2000
 
 
-async def _check_bot_can_delete(bot, chat_id: int) -> bool:
-    """
-    v7.18.60: فحص سريع (مع cache 300s) هل يملك البوت can_delete_messages؟
-    يُوفّر ~4s/رسالة في المجموعات التي لا يملك فيها صلاحية الحذف.
+async def _fetch_bot_delete_permission(bot, chat_id: int) -> bool:
+    me = await asyncio.wait_for(
+        bot.get_chat_member(chat_id, bot.id),
+        timeout=5.0,
+    )
+    status = getattr(me, 'status', None)
+    if status in ('administrator', 'creator'):
+        return bool(getattr(me, 'can_delete_messages', False))
+    return False
 
-    يستخدم get_chat_member مباشرة (وليس check_bot_permissions لأن الأخيرة
-    تختبر can_delete AND can_restrict معاً — لا نحتاج ذلك هنا).
+
+async def _check_bot_can_delete(bot, chat_id: int) -> Optional[bool]:
+    """
+    Return True/False only for a confirmed Telegram response; None means
+    permission could not be checked and deletion should be attempted normally.
+    Concurrent messages in one chat share a single in-flight API request.
     """
     now = time.monotonic()
     try:
@@ -2244,23 +2256,48 @@ async def _check_bot_can_delete(bot, chat_id: int) -> bool:
         cached_val, cached_at = entry
         if now - cached_at < _BOT_DELETE_PERM_TTL:
             return cached_val
+        _bot_delete_perm_cache.pop(cid, None)
 
-    can_delete = False
+    generation = (
+        _bot_delete_perm_global_generation,
+        _bot_delete_perm_chat_generation.get(cid, 0),
+    )
+    task = _bot_delete_perm_inflight.get(cid)
+    if task is None:
+        task = asyncio.create_task(_fetch_bot_delete_permission(bot, cid))
+        _bot_delete_perm_inflight[cid] = task
+
+    cache_allowed = False
     try:
-        me = await asyncio.wait_for(
-            bot.get_chat_member(cid, bot.id),
-            timeout=5.0,
-        )
-        status = getattr(me, 'status', None)
-        if status in ('administrator', 'creator'):
-            can_delete = bool(getattr(me, 'can_delete_messages', False))
+        can_delete = await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # A cancelled shared request means the cache was invalidated. Preserve
+        # cancellation of the current message handler itself.
+        if task.cancelled():
+            return None
+        raise
     except asyncio.TimeoutError:
-        logger.debug(
-            "_check_bot_can_delete(%s): timeout 5s", cid)
-        can_delete = False
-    except Exception as _e:
-        logger.debug("_check_bot_can_delete(%s): %s", cid, _e)
-        can_delete = False
+        logger.debug("_check_bot_can_delete(%s): timeout 5s", cid)
+        can_delete = None
+    except Exception as exc:
+        logger.debug("_check_bot_can_delete(%s): %s", cid, exc)
+        can_delete = None
+    finally:
+        cache_allowed = generation == (
+            _bot_delete_perm_global_generation,
+            _bot_delete_perm_chat_generation.get(cid, 0),
+        )
+        if task.done() and _bot_delete_perm_inflight.get(cid) is task:
+            _bot_delete_perm_inflight.pop(cid, None)
+
+    if not cache_allowed:
+        return None
+    if can_delete is None:
+        logger.warning(
+            "DELETE-PERM-CHECK-UNKNOWN | chat=%s | attempting Telegram delete",
+            cid,
+        )
+        return None
 
     if len(_bot_delete_perm_cache) >= _BOT_DELETE_PERM_MAX:
         try:
@@ -2268,23 +2305,36 @@ async def _check_bot_can_delete(bot, chat_id: int) -> bool:
                 _bot_delete_perm_cache.items(),
                 key=lambda kv: kv[1][1],
             )[:max(1, _BOT_DELETE_PERM_MAX // 5)]
-            for k, _ in oldest:
-                _bot_delete_perm_cache.pop(k, None)
+            for key, _ in oldest:
+                _bot_delete_perm_cache.pop(key, None)
         except Exception:
             pass
-    _bot_delete_perm_cache[cid] = (can_delete, now)
-    return can_delete
+    _bot_delete_perm_cache[cid] = (bool(can_delete), time.monotonic())
+    return bool(can_delete)
 
 
 def invalidate_bot_delete_perm_cache(
     chat_id: Optional[int] = None,
 ) -> None:
-    """v7.18.60: إبطال cache صلاحيات الحذف (لهذه المجموعة أو الجميع)."""
+    """Invalidate cached and in-flight delete-permission checks."""
+    global _bot_delete_perm_global_generation
     try:
         if chat_id is None:
+            _bot_delete_perm_global_generation += 1
             _bot_delete_perm_cache.clear()
+            pending = list(_bot_delete_perm_inflight.values())
+            _bot_delete_perm_inflight.clear()
         else:
-            _bot_delete_perm_cache.pop(int(chat_id), None)
+            cid = int(chat_id)
+            _bot_delete_perm_chat_generation[cid] = (
+                _bot_delete_perm_chat_generation.get(cid, 0) + 1
+            )
+            _bot_delete_perm_cache.pop(cid, None)
+            task = _bot_delete_perm_inflight.pop(cid, None)
+            pending = [task] if task is not None else []
+        for task in pending:
+            if not task.done():
+                task.cancel()
     except Exception:
         pass
     try:
@@ -5317,7 +5367,7 @@ class MessageHandlers:
 
         # ═════════════════════════════════════════════════════════════
         # v7.18.60 FIX-PERM-AWARE-DELETE:
-        # فحص صلاحيات الحذف أولاً (cache 300s). إذا البوت بلا
+        # فحص صلاحيات الحذف أولاً (cache 300s). إذا ثبت أنه بلا
         # can_delete_messages → نتخطّى الحذف (<10ms) بدل انتظار 4s،
         # ونستمر بالتحذير والعقوبة (kick/ban/mute قد تنجح).
         # ═════════════════════════════════════════════════════════════
@@ -5329,7 +5379,7 @@ class MessageHandlers:
         _log_moderation_stage(
             "delete_permission", _stage_started, chat_id, violation_type)
 
-        if not _can_delete:
+        if _can_delete is False:
             logger.warning(
                 "⏭️ SKIP-DELETE-NO-PERM | chat=%s msg=%s | "
                 "violation=%s — البوت لا يملك can_delete_messages",
@@ -5545,13 +5595,23 @@ class MessageHandlers:
                     try:
                         # No Telegram penalty was applied. Keep the legacy
                         # reset behavior, guarded by the exact counter snapshot.
-                        await DB.reset_violation_count(
+                        _reset_done = await DB.reset_violation_count(
                             user_id, chat_id,
                             expected_count=violation_count,
                             expected_generation=violation_generation)
-                    except Exception as _rvc:
-                        logger.debug(
-                            "reset_violation_count (no penalty): %s", _rvc)
+                        logger.info(
+                            "MODERATION-PENALTY-NONE-RESET "
+                            "| chat=%s user=%s violation=%s count=%s "
+                            "generation=%s reset=%s",
+                            chat_id, user_id, violation_type,
+                            violation_count, violation_generation,
+                            int(bool(_reset_done)))
+                    except Exception:
+                        logger.exception(
+                            "MODERATION-PENALTY-NONE-RESET-FAILED "
+                            "| chat=%s user=%s violation=%s count=%s generation=%s",
+                            chat_id, user_id, violation_type,
+                            violation_count, violation_generation)
                     return
                 try:
                     max_strikes = int(
@@ -5641,6 +5701,13 @@ class MessageHandlers:
                         "| chat=%s user=%s violation=%s result=%r claim_retained=1",
                         chat_id, user_id, violation_type, _msg)
                     return
+                logger.info(
+                    "MODERATION-PENALTY-APPLIED "
+                    "| chat=%s user=%s violation=%s penalty=%s "
+                    "duration=%s count=%s threshold=%s cycle=%s",
+                    chat_id, user_id, violation_type, penalty_type,
+                    duration_seconds, violation_count, max_strikes,
+                    violation_generation - violation_count)
                 # 🆕 v5.7.31: إشعار log القناة (يستخدم _spawn_tracked_task
                 # داخلياً عبر _dispatch_log → غير معطّل).
                 try:
@@ -5714,12 +5781,20 @@ class MessageHandlers:
                                 max_strikes,
                             )
                             break
-                        if not completed:
+                        if completed:
+                            logger.info(
+                                "MODERATION-PENALTY-COMPLETE-SUCCEEDED "
+                                "| chat=%s user=%s violation=%s cycle=%s threshold=%s",
+                                chat_id, user_id, violation_type,
+                                violation_generation - violation_count,
+                                max_strikes)
+                        else:
                             logger.warning(
                                 "MODERATION-PENALTY-COMPLETE-SKIPPED "
-                                "| chat=%s user=%s violation=%s cycle=%s",
+                                "| chat=%s user=%s violation=%s cycle=%s threshold=%s",
                                 chat_id, user_id, violation_type,
-                                violation_generation - violation_count)
+                                violation_generation - violation_count,
+                                max_strikes)
                         break
                 _spawn_tracked_task(
                     _send_penalty_msg_and_reset(),

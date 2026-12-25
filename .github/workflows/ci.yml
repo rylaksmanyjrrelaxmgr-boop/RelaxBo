@@ -89,6 +89,8 @@ jobs:
           RELAXBO_TEST_DATABASE_URL: postgresql://relaxbo_test:relaxbo_test_only@localhost:5432/relaxbo_test
           RELAXBO_TEST_MYSQL_URL: mysql://relaxbo_test:relaxbo_test_only@localhost:3306/relaxbo_test
         run: python -m unittest discover -s tests -p "test_atomic_violation_counter_live_integration.py" -v
+      - name: Test moderation penalty failure guards and outcome logs
+        run: python -m unittest discover -s tests -p "test_moderation_counter_failure_guard.py" -v
       - name: Test atomic SQLite restore
         run: python -m unittest discover -s tests -p "test_sqlite_atomic_restore.py" -v
       - name: Test restore safety guards
@@ -97,6 +99,18 @@ jobs:
         run: python -m unittest discover -s tests -p "test_manual_backup_reporting.py" -v
       - name: Test live slow-query report refresh
         run: python -m unittest discover -s tests -p "test_slow_queries_live_refresh.py" -v
+      - name: Test publish database success guards
+        run: python -m unittest discover -s tests -p "test_publish_db_success_guards.py" -v
+      - name: Test concurrent delete-permission cache
+        run: python -m unittest discover -s tests -p "test_delete_permission_cache.py" -v
+      - name: Test support-ticket counter concurrency
+        run: python -m unittest discover -s tests -p "test_database_tickets_sql_format.py" -v
+      - name: Test support-ticket counter concurrency on PostgreSQL
+        env:
+          RELAXBO_TEST_DATABASE_URL: postgresql://relaxbo_test:relaxbo_test_only@localhost:5432/relaxbo_test
+        run: python -m unittest discover -s tests -p "test_ticket_counter_postgres_integration.py" -v
+      - name: Test contest winner notification failure logging
+        run: python -m unittest discover -s tests -p "test_contest_notification_logging.py" -v
       - name: Test publish lifecycle regressions
         run: python -m unittest discover -s tests -p "test_publish_lifecycle_regressions.py" -v
       - name: Test post recycle eligibility on PostgreSQL
