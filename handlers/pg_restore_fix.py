@@ -410,10 +410,11 @@ def _parse_copy_header(line: str):
 
 
 def _dedupe_rows(rows, colnames, spec_list):
-    """حذف الصفوف المكررة (نُبقي الأخير) لكل مفتاح في spec_list.
+    """Remove only identical duplicate rows for each target key.
 
-    صفوف NULL المفتاح لا تُعتبر مكررة (UNIQUE يسمح بتعددها).
-    يعيد (الصفوف المُبقاة، عدد المحذوفات)."""
+    NULL keys are preserved (PostgreSQL UNIQUE allows multiple NULLs).
+    Conflicting rows sharing a non-NULL key raise _RestoreConflictError.
+    Returns (kept rows, removed identical copies)."""
     kept = rows
     removed = 0
     for cols in spec_list:
@@ -452,9 +453,11 @@ def _dedupe_rows(rows, colnames, spec_list):
 
 
 def _dedupe_plain_sql_file(src: Path, dst: Path) -> int:
-    """🆕 v9.7.34-DEDUP: يمر على ملف pg_dump نصي وينظف COPY blocks
-    للجداول ذات مفاتيح (نُبقي الصف الأخير لكل مفتاح).
-    الخطوط الأخرى تُمرَّر كما هي. يعيد عدد الصفوف المحذوفة."""
+    """Clean COPY blocks without silently discarding conflicting data.
+
+    Identical duplicate copies may be removed; conflicting duplicate keys
+    raise _RestoreConflictError. Other SQL lines pass through unchanged.
+    """
     specs = _key_specs()
     removed_total = 0
     fin = open(src, "r", encoding="utf-8", errors="surrogateescape")
