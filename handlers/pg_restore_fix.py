@@ -368,23 +368,28 @@ def _key_specs() -> dict:
     try:
         from database_tables import PG_KEY_CONSTRAINTS
         specs = {}
-        for table, _kind, cols in PG_KEY_CONSTRAINTS:
-            specs.setdefault(table, []).append(list(cols))
+        for table, kind, cols in PG_KEY_CONSTRAINTS:
+            specs.setdefault(table, []).append((str(kind), list(cols)))
         return specs
     except Exception:
         return {
-            "group_security": [["chat_id"]],
-            "auto_reply_settings": [["chat_id"]],
-            "chat_locks": [["chat_id"]],
-            "group_rules": [["chat_id"]],
-            "bot_groups": [["chat_id"]],
-            "banned_words": [["word", "chat_id"]],
-            "auto_replies": [["chat_id", "keyword"]],
-            "user_groups_link": [["user_id", "chat_id"]],
-            "group_admins": [["chat_id", "user_id"]],
-            "user_warnings": [["user_id", "chat_id"]],
-            "user_violations": [["user_id", "chat_id"]],
-            "violation_penalties": [["chat_id", "violation_type"]],
+            "group_security": [("PRIMARY KEY", ["chat_id"])],
+            "auto_reply_settings": [("PRIMARY KEY", ["chat_id"])],
+            "chat_locks": [("PRIMARY KEY", ["chat_id"])],
+            "group_rules": [("PRIMARY KEY", ["chat_id"])],
+            "bot_groups": [("PRIMARY KEY", ["chat_id"])],
+            "banned_words": [
+                ("PRIMARY KEY", ["id"]),
+                ("UNIQUE", ["word", "chat_id"]),
+            ],
+            "auto_replies": [("PRIMARY KEY", ["chat_id", "keyword"])],
+            "user_groups_link": [("PRIMARY KEY", ["user_id", "chat_id"])],
+            "group_admins": [("PRIMARY KEY", ["chat_id", "user_id"])],
+            "user_warnings": [("PRIMARY KEY", ["user_id", "chat_id"])],
+            "user_violations": [("PRIMARY KEY", ["user_id", "chat_id"])],
+            "violation_penalties": [
+                ("PRIMARY KEY", ["chat_id", "violation_type"])
+            ],
         }
 
 
@@ -417,7 +422,14 @@ def _dedupe_rows(rows, colnames, spec_list):
     Returns (kept rows, removed identical copies)."""
     kept = rows
     removed = 0
-    for cols in spec_list:
+    for spec in spec_list:
+        if (
+            isinstance(spec, tuple) and len(spec) == 2
+            and spec[0] in ("PRIMARY KEY", "UNIQUE")
+        ):
+            kind, cols = spec
+        else:
+            kind, cols = "UNIQUE", spec
         try:
             idxs = [colnames.index(c) for c in cols]
         except ValueError:
@@ -434,6 +446,11 @@ def _dedupe_rows(rows, colnames, spec_list):
                     break
                 key.append(v)
             if null_key:
+                if kind == "PRIMARY KEY":
+                    raise _RestoreConflictError(
+                        "NULL value found in PRIMARY KEY columns "
+                        f"({', '.join(cols)}); refusing to discard data"
+                    )
                 out.append(row)
                 continue
             k = tuple(key)
