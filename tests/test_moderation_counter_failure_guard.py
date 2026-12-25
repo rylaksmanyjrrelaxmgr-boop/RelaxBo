@@ -511,6 +511,28 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
         log_exception.assert_not_called()
 
 
+    async def test_mute_verification_uses_request_time_after_slow_response(self):
+        requested_at = 1000.0
+        member = SimpleNamespace(
+            status="restricted",
+            can_send_messages=False,
+            # The mute expiry is 5 seconds before request_started_at+600.
+            # It is no longer 600 seconds ahead when the timeout is checked.
+            until_date=datetime.fromtimestamp(1595.0, timezone.utc),
+        )
+        bot = SimpleNamespace(
+            get_chat_member=AsyncMock(return_value=member)
+        )
+
+        confirmed = await _message_module._verify_ambiguous_mute_outcome(
+            bot, -100123, 77, 600, requested_at=requested_at
+        )
+
+        self.assertTrue(confirmed)
+        bot.get_chat_member.assert_awaited_once_with(
+            chat_id=-100123, user_id=77
+        )
+
     async def test_ambiguous_mute_is_reconciled_when_telegram_confirms_restriction(self):
         spawned = []
 
