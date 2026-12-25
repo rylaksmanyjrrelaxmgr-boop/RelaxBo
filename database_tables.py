@@ -2675,48 +2675,75 @@ async def _repair_missing_key_constraints_postgres(conn, logger) -> int:
         if any(e["is_valid"] for e in matches):
             continue  # القيد موجود وصالح — لا شيء لنفعله
 
-        # فهرس موجود لكنه INVALID → احذفه ثم أضف القيد الصحيح
-        for e in matches:
-            if not e["is_valid"]:
-                try:
+        cols_sql = ", ".join(cols)
+        nonnull_where = " AND ".join(c + " IS NOT NULL" for c in cols)
+        try:
+            # PostgreSQL PRIMARY KEY لا يقبل NULL. لا نحذف هذه الصفوف
+            # تلقائياً؛ وجودها يحتاج مراجعة بيانات صريحة.
+            if kind == "PRIMARY KEY":
+                has_null_pk = await conn.fetchval(
+                    ("SELECT EXISTS (SELECT 1 FROM {t} WHERE {nulls})").format(
+                        t=table,
+                        nulls=" OR ".join(c + " IS NULL" for c in cols),
+                    )
+                )
+                if has_null_pk:
+                    if logger:
+                        logger.error(
+                            "KEY-REPAIR-SKIPPED table=%s kind=PRIMARY KEY "
+                            "reason=null_key_rows_preserved",
+                            table,
+                        )
+                    continue
+
+            # لا نختَر صفاً اعتباطياً إذا كانت الصفوف المتعارضة تحمل
+            # بيانات مختلفة. يسمح بالإزالة فقط عندما تكون النسخ متطابقة.
+            has_conflicting_duplicates = await conn.fetchval(
+                ("SELECT EXISTS ("
+                 " SELECT 1 FROM {t} AS _relax_dedup "
+                 " WHERE {nonnull} GROUP BY {c} "
+                 " HAVING COUNT(*) > 1 "
+                 " AND COUNT(DISTINCT to_jsonb(_relax_dedup)) > 1"
+                 ")").format(
+                    t=table, nonnull=nonnull_where, c=cols_sql
+                )
+            )
+            if has_conflicting_duplicates:
+                if logger:
+                    logger.error(
+                        "KEY-REPAIR-SKIPPED table=%s kind=%s "
+                        "reason=conflicting_duplicate_rows_preserved",
+                        table, kind,
+                    )
+                continue
+
+            # فهرس موجود لكنه INVALID → احذفه فقط بعد التأكد من أن
+            # إصلاح التكرارات لا يتطلب إسقاط بيانات متعارضة.
+            for e in matches:
+                if not e["is_valid"]:
                     idx_n = e["name"]
                     if not _is_valid_index_name(idx_n):
                         continue
                     await conn.execute("DROP INDEX IF EXISTS " + idx_n)
                     invalid_dropped += 1
-                except Exception as de:
-                    if logger:
-                        logger.debug(f"⚠️ drop invalid {e['name']}: {de}")
 
-        cols_sql = ", ".join(cols)
-        try:
-            # 1) حذف الصفوف المكررة (نُبقي الأحدث: أكبر ctid)
+            # PostgreSQL UNIQUE يسمح بتكرار NULL؛ لذلك لا ندخل صفوف
+            # المفتاح الفارغ في إزالة التكرار. وPK null rows رُفضت أعلاه.
             deleted = await conn.fetchval(
                 ("WITH d AS ("
                  "  DELETE FROM {t} WHERE ctid IN ("
                  "    SELECT ctid FROM ("
                  "      SELECT ctid, ROW_NUMBER() OVER ("
                  "        PARTITION BY {c} ORDER BY ctid DESC) rn"
-                 "      FROM {t}"
+                 "      FROM {t} WHERE {nonnull}"
                  "    ) x WHERE rn > 1"
                  "  ) RETURNING 1"
-                 ") SELECT COUNT(*) FROM d").format(t=table, c=cols_sql)
+                 ") SELECT COUNT(*) FROM d").format(
+                    t=table, c=cols_sql, nonnull=nonnull_where
+                )
             )
             dups_removed += int(deleted or 0)
 
-            # 2) PRIMARY KEY يرفض NULL — احذف الصفوف ذات المفتاح الفارغ
-            if kind == "PRIMARY KEY":
-                null_del = await conn.fetchval(
-                    ("WITH d AS ("
-                     "  DELETE FROM {t} WHERE {nulls}"
-                     "  RETURNING 1"
-                     ") SELECT COUNT(*) FROM d").format(
-                        t=table,
-                        nulls=" OR ".join(c + " IS NULL" for c in cols))
-                )
-                dups_removed += int(null_del or 0)
-
-            # 3) أضف القيد
             if kind == "PRIMARY KEY":
                 name = table + "_pkey"
                 stmt = ("ALTER TABLE " + table + " ADD CONSTRAINT " + name +
@@ -2730,7 +2757,7 @@ async def _repair_missing_key_constraints_postgres(conn, logger) -> int:
             if logger:
                 logger.info(
                     f"🔧 v9.7.34: أُضيف القيد {name} على {table} "
-                    f"(حُذف {int(deleted or 0)} صف مكرر)"
+                    f"(حُذف {int(deleted or 0)} صف متطابق مكرر)"
                 )
         except Exception as e:
             if logger:
