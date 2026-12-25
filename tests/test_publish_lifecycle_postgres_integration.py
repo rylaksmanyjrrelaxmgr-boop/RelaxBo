@@ -1,0 +1,162 @@
+"""PostgreSQL integration tests for auto-recycle failure eligibility.
+
+Uses only the isolated PostgreSQL service configured by GitHub Actions.
+Each test gets a private schema and never touches application/production data.
+"""
+import os
+import uuid
+import asyncio
+import unittest
+from unittest.mock import patch
+
+try:
+    import asyncpg
+except ImportError:  # pragma: no cover - CI installs asyncpg
+    asyncpg = None
+
+import database
+from database_channels_posts import ChannelsPostsMixin
+
+
+_DSN = os.getenv("RELAXBO_TEST_DATABASE_URL", "").strip()
+
+
+class _PostgresPostsDB(ChannelsPostsMixin):
+    def __init__(self, pool):
+        self.pool = pool
+
+    async def _get_channel_lock(self, channel_db_id):
+        return asyncio.Lock()
+
+    @staticmethod
+    def _prepare(query):
+        index = 0
+        while "?" in query:
+            index += 1
+            query = query.replace("?", f"${index}", 1)
+        return query
+
+    async def fetchone(self, query, params=()):
+        async with self.pool.acquire() as conn:
+            return await conn.fetchrow(self._prepare(query), *params)
+
+    async def fetchval(self, query, params=(), default=None):
+        async with self.pool.acquire() as conn:
+            value = await conn.fetchval(self._prepare(query), *params)
+            return value if value is not None else default
+
+    async def execute(self, query, params=()):
+        async with self.pool.acquire() as conn:
+            status = await conn.execute(self._prepare(query), *params)
+            return int(status.rsplit(" ", 1)[-1])
+
+
+@unittest.skipUnless(asyncpg is not None and _DSN, "requires isolated PostgreSQL CI service")
+class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.schema = "post_recycle_" + uuid.uuid4().hex
+        admin = await asyncpg.connect(_DSN)
+        try:
+            await admin.execute(f'CREATE SCHEMA "{self.schema}"')
+        finally:
+            await admin.close()
+
+        self.pool = await asyncpg.create_pool(
+            dsn=_DSN,
+            min_size=1,
+            max_size=3,
+            server_settings={"search_path": self.schema},
+        )
+        async with self.pool.acquire() as conn:
+            await conn.execute("""
+                CREATE TABLE users (
+                    user_id BIGINT PRIMARY KEY,
+                    auto_recycle INTEGER NOT NULL DEFAULT 1
+                )
+            """)
+            await conn.execute("""
+                CREATE TABLE user_channels (
+                    id INTEGER PRIMARY KEY,
+                    user_id BIGINT NOT NULL
+                )
+            """)
+            await conn.execute("""
+                CREATE TABLE posts (
+                    id INTEGER PRIMARY KEY,
+                    channel_db_id INTEGER NOT NULL,
+                    text TEXT,
+                    media_type TEXT,
+                    media_file_id TEXT,
+                    published INTEGER NOT NULL DEFAULT 0,
+                    fail_count INTEGER DEFAULT 0,
+                    published_at TIMESTAMP
+                )
+            """)
+        self.db = _PostgresPostsDB(self.pool)
+
+    async def asyncTearDown(self):
+        pool = getattr(self, "pool", None)
+        if pool:
+            await pool.close()
+        if getattr(self, "schema", None):
+            admin = await asyncpg.connect(_DSN)
+            try:
+                await admin.execute(f'DROP SCHEMA IF EXISTS "{self.schema}" CASCADE')
+            finally:
+                await admin.close()
+
+    async def _seed_channel(self, posts):
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "INSERT INTO users (user_id, auto_recycle) VALUES (1, 1)"
+            )
+            await conn.execute(
+                "INSERT INTO user_channels (id, user_id) VALUES (44, 1)"
+            )
+            for post_id, fail_count in posts:
+                await conn.execute(
+                    """INSERT INTO posts
+                       (id, channel_db_id, text, published, fail_count, published_at)
+                       VALUES ($1, 44, $2, 1, $3, NOW())""",
+                    post_id, f"post-{post_id}", fail_count,
+                )
+
+    async def test_recycle_keeps_posts_at_failure_limit_excluded(self):
+        await self._seed_channel([(1, 3), (2, 1)])
+
+        with patch.object(database, "CACHE_AVAILABLE", False):
+            post, was_recycled = await self.db.get_next_post(44)
+
+        self.assertIsNotNone(post)
+        self.assertEqual(post["id"], 2)
+        self.assertTrue(was_recycled)
+
+        async with self.pool.acquire() as conn:
+            failed = await conn.fetchrow(
+                "SELECT published, fail_count FROM posts WHERE id = 1"
+            )
+            eligible = await conn.fetchrow(
+                "SELECT published, fail_count FROM posts WHERE id = 2"
+            )
+        self.assertEqual(tuple(failed), (1, 3))
+        self.assertEqual(tuple(eligible), (0, 0))
+
+    async def test_recycle_returns_none_when_all_posts_reached_failure_limit(self):
+        await self._seed_channel([(1, 3), (2, 4)])
+
+        with patch.object(database, "CACHE_AVAILABLE", False):
+            result = await self.db.get_next_post(44)
+
+        self.assertEqual(result, (None, False))
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT id, published, fail_count FROM posts ORDER BY id"
+            )
+        self.assertEqual(
+            [tuple(row) for row in rows],
+            [(1, 1, 3), (2, 1, 4)],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

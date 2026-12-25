@@ -285,6 +285,18 @@ class ChannelsPostsMixin:
                 f"_invalidate_post_cache({post_id}): "
                 f"{type(e).__name__}: {e}"
             )
+            # A failed channel lookup must not leave a stale next-post
+            # cache entry eligible for publication. Fall back to clearing
+            # all post caches when targeted invalidation cannot be trusted.
+            try:
+                await posts_cache.invalidate()
+            except Exception as invalidate_error:
+                logger.warning(
+                    "_invalidate_post_cache(%s): global fallback failed: "
+                    "%s: %s",
+                    post_id, type(invalidate_error).__name__,
+                    invalidate_error,
+                )
 
     # ═════════════════════════════════════════════════════════════════
     #                    🎬 دوال القنوات
@@ -1713,7 +1725,8 @@ class ChannelsPostsMixin:
             await self.execute(
                 "UPDATE posts SET published = 0, "
                 "published_at = NULL, fail_count = 0 "
-                "WHERE channel_db_id = ? AND published = 1",
+                "WHERE channel_db_id = ? AND published = 1 "
+                "AND (fail_count IS NULL OR fail_count < 3)",
                 (channel_db_id,),
             )
 
@@ -1728,6 +1741,7 @@ class ChannelsPostsMixin:
                           p.media_file_id, p.fail_count
                    FROM posts p
                    WHERE p.channel_db_id = ? AND p.published = 0
+                     AND (p.fail_count IS NULL OR p.fail_count < 3)
                    ORDER BY p.id ASC LIMIT 1""",
                 (channel_db_id,),
             )
