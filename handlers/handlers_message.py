@@ -3482,17 +3482,39 @@ async def _send_translation_reply(
         pass
 
 
+async def _get_mute_expiry_snapshot(bot, chat_id, user_id):
+    """Return the known pre-request mute expiry, 0 if not muted, or None if unknown."""
+    get_member = getattr(bot, "get_chat_member", None)
+    if not callable(get_member):
+        return None
+    member = await get_member(chat_id=chat_id, user_id=user_id)
+    status = str(getattr(member, "status", "")).lower()
+    if status == "restricted":
+        if getattr(member, "is_member", None) is not True:
+            return None
+        if getattr(member, "can_send_messages", None) is not False:
+            return 0.0
+        until_date = getattr(member, "until_date", None)
+        to_timestamp = getattr(until_date, "timestamp", None)
+        if not callable(to_timestamp):
+            return None
+        try:
+            return float(to_timestamp())
+        except (TypeError, ValueError, OverflowError, OSError):
+            return None
+    if status in {"member", "administrator", "creator"}:
+        return 0.0
+    return None
+
+
 async def _verify_ambiguous_mute_outcome(
     bot, chat_id, user_id, duration_seconds, requested_at=None,
+    baseline_expiry=None,
 ) -> bool:
-    """Read-only verification for a mute whose Telegram response was lost.
-
-    A claim is considered confirmed only when Telegram currently reports the
-    member as restricted, message sending is disabled, and the restriction's
-    expiry covers the requested duration. This never retries the penalty.
-    """
+    """Confirm only a newly-applied mute; never retries the penalty."""
     try:
         duration = float(duration_seconds)
+        baseline = float(baseline_expiry)
     except (TypeError, ValueError, OverflowError):
         return False
     if duration <= 0:
@@ -3505,7 +3527,6 @@ async def _verify_ambiguous_mute_outcome(
     member = await get_member(chat_id=chat_id, user_id=user_id)
     if str(getattr(member, "status", "")).lower() != "restricted":
         return False
-    # A restricted non-member has left the chat; that is not proof of a mute.
     if getattr(member, "is_member", None) is not True:
         return False
     if getattr(member, "can_send_messages", None) is not False:
@@ -3520,8 +3541,6 @@ async def _verify_ambiguous_mute_outcome(
     except (TypeError, ValueError, OverflowError, OSError):
         return False
 
-    # Telegram may round the restriction timestamp. Keep the tolerance small
-    # and bounded; an earlier expiry is not proof that this mute was applied.
     try:
         request_started_at = (
             float(requested_at) if requested_at is not None else time.time()
@@ -3529,7 +3548,12 @@ async def _verify_ambiguous_mute_outcome(
     except (TypeError, ValueError, OverflowError):
         return False
     tolerance = min(30.0, max(5.0, duration * 0.01))
-    return expires_at >= request_started_at + duration - tolerance
+    # The expiry must both cover this request's duration and be later than
+    # the pre-request expiry. An already-active mute is not evidence.
+    return (
+        expires_at >= request_started_at + duration - tolerance
+        and expires_at > baseline + 1.0
+    )
 
 
 async def apply_violation_penalty(
@@ -5708,13 +5732,28 @@ class MessageHandlers:
                         chat_id, user_id, violation_type,
                         violation_count, violation_generation)
                     return
+                _mute_baseline_expiry = None
+                if str(penalty_type).strip().lower() == "mute":
+                    try:
+                        _mute_baseline_expiry = await _get_mute_expiry_snapshot(
+                            context.bot, chat_id, user_id)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as _baseline_error:
+                        logger.warning(
+                            "MODERATION-PENALTY-BASELINE-FAILED "
+                            "| chat=%s user=%s violation=%s error=%s",
+                            chat_id, user_id, violation_type, _baseline_error)
+
                 async def _reconcile_ambiguous_mute() -> bool:
-                    if str(penalty_type).strip().lower() != "mute":
+                    if (str(penalty_type).strip().lower() != "mute"
+                            or _mute_baseline_expiry is None):
                         return False
                     try:
                         confirmed = await _verify_ambiguous_mute_outcome(
                             context.bot, chat_id, user_id, duration_seconds,
-                            requested_at=_penalty_requested_at)
+                            requested_at=_penalty_requested_at,
+                            baseline_expiry=_mute_baseline_expiry)
                     except asyncio.CancelledError:
                         raise
                     except Exception as _verify_error:
