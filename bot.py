@@ -3760,6 +3760,12 @@ async def main():
                     timeout=10.0
                 )
             )
+        except asyncio.CancelledError:
+            logger.warning(
+                "Webhook inbox worker stop was cancelled; retaining worker "
+                "and DB resources"
+            )
+            _webhook_worker_stopped = False
         except Exception:
             logger.exception("Webhook inbox worker shutdown failed")
             _webhook_worker_stopped = False
