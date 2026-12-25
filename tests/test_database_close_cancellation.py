@@ -55,7 +55,14 @@ class DatabaseCloseCancellationTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.Event().wait()
             except asyncio.CancelledError:
                 cancel_seen.set()
-                await release.wait()
+                while not release.is_set():
+                    try:
+                        await release.wait()
+                    except asyncio.CancelledError:
+                        # Keep cancellation cleanup running while the parent
+                        # gather itself is being cancelled.
+                        continue
+                raise
 
         cleanup_task = asyncio.create_task(slow_cleanup())
         pool = _FakePool()
@@ -65,6 +72,9 @@ class DatabaseCloseCancellationTests(unittest.IsolatedAsyncioTestCase):
             close_task = asyncio.create_task(db.close())
             await asyncio.wait_for(cancel_seen.wait(), timeout=1.0)
             close_task.cancel()
+            await asyncio.sleep(0)
+            self.assertFalse(close_task.done())
+            release.set()
             with self.assertRaises(asyncio.CancelledError):
                 await close_task
 
