@@ -3588,19 +3588,23 @@ class Database(
                 if USE_POSTGRES and self._pool:
                     try:
                         await self._pool.close()
+                    except asyncio.CancelledError:
+                        raise
                     except Exception as e:
                         logger.warning(f"⚠️ إغلاق PG pool: {e}")
                         cleanup_error = cleanup_error or e
-                    finally:
+                    else:
                         self._pool = None
                 elif USE_MYSQL and self._pool:
                     try:
                         self._pool.close()
                         await self._pool.wait_closed()
+                    except asyncio.CancelledError:
+                        raise
                     except Exception as e:
                         logger.warning(f"⚠️ إغلاق MySQL pool: {e}")
                         cleanup_error = cleanup_error or e
-                    finally:
+                    else:
                         self._pool = None
                 else:
                     if self._sqlite_queue is not None:
@@ -3656,12 +3660,17 @@ class Database(
                 self._secondary_index_task = None
                 self._cache_cleanup_task = None
                 self._idle_tx_audit_task = None
-                self._closed = True
+                if cleanup_error is None:
+                    self._closed = True
+            except asyncio.CancelledError:
+                # Keep the DB unavailable until a later close() completes.
+                # Never swallow cancellation or let initialize() replace a live pool.
+                raise
             except BaseException as be:
                 cleanup_error = be
             finally:
                 self._initialized = False
-                self._closing = False
+                self._closing = not self._closed
             if cleanup_error is not None:
                 if raise_on_error:
                     raise cleanup_error
@@ -3673,11 +3682,14 @@ class Database(
         try:
             logger.info("🔄 إعادة الاتصال...")
             try:
-                await self.close()
+                await self.close(raise_on_error=True)
+            except asyncio.CancelledError:
+                raise
             except Exception as e:
-                logger.warning(f"⚠️ close في reconnect: {e}")
-            self._closed = False
-            self._closing = False
+                logger.error(
+                    "❌ reconnect aborted: DB close did not complete: %s", e
+                )
+                return False
             await self.initialize()
             try:
                 async with self.connection() as conn:
