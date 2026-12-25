@@ -1160,7 +1160,9 @@ async def _audit_collect_files(root: Path) -> List[Path]:
         logger.warning(
             "AUDIT-COLLECT-TIMEOUT; executor work remains tracked until done"
         )
-        return []
+        raise _AuditBusyError(
+            "file collection timed out; its executor task is still running"
+        )
     except asyncio.CancelledError:
         raise
     except Exception as exc:
@@ -3378,6 +3380,22 @@ async def cmd_audit(update: Update,
             await _safe_send_long(
                 context.bot, chat_id, summary, reply_markup=kb)
 
+    except _AuditBusyError:
+        busy_text = (
+            "⏳ يوجد فحص سابق ما زال يعمل داخل عامل الفحص. "
+            "لن يبدأ فحص جديد حتى ينتهي العامل الحالي."
+        )
+        if waiting_msg is not None:
+            try:
+                await waiting_msg.delete()
+            except Exception:
+                pass
+        if query:
+            await _safe_edit(
+                query, busy_text, _back_keyboard("admin_analytics"))
+        elif chat_id is not None:
+            await safe_send(context.bot, chat_id, busy_text)
+        return
     except Exception as e:
         logger.error("cmd_audit: %s", e, exc_info=True)
         try:
@@ -3621,6 +3639,17 @@ async def cmd_audit_critical(update: Update,
             await _safe_send_long(
                 context.bot, chat_id, text, reply_markup=kb)
 
+    except _AuditBusyError:
+        busy_text = (
+            "⏳ يوجد فحص سابق ما زال يعمل داخل عامل الفحص. "
+            "لن يبدأ فحص جديد حتى ينتهي العامل الحالي."
+        )
+        if query:
+            await _safe_edit(
+                query, busy_text, _back_keyboard("admin_analytics"))
+        elif chat_id is not None:
+            await safe_send(context.bot, chat_id, busy_text)
+        return
     except Exception as e:
         logger.error("cmd_audit_critical: %s", e, exc_info=True)
         err_text = (
