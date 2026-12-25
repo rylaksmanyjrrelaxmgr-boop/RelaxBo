@@ -630,9 +630,10 @@ _PID_FILE_PATH = "/tmp/.bot.pid"
 _KILL_TIMEOUT_SEC = 5.0
 _TELEGRAM_RELEASE_TIMEOUT_SEC = 15.0
 
-_FALLBACK_HOSTNAME = (
-    os.getenv("FALLBACK_HOSTNAME", "") or "relaxbo-78m4.onrender.com"
-).strip()
+# Never point a new deployment at a retired service hostname.
+# Provider hostnames are resolved first by _resolve_hostname(); this value is
+# only an explicit operator-configured fallback.
+_FALLBACK_HOSTNAME = (os.getenv("FALLBACK_HOSTNAME") or "").strip()
 
 logger.info("🔧 v5.7.25 init: _FALLBACK_HOSTNAME=%r", _FALLBACK_HOSTNAME)
 logger.info("🔧 v5.7.25 init: RENDER_EXTERNAL_HOSTNAME=%r",
