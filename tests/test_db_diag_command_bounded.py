@@ -55,6 +55,16 @@ def _namespace(timeout=0.1):
 
 
 class DBCommandBoundedDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
+    async def _wait_until_idle(self):
+        deadline = asyncio.get_running_loop().time() + 1.0
+        while (
+            diagnostic_runner._ACTIVE_DIAGNOSTIC_TASK is not None
+            or diagnostic_runner._DIAGNOSTIC_LOCK.locked()
+        ):
+            if asyncio.get_running_loop().time() >= deadline:
+                self.fail("shared diagnostic runner did not become idle")
+            await asyncio.sleep(0.005)
+
     async def asyncSetUp(self):
         self.lock_patch = patch.object(
             diagnostic_runner, "_DIAGNOSTIC_LOCK", asyncio.Lock()
@@ -90,6 +100,7 @@ class DBCommandBoundedDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
             include_probes=False
         )
         namespace["_send_long_report"].assert_awaited_once()
+        await self._wait_until_idle()
         self.assertFalse(diagnostic_runner._DIAGNOSTIC_LOCK.locked())
 
     async def test_timeout_returns_without_running_fallback(self):
@@ -112,7 +123,7 @@ class DBCommandBoundedDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         namespace["_safe_send_message"].assert_awaited_once()
         message = namespace["_safe_send_message"].await_args.args[2]
         self.assertIn("انتهت مهلة التشخيص", message)
-        await asyncio.sleep(0)
+        await self._wait_until_idle()
         self.assertFalse(diagnostic_runner._DIAGNOSTIC_LOCK.locked())
 
     async def test_db_diag_is_rejected_while_any_diagnostic_holds_shared_lock(self):
