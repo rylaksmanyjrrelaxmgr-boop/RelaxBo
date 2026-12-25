@@ -280,18 +280,18 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
         apply.assert_not_awaited()
         self.assertEqual(spawned, [])
 
-    async def test_late_threshold_during_claim_triggers_next_penalty_cycle(self):
+    async def test_completion_schedules_late_threshold_without_polling(self):
         spawned = []
 
         def capture_task(coro, label=None):
             spawned.append(coro)
             return None
 
-        # Six strikes were recorded while cycle 0 was claimed. Once its
-        # completion consumes the first three, the remaining three form
-        # cycle 3 and must be claimed without waiting for a seventh strike.
-        snapshots = AsyncMock(side_effect=[(6, 6, 0), (3, 6, 0)])
-        claim = AsyncMock(side_effect=[False, True])
+        # Six strikes are present when cycle 0 is claimed. Completing that
+        # cycle consumes three and must schedule cycle 3 immediately, without
+        # polling from the message handler or waiting for another strike.
+        snapshots = AsyncMock(side_effect=[(3, 6, 0), (0, 6, 3)])
+        claim = AsyncMock(return_value=True)
         apply = AsyncMock(return_value=(True, "muted"))
         complete = AsyncMock(return_value=True)
         context = _FakeContext()
@@ -334,16 +334,24 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 _FakeUpdate(), context, -100123, 77,
                 "banned_word", {"violation_strikes": 3},
             )
-            self.assertEqual(len(spawned), 1)
-            await asyncio.gather(*spawned)
+            # Follow-up completion tasks may enqueue another task. Drain the
+            # dynamically growing list to verify both cycles end to end.
+            task_index = 0
+            while task_index < len(spawned):
+                await spawned[task_index]
+                task_index += 1
 
         self.assertEqual(claim.await_count, 2)
+        self.assertEqual(claim.await_args_list[0].kwargs["expected_count"], 6)
+        self.assertEqual(claim.await_args_list[0].kwargs["expected_generation"], 6)
         self.assertEqual(claim.await_args_list[1].kwargs["expected_count"], 3)
         self.assertEqual(claim.await_args_list[1].kwargs["expected_generation"], 6)
         self.assertEqual(claim.await_args_list[1].kwargs["threshold"], 3)
-        apply.assert_awaited_once()
-        complete.assert_awaited_once_with(
-            77, -100123, expected_cycle_id=3, threshold=3
+        self.assertEqual(apply.await_count, 2)
+        self.assertEqual(complete.await_count, 2)
+        self.assertEqual(
+            [call.kwargs["expected_cycle_id"] for call in complete.await_args_list],
+            [0, 3],
         )
 
     async def test_concurrent_handlers_apply_only_one_penalty_per_cycle(self):
