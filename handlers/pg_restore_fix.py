@@ -454,8 +454,8 @@ def _dedupe_rows(rows, colnames, spec_list, table_name="<unknown>"):
 
 
 def _dedupe_plain_sql_file(src: Path, dst: Path) -> int:
-    """🆕 v9.7.34-DEDUP: يمر على ملف pg_dump نصي وينظف COPY blocks
-    للجداول ذات مفاتيح (نُبقي الصف الأخير لكل مفتاح).
+    """🆕 v9.7.34-DEDUP: ينظف COPY blocks للجداول ذات المفاتيح الفريدة.
+    يحذف النسخ المتطابقة فقط، ويرفض السجلات المتعارضة لحماية البيانات.
     الخطوط الأخرى تُمرَّر كما هي. يعيد عدد الصفوف المحذوفة."""
     specs = _key_specs()
     removed_total = 0
