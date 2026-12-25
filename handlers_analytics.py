@@ -102,6 +102,15 @@ async def _run_bounded_analytics_diagnostic(name, coro_factory):
 
     def _finished(done):
         global _ANALYTICS_DIAG_ACTIVE_TASK
+        try:
+            error = done.exception()
+            if error is not None:
+                logger.warning(
+                    "ANALYTICS-DIAGNOSTIC-BACKGROUND-ERROR name=%s: %s",
+                    name, error, exc_info=True,
+                )
+        except asyncio.CancelledError:
+            pass
         if _ANALYTICS_DIAG_ACTIVE_TASK is done:
             _ANALYTICS_DIAG_ACTIVE_TASK = None
             if _ANALYTICS_DIAG_LOCK.locked():
