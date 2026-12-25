@@ -3873,7 +3873,6 @@ class CommandHandlers:
             )
 
     @staticmethod
-    @staticmethod
     async def db_diag(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         user_id = update.effective_user.id
         if not CONFIG.is_developer(user_id):
