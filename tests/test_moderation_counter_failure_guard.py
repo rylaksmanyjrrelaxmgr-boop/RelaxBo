@@ -3,6 +3,8 @@ import asyncio
 import sys
 import types
 import unittest
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -507,6 +509,282 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
             77, -100123, expected_cycle_id=0, threshold=3
         )
         log_exception.assert_not_called()
+
+
+    async def test_mute_verification_uses_request_time_after_slow_response(self):
+        requested_at = 1000.0
+        member = SimpleNamespace(
+            status="restricted",
+            is_member=True,
+            can_send_messages=False,
+            # The mute expiry is 5 seconds before request_started_at+600.
+            # It is no longer 600 seconds ahead when the timeout is checked.
+            until_date=datetime.fromtimestamp(1595.0, timezone.utc),
+        )
+        bot = SimpleNamespace(
+            get_chat_member=AsyncMock(return_value=member)
+        )
+
+        confirmed = await _message_module._verify_ambiguous_mute_outcome(
+            bot, -100123, 77, 600, requested_at=requested_at,
+            baseline_expiry=0.0,
+        )
+
+        self.assertTrue(confirmed)
+        bot.get_chat_member.assert_awaited_once_with(
+            chat_id=-100123, user_id=77
+        )
+
+    async def test_ambiguous_mute_is_reconciled_when_telegram_confirms_restriction(self):
+        spawned = []
+
+        def capture_task(coro, label=None):
+            spawned.append(coro)
+            return None
+
+        member = SimpleNamespace(
+            status="restricted",
+            is_member=True,
+            can_send_messages=False,
+            until_date=datetime.now(timezone.utc) + timedelta(minutes=20),
+        )
+        baseline = SimpleNamespace(status="member", is_member=True)
+        get_member = AsyncMock(side_effect=[baseline, member])
+        context = _FakeContext()
+        context.bot = SimpleNamespace(id=900, get_chat_member=get_member)
+        complete = AsyncMock(return_value=True)
+
+        with (
+            patch.object(_message_module, "_ensure_lang",
+                         new=AsyncMock(return_value="ar")),
+            patch.object(_message_module, "_check_bot_can_delete",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "_safe_delete_message",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "FEATURE_LOG_DELETIONS", False),
+            patch.object(database.DB, "increment_violation_count",
+                         new=AsyncMock(return_value=(3, 3))),
+            patch.object(database.DB, "claim_violation_penalty",
+                         new=AsyncMock(return_value=True)),
+            patch.object(database.DB, "complete_violation_penalty",
+                         new=complete),
+            patch.object(MessageHandlers, "_resolve_penalty",
+                         new=AsyncMock(return_value=("mute", 600))),
+            patch.object(MessageHandlers, "_send_user_warning",
+                         new=AsyncMock()),
+            patch.object(_message_module, "apply_violation_penalty",
+                         new=AsyncMock(side_effect=RuntimeError(
+                             "response timed out after request"))),
+            patch.object(_message_module, "_trans",
+                         new=AsyncMock(return_value="{msg}")),
+            patch.object(_message_module, "safe_send",
+                         new=AsyncMock(return_value=None)),
+            patch.object(_message_module, "_spawn_tracked_task",
+                         side_effect=capture_task),
+            patch.object(_message_module.logger, "warning") as log_warning,
+        ):
+            await MessageHandlers._delete_and_warn(
+                _FakeUpdate(), context, -100123, 77,
+                "banned_word", {"violation_strikes": 3},
+            )
+            self.assertEqual(len(spawned), 1)
+            await asyncio.gather(*spawned)
+
+        self.assertEqual(get_member.await_count, 2)
+        self.assertEqual(
+            get_member.await_args_list[0].kwargs,
+            {"chat_id": -100123, "user_id": 77},
+        )
+        self.assertEqual(
+            get_member.await_args_list[1].kwargs,
+            {"chat_id": -100123, "user_id": 77},
+        )
+        complete.assert_awaited_once_with(
+            77, -100123, expected_cycle_id=0, threshold=3
+        )
+        self.assertTrue(any(
+            "MODERATION-PENALTY-OUTCOME-RECONCILED" in call.args[0]
+            for call in log_warning.call_args_list
+        ))
+
+    async def test_ambiguous_mute_without_matching_telegram_state_keeps_claim(self):
+        member = SimpleNamespace(
+            status="restricted",
+            is_member=False,
+            can_send_messages=False,
+            until_date=datetime.now(timezone.utc) + timedelta(minutes=20),
+        )
+        baseline = SimpleNamespace(status="member", is_member=True)
+        get_member = AsyncMock(side_effect=[baseline, member])
+        context = _FakeContext()
+        context.bot = SimpleNamespace(id=900, get_chat_member=get_member)
+        complete = AsyncMock(return_value=True)
+
+        with (
+            patch.object(_message_module, "_ensure_lang",
+                         new=AsyncMock(return_value="ar")),
+            patch.object(_message_module, "_check_bot_can_delete",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "_safe_delete_message",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "FEATURE_LOG_DELETIONS", False),
+            patch.object(database.DB, "increment_violation_count",
+                         new=AsyncMock(return_value=(3, 3))),
+            patch.object(database.DB, "claim_violation_penalty",
+                         new=AsyncMock(return_value=True)),
+            patch.object(database.DB, "complete_violation_penalty",
+                         new=complete),
+            patch.object(MessageHandlers, "_resolve_penalty",
+                         new=AsyncMock(return_value=("mute", 600))),
+            patch.object(MessageHandlers, "_send_user_warning",
+                         new=AsyncMock()),
+            patch.object(_message_module, "apply_violation_penalty",
+                         new=AsyncMock(side_effect=RuntimeError(
+                             "response timed out after request"))),
+            patch.object(_message_module, "_spawn_tracked_task") as spawn,
+            patch.object(_message_module.logger, "exception") as log_exception,
+        ):
+            await MessageHandlers._delete_and_warn(
+                _FakeUpdate(), context, -100123, 77,
+                "banned_word", {"violation_strikes": 3},
+            )
+
+        self.assertEqual(get_member.await_count, 2)
+        complete.assert_not_awaited()
+        spawn.assert_not_called()
+        self.assertTrue(any(
+            "MODERATION-PENALTY-OUTCOME-UNCERTAIN" in call.args[0]
+            for call in log_exception.call_args_list
+        ))
+
+    async def test_preexisting_mute_is_not_mistaken_for_new_penalty(self):
+        existing_expiry = datetime.now(timezone.utc) + timedelta(minutes=30)
+        member_before = SimpleNamespace(
+            status="restricted", is_member=True, can_send_messages=False,
+            until_date=existing_expiry,
+        )
+        member_after = SimpleNamespace(
+            status="restricted", is_member=True, can_send_messages=False,
+            until_date=existing_expiry,
+        )
+        get_member = AsyncMock(side_effect=[member_before, member_after])
+        context = _FakeContext()
+        context.bot = SimpleNamespace(id=900, get_chat_member=get_member)
+        complete = AsyncMock(return_value=True)
+
+        with (
+            patch.object(_message_module, "_ensure_lang",
+                         new=AsyncMock(return_value="ar")),
+            patch.object(_message_module, "_check_bot_can_delete",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "_safe_delete_message",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "FEATURE_LOG_DELETIONS", False),
+            patch.object(database.DB, "increment_violation_count",
+                         new=AsyncMock(return_value=(3, 3))),
+            patch.object(database.DB, "claim_violation_penalty",
+                         new=AsyncMock(return_value=True)),
+            patch.object(database.DB, "complete_violation_penalty",
+                         new=complete),
+            patch.object(MessageHandlers, "_resolve_penalty",
+                         new=AsyncMock(return_value=("mute", 600))),
+            patch.object(MessageHandlers, "_send_user_warning",
+                         new=AsyncMock()),
+            patch.object(_message_module, "apply_violation_penalty",
+                         new=AsyncMock(side_effect=RuntimeError(
+                             "response timed out after request"))),
+            patch.object(_message_module, "_spawn_tracked_task") as spawn,
+            patch.object(_message_module.logger, "exception"),
+        ):
+            await MessageHandlers._delete_and_warn(
+                _FakeUpdate(), context, -100123, 77,
+                "banned_word", {"violation_strikes": 3},
+            )
+
+        self.assertEqual(get_member.await_count, 2)
+        complete.assert_not_awaited()
+        spawn.assert_not_called()
+
+
+    async def test_ambiguous_non_mute_penalty_is_never_reconciled_as_mute(self):
+        get_member = AsyncMock()
+        context = _FakeContext()
+        context.bot = SimpleNamespace(id=900, get_chat_member=get_member)
+        complete = AsyncMock(return_value=True)
+
+        with (
+            patch.object(_message_module, "_ensure_lang",
+                         new=AsyncMock(return_value="ar")),
+            patch.object(_message_module, "_check_bot_can_delete",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "_safe_delete_message",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "FEATURE_LOG_DELETIONS", False),
+            patch.object(database.DB, "increment_violation_count",
+                         new=AsyncMock(return_value=(3, 3))),
+            patch.object(database.DB, "claim_violation_penalty",
+                         new=AsyncMock(return_value=True)),
+            patch.object(database.DB, "complete_violation_penalty",
+                         new=complete),
+            patch.object(MessageHandlers, "_resolve_penalty",
+                         new=AsyncMock(return_value=("ban", 0))),
+            patch.object(MessageHandlers, "_send_user_warning",
+                         new=AsyncMock()),
+            patch.object(_message_module, "apply_violation_penalty",
+                         new=AsyncMock(side_effect=RuntimeError(
+                             "response timed out after request"))),
+            patch.object(_message_module, "_spawn_tracked_task") as spawn,
+            patch.object(_message_module.logger, "exception"),
+        ):
+            await MessageHandlers._delete_and_warn(
+                _FakeUpdate(), context, -100123, 77,
+                "banned_word", {"violation_strikes": 3},
+            )
+
+        get_member.assert_not_awaited()
+        complete.assert_not_awaited()
+        spawn.assert_not_called()
+
+
+    async def test_cancelled_mute_baseline_releases_claim_before_penalty_request(self):
+        get_member = AsyncMock(side_effect=asyncio.CancelledError())
+        context = _FakeContext()
+        context.bot = SimpleNamespace(id=900, get_chat_member=get_member)
+        release = AsyncMock(return_value=True)
+        apply = AsyncMock(return_value=(True, "muted"))
+
+        with (
+            patch.object(_message_module, "_ensure_lang",
+                         new=AsyncMock(return_value="ar")),
+            patch.object(_message_module, "_check_bot_can_delete",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "_safe_delete_message",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "FEATURE_LOG_DELETIONS", False),
+            patch.object(database.DB, "increment_violation_count",
+                         new=AsyncMock(return_value=(3, 3))),
+            patch.object(database.DB, "claim_violation_penalty",
+                         new=AsyncMock(return_value=True)),
+            patch.object(database.DB, "release_violation_penalty",
+                         new=release),
+            patch.object(MessageHandlers, "_resolve_penalty",
+                         new=AsyncMock(return_value=("mute", 600))),
+            patch.object(MessageHandlers, "_send_user_warning",
+                         new=AsyncMock()),
+            patch.object(_message_module, "apply_violation_penalty",
+                         new=apply),
+        ):
+            with self.assertRaises(asyncio.CancelledError):
+                await MessageHandlers._delete_and_warn(
+                    _FakeUpdate(), context, -100123, 77,
+                    "banned_word", {"violation_strikes": 3},
+                )
+
+        get_member.assert_awaited_once_with(chat_id=-100123, user_id=77)
+        release.assert_awaited_once_with(
+            77, -100123, expected_cycle_id=0
+        )
+        apply.assert_not_awaited()
 
 
 if __name__ == "__main__":

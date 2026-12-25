@@ -3482,6 +3482,80 @@ async def _send_translation_reply(
         pass
 
 
+async def _get_mute_expiry_snapshot(bot, chat_id, user_id):
+    """Return the known pre-request mute expiry, 0 if not muted, or None if unknown."""
+    get_member = getattr(bot, "get_chat_member", None)
+    if not callable(get_member):
+        return None
+    member = await get_member(chat_id=chat_id, user_id=user_id)
+    status = str(getattr(member, "status", "")).lower()
+    if status == "restricted":
+        if getattr(member, "is_member", None) is not True:
+            return None
+        if getattr(member, "can_send_messages", None) is not False:
+            return 0.0
+        until_date = getattr(member, "until_date", None)
+        to_timestamp = getattr(until_date, "timestamp", None)
+        if not callable(to_timestamp):
+            return None
+        try:
+            return float(to_timestamp())
+        except (TypeError, ValueError, OverflowError, OSError):
+            return None
+    if status in {"member", "administrator", "creator"}:
+        return 0.0
+    return None
+
+
+async def _verify_ambiguous_mute_outcome(
+    bot, chat_id, user_id, duration_seconds, requested_at=None,
+    baseline_expiry=None,
+) -> bool:
+    """Confirm only a newly-applied mute; never retries the penalty."""
+    try:
+        duration = float(duration_seconds)
+        baseline = float(baseline_expiry)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if duration <= 0:
+        return False
+
+    get_member = getattr(bot, "get_chat_member", None)
+    if not callable(get_member):
+        return False
+
+    member = await get_member(chat_id=chat_id, user_id=user_id)
+    if str(getattr(member, "status", "")).lower() != "restricted":
+        return False
+    if getattr(member, "is_member", None) is not True:
+        return False
+    if getattr(member, "can_send_messages", None) is not False:
+        return False
+
+    until_date = getattr(member, "until_date", None)
+    to_timestamp = getattr(until_date, "timestamp", None)
+    if not callable(to_timestamp):
+        return False
+    try:
+        expires_at = float(to_timestamp())
+    except (TypeError, ValueError, OverflowError, OSError):
+        return False
+
+    try:
+        request_started_at = (
+            float(requested_at) if requested_at is not None else time.time()
+        )
+    except (TypeError, ValueError, OverflowError):
+        return False
+    tolerance = min(30.0, max(5.0, duration * 0.01))
+    # The expiry must both cover this request's duration and be later than
+    # the pre-request expiry. An already-active mute is not evidence.
+    return (
+        expires_at >= request_started_at + duration - tolerance
+        and expires_at > baseline + 1.0
+    )
+
+
 async def apply_violation_penalty(
     update, context, chat_id, user_id,
     violation_type, penalty_type, duration_seconds, lang='ar',
@@ -5658,7 +5732,66 @@ class MessageHandlers:
                         chat_id, user_id, violation_type,
                         violation_count, violation_generation)
                     return
+                _mute_baseline_expiry = None
+                if str(penalty_type).strip().lower() == "mute":
+                    try:
+                        _mute_baseline_expiry = await _get_mute_expiry_snapshot(
+                            context.bot, chat_id, user_id)
+                    except asyncio.CancelledError:
+                        # The Telegram penalty request has not started yet.
+                        # Release this exact claim so a later handler can retry.
+                        try:
+                            _baseline_claim_released = (
+                                await DB.release_violation_penalty(
+                                    user_id, chat_id,
+                                    expected_cycle_id=(
+                                        violation_generation - violation_count)))
+                        except Exception:
+                            _baseline_claim_released = False
+                            logger.exception(
+                                "MODERATION-PENALTY-BASELINE-CANCEL-RELEASE-FAILED "
+                                "| chat=%s user=%s violation=%s cycle=%s",
+                                chat_id, user_id, violation_type,
+                                violation_generation - violation_count)
+                        logger.warning(
+                            "MODERATION-PENALTY-BASELINE-CANCELLED "
+                            "| chat=%s user=%s violation=%s claim_released=%s",
+                            chat_id, user_id, violation_type,
+                            int(bool(_baseline_claim_released)))
+                        raise
+                    except Exception as _baseline_error:
+                        logger.warning(
+                            "MODERATION-PENALTY-BASELINE-FAILED "
+                            "| chat=%s user=%s violation=%s error=%s",
+                            chat_id, user_id, violation_type, _baseline_error)
+
+                async def _reconcile_ambiguous_mute() -> bool:
+                    if (str(penalty_type).strip().lower() != "mute"
+                            or _mute_baseline_expiry is None):
+                        return False
+                    try:
+                        confirmed = await _verify_ambiguous_mute_outcome(
+                            context.bot, chat_id, user_id, duration_seconds,
+                            requested_at=_penalty_requested_at,
+                            baseline_expiry=_mute_baseline_expiry)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as _verify_error:
+                        logger.warning(
+                            "MODERATION-PENALTY-VERIFY-FAILED "
+                            "| chat=%s user=%s violation=%s error=%s",
+                            chat_id, user_id, violation_type, _verify_error)
+                        return False
+                    if confirmed:
+                        logger.warning(
+                            "MODERATION-PENALTY-OUTCOME-RECONCILED "
+                            "| chat=%s user=%s violation=%s penalty=mute "
+                            "duration=%s source=get_chat_member",
+                            chat_id, user_id, violation_type, duration_seconds)
+                    return bool(confirmed)
+
                 _stage_started = time.monotonic()
+                _penalty_requested_at = time.time()
                 try:
                     _success, _msg = await apply_violation_penalty(
                         update, context, chat_id, user_id,
@@ -5690,24 +5823,32 @@ class MessageHandlers:
                                 "| chat=%s user=%s violation=%s",
                                 chat_id, user_id, violation_type)
                         return
-                    # Transport failures and other ambiguous outcomes retain
-                    # the claim to avoid repeating a possibly-applied action.
-                    logger.exception(
-                        "MODERATION-PENALTY-OUTCOME-UNCERTAIN "
-                        "| chat=%s user=%s violation=%s claim_retained=1",
-                        chat_id, user_id, violation_type)
-                    return
+                    # Only a read-only status check may reconcile an ambiguous
+                    # mute. Other penalty types remain claimed and untouched.
+                    if await _reconcile_ambiguous_mute():
+                        _success = True
+                        _msg = "تم التحقق من تطبيق الكتم بعد استجابة غير مؤكدة"
+                    else:
+                        logger.exception(
+                            "MODERATION-PENALTY-OUTCOME-UNCERTAIN "
+                            "| chat=%s user=%s violation=%s claim_retained=1",
+                            chat_id, user_id, violation_type)
+                        return
                 _log_moderation_stage(
                     "apply_penalty", _stage_started,
                     chat_id, violation_type)
                 if not _success:
-                    # A false result without a definitive rejection is
-                    # ambiguous; never release the claim automatically.
-                    logger.warning(
-                        "MODERATION-PENALTY-OUTCOME-UNCERTAIN "
-                        "| chat=%s user=%s violation=%s result=%r claim_retained=1",
-                        chat_id, user_id, violation_type, _msg)
-                    return
+                    # A false result is ambiguous. Verify mute state without
+                    # issuing another Telegram penalty request.
+                    if await _reconcile_ambiguous_mute():
+                        _success = True
+                        _msg = "تم التحقق من تطبيق الكتم بعد استجابة غير مؤكدة"
+                    else:
+                        logger.warning(
+                            "MODERATION-PENALTY-OUTCOME-UNCERTAIN "
+                            "| chat=%s user=%s violation=%s result=%r claim_retained=1",
+                            chat_id, user_id, violation_type, _msg)
+                        return
                 logger.info(
                     "MODERATION-PENALTY-APPLIED "
                     "| chat=%s user=%s violation=%s penalty=%s "
