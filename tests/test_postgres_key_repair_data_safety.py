@@ -147,12 +147,13 @@ class RestoreDedupSafetyTests(unittest.TestCase):
     def test_conflicting_duplicate_rows_are_not_silently_discarded(self):
         with self.assertRaisesRegex(
             pg_restore_fix._RestoreConflictError,
-            "refusing to discard data",
+            "conflicting rows in table users",
         ):
             pg_restore_fix._dedupe_rows(
                 [["1", "same", "Alice"], ["2", "same", "Bob"]],
                 ["user_id", "referral_code", "name"],
                 [["referral_code"]],
+                table_name="users",
             )
 
     def test_null_primary_key_aborts_restore_dedup(self):
