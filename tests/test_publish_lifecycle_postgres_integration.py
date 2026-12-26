@@ -114,7 +114,7 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     interval_minutes INTEGER DEFAULT 12,
                     interval_hours INTEGER DEFAULT 0,
                     interval_days INTEGER DEFAULT 0,
-                    next_publish_date TIMESTAMPTZ
+                    next_publish_date TIMESTAMP
                 )
             """)
             await conn.execute("""
@@ -152,7 +152,7 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
             )
             await conn.execute(
                 "INSERT INTO schedule (channel_db_id, next_publish_date) "
-                "VALUES (44, NOW() - INTERVAL '1 minute')"
+                "VALUES (44, (NOW() AT TIME ZONE 'UTC') - INTERVAL '1 minute')"
             )
             for post_id, fail_count in posts:
                 await conn.execute(
