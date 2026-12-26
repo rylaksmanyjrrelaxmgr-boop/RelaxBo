@@ -1757,7 +1757,7 @@ class CallbackHandlers:
                     # the publisher's conditional claim affects zero rows.
                     await DB.execute(
                         "DELETE FROM posts WHERE channel_db_id=? "
-                        "AND published <> 2",
+                        "AND COALESCE(published, 0) <> 2",
                         (active,))
                     active_claims = await DB.fetchval(
                         "SELECT COUNT(*) FROM posts "
