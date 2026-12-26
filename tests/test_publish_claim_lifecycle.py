@@ -52,6 +52,8 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
         db.transaction = transaction
         db._fetchone_with_conn = AsyncMock(return_value={"id": 22})
+            async def _has_removed_at_column(self):
+                return False
         db._fetchval_with_conn = AsyncMock(return_value=22)
         db._execute_with_conn = AsyncMock(side_effect=[1, 1])
         db._invalidate_post_cache = AsyncMock()
@@ -85,6 +87,8 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
         db.transaction = transaction
         db._fetchval_with_conn = AsyncMock(return_value=22)
         db._execute_with_conn = AsyncMock(side_effect=[1, 0])
+            async def _has_removed_at_column(self):
+                return False
         db._invalidate_post_cache = AsyncMock()
 
         with patch.object(database, "DB_TYPE", "sqlite"):
@@ -109,6 +113,8 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
         db.transaction = transaction
         db._fetchval_with_conn = AsyncMock(return_value=22)
         db._execute_with_conn = AsyncMock(return_value=1)
+            async def _has_removed_at_column(self):
+                return False
         db._invalidate_post_cache = AsyncMock()
 
         with patch.object(database, "DB_TYPE", "postgres"):
