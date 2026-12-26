@@ -2050,6 +2050,99 @@ class ChannelsPostsMixin:
         )
         return False
 
+    async def ban_channel_after_publish_forbidden(
+        self, channel_db_id: int, post_id: int, *,
+        release_claim: bool,
+    ) -> bool:
+        """Atomically stop new claims and optionally release a definitive rejection.
+
+        The parent channel row is the same mutex used by claim acquisition.
+        A claim is released only in the transaction that confirms the channel
+        is banned, so another publisher cannot slip into a release/ban gap.
+        """
+        from database import DB_TYPE
+
+        async with self.transaction() as conn:
+            if DB_TYPE == "sqlite":
+                await self._execute_with_conn(
+                    conn,
+                    "UPDATE user_channels SET id = id WHERE id = ?",
+                    channel_db_id,
+                )
+                channel_exists = await self._fetchval_with_conn(
+                    conn,
+                    "SELECT id FROM user_channels WHERE id = ?",
+                    channel_db_id,
+                )
+            else:
+                channel_exists = await self._fetchval_with_conn(
+                    conn,
+                    "SELECT id FROM user_channels WHERE id = ? FOR UPDATE",
+                    channel_db_id,
+                )
+            if not channel_exists:
+                return False
+
+            claim_exists = await self._fetchval_with_conn(
+                conn,
+                "SELECT 1 FROM posts WHERE id = ? AND channel_db_id = ? "
+                "AND published = 2",
+                post_id, channel_db_id,
+            )
+            if not claim_exists:
+                logger.error(
+                    "PUBLISH-FORBIDDEN-CLAIM-MISSING post=%s channel=%s",
+                    post_id, channel_db_id,
+                )
+                return False
+
+            await self._execute_with_conn(
+                conn,
+                "UPDATE user_channels SET banned = 1 WHERE id = ?",
+                channel_db_id,
+            )
+            banned = await self._fetchval_with_conn(
+                conn,
+                "SELECT banned FROM user_channels WHERE id = ?",
+                channel_db_id,
+            )
+            if int(banned or 0) != 1:
+                logger.error(
+                    "PUBLISH-FORBIDDEN-BAN-UNCONFIRMED channel=%s",
+                    channel_db_id,
+                )
+                return False
+
+            if release_claim:
+                released = await self._execute_with_conn(
+                    conn,
+                    "UPDATE posts SET published = 0 "
+                    "WHERE id = ? AND channel_db_id = ? AND published = 2",
+                    post_id, channel_db_id,
+                )
+                if released <= 0:
+                    logger.error(
+                        "PUBLISH-FORBIDDEN-RELEASE-UNCONFIRMED "
+                        "post=%s channel=%s",
+                        post_id, channel_db_id,
+                    )
+                    return False
+
+        try:
+            await self._invalidate_post_cache(post_id)
+        except Exception as cache_error:
+            logger.warning(
+                "PUBLISH-FORBIDDEN-CACHE-INVALIDATE-FAILED "
+                "post=%s error=%s",
+                post_id, cache_error, exc_info=True,
+            )
+        logger.warning(
+            "PUBLISH-FORBIDDEN-CHANNEL-BANNED channel=%s post=%s "
+            "claim_released=%s",
+            channel_db_id, post_id, release_claim,
+        )
+        return True
+
     async def mark_post_published(
         self, post_id: int, channel_db_id: int,
     ) -> bool:
