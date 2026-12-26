@@ -1752,15 +1752,30 @@ class CallbackHandlers:
             if base_data == CB.POST_CLEAR:
                 active = await DB.get_active_channel(user_id)
                 if active:
+                    # The DELETE predicate is the atomic guard: if a claim
+                    # wins first, its row is preserved; if DELETE wins first,
+                    # the publisher's conditional claim affects zero rows.
                     await DB.execute(
-                        "DELETE FROM posts WHERE channel_db_id=?",
+                        "DELETE FROM posts WHERE channel_db_id=? "
+                        "AND COALESCE(published, 0) <> 2",
                         (active,))
+                    active_claims = await DB.fetchval(
+                        "SELECT COUNT(*) FROM posts "
+                        "WHERE channel_db_id = ? AND published = 2",
+                        (active,), default=0)
                     await _invalidate_after_channel_change(
                         user_id, active)
                     await _invalidate_post_count_cache(active)
                     context.user_data['post_page'] = 0
-                    await safe_send(context.bot, user_id,
-                        await _trans('posts_cleared', lang, "🧹"))
+                    if int(active_claims or 0) > 0:
+                        await safe_send(
+                            context.bot, user_id,
+                            "⚠️ تم حذف المنشورات غير المحجوزة. بقي منشور "
+                            "قيد الإرسال أو بنتيجة غير مؤكدة، وحافظنا عليه "
+                            "لمنع التكرار أو فقدانه.")
+                    else:
+                        await safe_send(context.bot, user_id,
+                            await _trans('posts_cleared', lang, "🧹"))
                     await CallbackHandlers._show_post_list(
                         update, context, query, user_id, lang)
                 else:
@@ -3126,64 +3141,100 @@ class CallbackHandlers:
                 "❌ manual publish rejected: post id is missing "
                 "(channel_db_id=%s)", ch_db_id)
             return False
+        claim_attempted = False
+        delivery_confirmed = False
         try:
             text = post.get('text', '') or ''
             media_type = post.get('media_type')
             media_file_id = post.get('media_file_id')
+            supported_media_types = {
+                "photo", "video", "document", "audio", "animation",
+                "voice", "sticker", "video_note",
+            }
+            if media_type and (
+                media_type not in supported_media_types or not media_file_id
+            ):
+                logger.error(
+                    "MANUAL-PUBLISH-INVALID-MEDIA post=%s type=%s "
+                    "has_file_id=%s; refusing to send",
+                    post_id, media_type, bool(media_file_id),
+                )
+                circuit.release_half_open()
+                return False
             if not text and not media_type and not media_file_id:
                 circuit.release_half_open()
                 return False
+
+            claim_attempted = True
+            claim_kwargs = {}
+            if "publish_schedule_marker" in post:
+                claim_kwargs.update(
+                    expected_schedule_marker=post.get("publish_schedule_marker"),
+                    validate_schedule_marker=True,
+                )
+            claimed = await DB.claim_post_for_publish(
+                post_id, ch_db_id, **claim_kwargs)
+            if not claimed:
+                circuit.release_half_open()
+                logger.info(
+                    "MANUAL-PUBLISH-SKIPPED post=%s channel=%s; "
+                    "another publisher owns it or it is no longer pending",
+                    post_id, ch_db_id,
+                )
+                return False
+
             caption = text[:MAX_CAPTION_LENGTH] if text else None
 
             async def _send_followup_text(start: int) -> None:
+                nonlocal delivery_confirmed
                 if not text or start >= len(text):
                     return
-                try:
-                    remaining = text[start:]
-                    for i in range(0, len(remaining),
-                                    MAX_MESSAGE_LENGTH):
-                        chunk = remaining[i:i + MAX_MESSAGE_LENGTH]
-                        await bot.send_message(ch_tele, chunk)
+                remaining = text[start:]
+                for i in range(0, len(remaining), MAX_MESSAGE_LENGTH):
+                    chunk = remaining[i:i + MAX_MESSAGE_LENGTH]
+                    await bot.send_message(ch_tele, chunk)
+                    delivery_confirmed = True
+                    if i + MAX_MESSAGE_LENGTH < len(remaining):
                         await asyncio.sleep(0.3)
-                except Exception as _fe:
-                    logger.warning(
-                        f"publish follow-up text فشل | ch={ch_tele}: {_fe}")
 
             if media_type == 'photo' and media_file_id:
-                await bot.send_photo(ch_tele, media_file_id,
-                                      caption=caption)
+                await bot.send_photo(ch_tele, media_file_id, caption=caption)
+                delivery_confirmed = True
                 if text and len(text) > MAX_CAPTION_LENGTH:
                     await _send_followup_text(MAX_CAPTION_LENGTH)
             elif media_type == 'video' and media_file_id:
-                await bot.send_video(ch_tele, media_file_id,
-                                      caption=caption)
+                await bot.send_video(ch_tele, media_file_id, caption=caption)
+                delivery_confirmed = True
                 if text and len(text) > MAX_CAPTION_LENGTH:
                     await _send_followup_text(MAX_CAPTION_LENGTH)
             elif media_type == 'document' and media_file_id:
-                await bot.send_document(ch_tele, media_file_id,
-                                         caption=caption)
+                await bot.send_document(ch_tele, media_file_id, caption=caption)
+                delivery_confirmed = True
                 if text and len(text) > MAX_CAPTION_LENGTH:
                     await _send_followup_text(MAX_CAPTION_LENGTH)
             elif media_type == 'audio' and media_file_id:
-                await bot.send_audio(ch_tele, media_file_id,
-                                      caption=caption)
+                await bot.send_audio(ch_tele, media_file_id, caption=caption)
+                delivery_confirmed = True
                 if text and len(text) > MAX_CAPTION_LENGTH:
                     await _send_followup_text(MAX_CAPTION_LENGTH)
             elif media_type == 'voice' and media_file_id:
                 await bot.send_voice(ch_tele, media_file_id)
+                delivery_confirmed = True
                 if text:
                     await _send_followup_text(0)
             elif media_type == 'animation' and media_file_id:
-                await bot.send_animation(ch_tele, media_file_id,
-                                          caption=caption)
+                await bot.send_animation(ch_tele, media_file_id, caption=caption)
+                delivery_confirmed = True
                 if text and len(text) > MAX_CAPTION_LENGTH:
                     await _send_followup_text(MAX_CAPTION_LENGTH)
             elif media_type == 'sticker' and media_file_id:
                 await bot.send_sticker(ch_tele, media_file_id)
+                delivery_confirmed = True
                 if text:
                     await _send_followup_text(0)
             elif media_type == 'video_note' and media_file_id:
                 await bot.send_video_note(ch_tele, media_file_id)
+                delivery_confirmed = True
                 if text:
                     await _send_followup_text(0)
             else:
@@ -3191,46 +3242,46 @@ class CallbackHandlers:
                     for i in range(0, len(text), MAX_MESSAGE_LENGTH):
                         await bot.send_message(
                             ch_tele, text[i:i + MAX_MESSAGE_LENGTH])
+                        delivery_confirmed = True
+                        if i + MAX_MESSAGE_LENGTH < len(text):
+                            await asyncio.sleep(0.3)
                 else:
-                    await bot.send_message(
-                        ch_tele, text if text else ".")
+                    await bot.send_message(ch_tele, text if text else ".")
+                delivery_confirmed = True
+
             try:
-                marked = await DB.mark_post_published(post_id)
+                confirmed = await DB.mark_published_and_advance(
+                    ch_db_id, post_id)
             except Exception as mark_error:
                 logger.critical(
                     "🚨 Telegram accepted manual publish for %s, but "
-                    "database marking raised for post=%s: %s. "
-                    "Schedule unchanged; delivery state is ambiguous.",
+                    "atomic post/schedule confirmation raised for post=%s: "
+                    "%s. Claim retained when transaction did not commit.",
                     ch_tele, post_id, mark_error, exc_info=True)
                 circuit.release_half_open()
                 return "db_pending"
-            if marked is not True:
+            if confirmed is not True:
                 logger.critical(
                     "🚨 Telegram accepted manual publish for %s, but "
-                    "database did not confirm post=%s; schedule unchanged.",
+                    "atomic post/schedule confirmation was not confirmed "
+                    "for post=%s; claim retained when transaction rolled back.",
                     ch_tele, post_id)
-                circuit.release_half_open()
-                return "db_pending"
-            try:
-                last_updated = await DB.update_last_publish(ch_db_id)
-                if last_updated is not True:
-                    raise RuntimeError(
-                        "update_last_publish returned False")
-                next_updated = await DB.update_next_publish(ch_db_id)
-                if next_updated is not True:
-                    raise RuntimeError(
-                        "update_next_publish returned False")
-            except Exception as schedule_error:
-                logger.critical(
-                    "🚨 Telegram accepted manual publish and post=%s was "
-                    "marked, but schedule update failed for channel=%s: %s.",
-                    post_id, ch_db_id, schedule_error, exc_info=True)
                 circuit.release_half_open()
                 return "db_pending"
             circuit.record_success()
             _metrics_inc('publishes_success')
             return True
         except RetryAfter as e:
+            if delivery_confirmed:
+                logger.critical(
+                    "PUBLISH-PARTIAL-DELIVERY post=%s channel=%s; "
+                    "RetryAfter occurred after a Telegram message was "
+                    "accepted; claim retained and retry blocked",
+                    post_id, ch_db_id,
+                )
+                circuit.release_half_open()
+                _metrics_inc('publishes_rate_limited')
+                return "db_pending"
             delay = e.retry_after
             if isinstance(delay, timedelta):
                 delay = delay.total_seconds()
@@ -3239,21 +3290,41 @@ class CallbackHandlers:
             if delay <= _MAX_INLINE_SLEEP:
                 try: await asyncio.sleep(delay)
                 except Exception: await asyncio.sleep(5)
+            if claim_attempted:
+                try:
+                    released = await DB.release_post_publish_claim(
+                        post_id, ch_db_id)
+                    if released:
+                        await DB.increment_post_fail(post_id)
+                except Exception as release_error:
+                    logger.critical(
+                        "PUBLISH-CLAIM-RELEASE-FAILED post=%s channel=%s: %s",
+                        post_id, ch_db_id, release_error, exc_info=True)
             circuit.release_half_open()
             _metrics_inc('publishes_rate_limited')
-            if post_id:
-                try: await DB.increment_post_fail(post_id)
-                except Exception: pass
             return False
         except Forbidden:
-            # 1) احظر القناة (البوت مطرود)
+            if claim_attempted and not delivery_confirmed:
+                try:
+                    await DB.release_post_publish_claim(post_id, ch_db_id)
+                except Exception as release_error:
+                    logger.critical(
+                        "PUBLISH-CLAIM-RELEASE-FAILED post=%s channel=%s: %s",
+                        post_id, ch_db_id, release_error, exc_info=True)
+            elif delivery_confirmed:
+                logger.critical(
+                    "PUBLISH-PARTIAL-DELIVERY post=%s channel=%s; "
+                    "Forbidden occurred after an earlier message was "
+                    "accepted; claim retained",
+                    post_id, ch_db_id,
+                )
             try:
                 await DB.execute(
                     "UPDATE user_channels SET banned=1 WHERE id=?",
                     (ch_db_id,))
-            except Exception: pass
+            except Exception:
+                pass
 
-            # 2) 🆕 v9.7.32 FIX-KICK-CLEANUP-1: حذف كل المنشورات غير المنشورة
             deleted_count = 0
             try:
                 _row = await DB.fetchone(
@@ -3273,31 +3344,26 @@ class CallbackHandlers:
                         deleted_count, ch_db_id)
             except Exception as _del_e:
                 logger.warning(
-                    "حذف منشورات قناة #%d فشل: %s",
-                    ch_db_id, _del_e)
-
-            # 3) Circuit breaker (permanent)
+                    "حذف منشورات قناة #%d فشل: %s", ch_db_id, _del_e)
             circuit.record_permanent_failure()
             _metrics_inc('publishes_forbidden')
             _metrics_inc('publishes_failed')
-
-            # 4) إعلام المالك (مع عدد المنشورات المحذوفة)
             try:
                 _task = asyncio.create_task(
                     _notify_channel_owner_kicked(
                         context, ch_db_id, deleted_count=deleted_count))
                 ACTIVE_TASKS.add(_task)
                 _task.add_done_callback(ACTIVE_TASKS.discard)
-            except Exception: pass
-            return False
+            except Exception:
+                pass
+            return "db_pending" if delivery_confirmed else False
         except Exception as e:
-            logger.error(f"❌ publish: {e}", exc_info=True)
-            if post_id:
-                try: await DB.increment_post_fail(post_id)
-                except Exception: pass
-            circuit.record_failure()
-            _metrics_inc('publishes_failed')
-            return False
+            logger.critical(
+                "PUBLISH-DELIVERY-AMBIGUOUS manual post=%s channel=%s "
+                "error=%s: %s; claim retained, automatic retry blocked",
+                post_id, ch_db_id, type(e).__name__, e, exc_info=True)
+            circuit.release_half_open()
+            return "db_pending"
 
     @staticmethod
     async def _publish_all(context, bot, user_id, channels):
@@ -3575,9 +3641,13 @@ class CallbackHandlers:
             raw_preview = str(pd.get('text') or '')
             preview = _html.escape(
                 raw_preview.translate(_CONTROL_CHARS_MAP)[:30])
-            text += f"🆔 {pid}: {preview}\n"
-            kb.append([InlineKeyboardButton(f"🗑️ {pid}",
-                callback_data=f"post_del_confirm:{pid}")])
+            is_claimed = _coerce_int(pd.get('published'), 0) == 2
+            if is_claimed:
+                text += f"⏳ {pid}: {preview} — قيد الإرسال/نتيجة غير محسومة\n"
+            else:
+                text += f"🆔 {pid}: {preview}\n"
+                kb.append([InlineKeyboardButton(f"🗑️ {pid}",
+                    callback_data=f"post_del_confirm:{pid}")])
         nav = []
         if page > 0:
             nav.append(InlineKeyboardButton(

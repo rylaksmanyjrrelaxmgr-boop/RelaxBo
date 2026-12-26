@@ -1,4 +1,4 @@
-"""PostgreSQL integration tests for auto-recycle failure eligibility.
+"""PostgreSQL integration tests for publish claims and auto-recycle eligibility.
 
 Uses only the isolated PostgreSQL service configured by GitHub Actions.
 Each test gets a private schema and never touches application/production data.
@@ -6,7 +6,9 @@ Each test gets a private schema and never touches application/production data.
 import os
 import uuid
 import asyncio
+from datetime import datetime, timedelta, timezone
 import unittest
+from contextlib import asynccontextmanager
 from unittest.mock import patch
 
 try:
@@ -27,6 +29,16 @@ class _PostgresPostsDB(ChannelsPostsMixin):
 
     async def _get_channel_lock(self, channel_db_id):
         return asyncio.Lock()
+
+    async def _has_removed_at_column(self):
+        return True
+
+    def _compute_publish_interval(self, row):
+        return database.Database._compute_publish_interval(self, row)
+
+    async def mark_published_and_advance(self, channel_db_id, post_id):
+        return await database.Database.mark_published_and_advance(
+            self, channel_db_id, post_id)
 
     @staticmethod
     def _prepare(query):
@@ -49,6 +61,29 @@ class _PostgresPostsDB(ChannelsPostsMixin):
         async with self.pool.acquire() as conn:
             status = await conn.execute(self._prepare(query), *params)
             return int(status.rsplit(" ", 1)[-1])
+
+    @asynccontextmanager
+    async def transaction(self):
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                yield conn
+
+    async def _execute_with_conn(self, conn, query, *params):
+        status = await conn.execute(self._prepare(query), *params)
+        return int(status.rsplit(" ", 1)[-1])
+
+    async def _fetchall_with_conn(self, conn, query, *params):
+        return await conn.fetch(self._prepare(query), *params)
+
+    async def _fetchone_with_conn(self, conn, query, *params):
+        return await conn.fetchrow(self._prepare(query), *params)
+
+    async def _fetchval_with_conn(self, conn, query, *params, default=None):
+        value = await conn.fetchval(self._prepare(query), *params)
+        return value if value is not None else default
+
+    async def _invalidate_post_cache(self, post_id):
+        return None
 
 
 @unittest.skipUnless(asyncpg is not None and _DSN, "requires isolated PostgreSQL CI service")
@@ -77,7 +112,25 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
             await conn.execute("""
                 CREATE TABLE user_channels (
                     id INTEGER PRIMARY KEY,
-                    user_id BIGINT NOT NULL
+                    user_id BIGINT NOT NULL,
+                    banned INTEGER NOT NULL DEFAULT 0,
+                    removed_at TIMESTAMPTZ
+                )
+            """)
+            await conn.execute("""
+                CREATE TABLE schedule (
+                    channel_db_id INTEGER PRIMARY KEY,
+                    schedule_type TEXT DEFAULT 'interval_minutes',
+                    interval_minutes INTEGER DEFAULT 12,
+                    interval_hours INTEGER DEFAULT 0,
+                    interval_days INTEGER DEFAULT 0,
+                    next_publish_date TIMESTAMP
+                )
+            """)
+            await conn.execute("""
+                CREATE TABLE last_publish (
+                    channel_db_id INTEGER PRIMARY KEY,
+                    last_publish_time TIMESTAMP
                 )
             """)
             await conn.execute("""
@@ -113,6 +166,10 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
             await conn.execute(
                 "INSERT INTO user_channels (id, user_id) VALUES (44, 1)"
             )
+            await conn.execute(
+                "INSERT INTO schedule (channel_db_id, next_publish_date) "
+                "VALUES (44, (NOW() AT TIME ZONE 'UTC') - INTERVAL '1 minute')"
+            )
             for post_id, fail_count in posts:
                 await conn.execute(
                     """INSERT INTO posts
@@ -140,6 +197,177 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(tuple(failed), (1, 3))
         self.assertEqual(tuple(eligible), (0, 0))
+
+    async def test_atomic_claim_allows_only_one_concurrent_publisher(self):
+        await self._seed_channel([(10, 0)])
+        async with self.pool.acquire() as conn:
+            await conn.execute("UPDATE posts SET published = 0 WHERE id = 10")
+        second_worker = _PostgresPostsDB(self.pool)
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            results = await asyncio.gather(
+                self.db.claim_post_for_publish(10, 44),
+                second_worker.claim_post_for_publish(10, 44),
+            )
+
+        self.assertEqual(sorted(results), [False, True])
+        async with self.pool.acquire() as conn:
+            state = await conn.fetchval(
+                "SELECT published FROM posts WHERE id = 10")
+        self.assertEqual(state, 2)
+
+    async def test_automatic_claim_rechecks_schedule_under_channel_lock(self):
+        await self._seed_channel([(23, 0)])
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE posts SET published = 0 WHERE id = 23")
+            await conn.execute(
+                "UPDATE schedule SET next_publish_date = "
+                "(NOW() AT TIME ZONE 'UTC') + INTERVAL '10 minutes' "
+                "WHERE channel_db_id = 44")
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            claimed = await self.db.claim_post_for_publish(
+                23, 44, require_due_schedule=True)
+
+        self.assertFalse(claimed)
+        async with self.pool.acquire() as conn:
+            state = await conn.fetchval(
+                "SELECT published FROM posts WHERE id = 23")
+        self.assertEqual(state, 0)
+
+    async def test_only_one_active_publish_claim_per_channel(self):
+        await self._seed_channel([(24, 0), (25, 0)])
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE posts SET published = 0 WHERE id IN (24, 25)")
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            self.assertTrue(await self.db.claim_post_for_publish(24, 44))
+            self.assertFalse(await self.db.claim_post_for_publish(25, 44))
+
+        async with self.pool.acquire() as conn:
+            states = await conn.fetch(
+                "SELECT id, published FROM posts WHERE id IN (24,25) "
+                "ORDER BY id")
+        self.assertEqual([tuple(row) for row in states], [(24, 2), (25, 0)])
+
+    async def test_stale_selected_post_is_rejected_after_schedule_advances(self):
+        await self._seed_channel([(26, 0)])
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE posts SET published = 0 WHERE id = 26")
+            old_marker = await conn.fetchval(
+                "SELECT next_publish_date FROM schedule WHERE channel_db_id = 44")
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            self.assertTrue(await self.db.claim_post_for_publish(26, 44))
+            self.assertTrue(await self.db.mark_published_and_advance(44, 26))
+            # Simulate a stale queued selection surviving until after recycle.
+            await self.db.execute(
+                "UPDATE posts SET published = 0 WHERE id = 26")
+            claimed = await self.db.claim_post_for_publish(
+                26, 44, expected_schedule_marker=old_marker,
+                validate_schedule_marker=True)
+
+        self.assertFalse(claimed)
+
+    async def test_claim_release_and_completion_are_conditional(self):
+        await self._seed_channel([(11, 0), (12, 0)])
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE posts SET published = 0 WHERE id IN (11, 12)")
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            self.assertTrue(await self.db.claim_post_for_publish(11, 44))
+            self.assertFalse(await self.db.claim_post_for_publish(11, 44))
+            self.assertTrue(await self.db.release_post_publish_claim(11, 44))
+            self.assertTrue(await self.db.claim_post_for_publish(11, 44))
+            self.assertTrue(await self.db.mark_published_and_advance(44, 11))
+            self.assertFalse(await self.db.release_post_publish_claim(11, 44))
+
+            self.assertTrue(await self.db.claim_post_for_publish(12, 44))
+            self.assertTrue(await self.db.release_post_publish_claim(12, 44))
+
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT id, published FROM posts ORDER BY id")
+        self.assertEqual([tuple(row) for row in rows], [(11, 1), (12, 0)])
+        async with self.pool.acquire() as conn:
+            last_publish = await conn.fetchval(
+                "SELECT last_publish_time FROM last_publish "
+                "WHERE channel_db_id = 44")
+            next_publish = await conn.fetchval(
+                "SELECT next_publish_date FROM schedule "
+                "WHERE channel_db_id = 44")
+        self.assertIsNotNone(last_publish)
+        self.assertIsNotNone(next_publish)
+
+    async def test_claim_fails_closed_when_channel_is_missing(self):
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "INSERT INTO posts "
+                "(id, channel_db_id, text, published, fail_count) "
+                "VALUES (13, 999, 'orphan', 0, 0)"
+            )
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            claimed = await self.db.claim_post_for_publish(13, 999)
+
+        self.assertFalse(claimed)
+        async with self.pool.acquire() as conn:
+            state = await conn.fetchval(
+                "SELECT published FROM posts WHERE id = 13")
+        self.assertEqual(state, 0)
+
+    async def test_removed_channel_cleanup_skips_active_publish_claim(self):
+        await self._seed_channel([(13, 0)])
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE user_channels SET removed_at = NOW() - INTERVAL '30 days' "
+                "WHERE id = 44")
+            await conn.execute(
+                "UPDATE posts SET published = 2 WHERE id = 13")
+
+        cutoff = datetime.now(timezone.utc) - timedelta(days=10)
+        with (
+            patch.object(database, "DB_TYPE", "postgres"),
+            patch.object(database, "USE_POSTGRES", True),
+            patch.object(database, "USE_MYSQL", False),
+        ):
+            self.db._removed_col_cache = None
+            deleted = await self.db.hard_delete_removed_channels_before(cutoff)
+
+        self.assertEqual(deleted, 0)
+        async with self.pool.acquire() as conn:
+            self.assertEqual(
+                await conn.fetchval(
+                    "SELECT COUNT(*) FROM user_channels WHERE id = 44"),
+                1,
+            )
+            self.assertEqual(
+                await conn.fetchval(
+                    "SELECT published FROM posts WHERE id = 13"),
+                2,
+            )
+
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE posts SET published = 0 WHERE id = 13")
+        with (
+            patch.object(database, "DB_TYPE", "postgres"),
+            patch.object(database, "USE_POSTGRES", True),
+            patch.object(database, "USE_MYSQL", False),
+        ):
+            self.db._removed_col_cache = None
+            deleted = await self.db.hard_delete_removed_channels_before(cutoff)
+        self.assertEqual(deleted, 1)
+        async with self.pool.acquire() as conn:
+            self.assertEqual(
+                await conn.fetchval(
+                    "SELECT COUNT(*) FROM user_channels WHERE id = 44"),
+                0,
+            )
 
     async def test_recycle_returns_none_when_all_posts_reached_failure_limit(self):
         await self._seed_channel([(1, 3), (2, 4)])
