@@ -463,5 +463,166 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         bot.send_message.assert_not_awaited()
 
 
+    async def test_auto_sender_never_retries_after_partial_delivery(self):
+        code = _extract_method(
+            "utils.py", "BackgroundTasks", "_publish_post"
+        )
+        rate_after = type(
+            "RetryAfter",
+            (Exception,),
+            {"__init__": lambda self, delay: (
+                Exception.__init__(self, "rate limited"),
+                setattr(self, "retry_after", delay),
+            )[-1]},
+        )
+        bot = SimpleNamespace(
+            send_photo=AsyncMock(return_value=object()),
+            send_message=AsyncMock(side_effect=RuntimeError("response lost")),
+        )
+        namespace = {
+            "_CAPTION_MEDIA_TYPES": {"photo", "video", "document", "audio", "animation"},
+            "asyncio": asyncio,
+            "RetryAfter": rate_after,
+            "logger": logging.getLogger(__name__),
+        }
+        exec(code, namespace)
+        result = await namespace["_publish_post"](
+            bot, -10022,
+            {"id": 911, "text": "x" * 1100,
+             "media_type": "photo", "media_file_id": "file-id"},
+        )
+
+        self.assertEqual(result, "ambiguous")
+        bot.send_photo.assert_awaited_once()
+        bot.send_message.assert_awaited_once()
+
+    async def test_auto_sender_rate_limit_before_any_delivery_is_retryable(self):
+        code = _extract_method(
+            "utils.py", "BackgroundTasks", "_publish_post"
+        )
+
+        class RetryAfterError(Exception):
+            def __init__(self, delay):
+                super().__init__("rate limited")
+                self.retry_after = delay
+
+        bot = SimpleNamespace(
+            send_message=AsyncMock(side_effect=RetryAfterError(10))
+        )
+        namespace = {
+            "_CAPTION_MEDIA_TYPES": {"photo", "video", "document", "audio", "animation"},
+            "asyncio": asyncio,
+            "RetryAfter": RetryAfterError,
+            "logger": logging.getLogger(__name__),
+        }
+        exec(code, namespace)
+        result = await namespace["_publish_post"](
+            bot, -10022, {"id": 912, "text": "hello"}
+        )
+
+        self.assertIs(result, False)
+        bot.send_message.assert_awaited_once()
+
+    async def test_automatic_ambiguous_send_keeps_claim_without_retry(self):
+        code = _extract_method(
+            "utils.py", "BackgroundTasks", "_publish_single_channel"
+        )
+        db = SimpleNamespace(
+            has_active_subscription=AsyncMock(return_value=True),
+            get_next_post=AsyncMock(return_value={"id": 913}),
+            claim_post_for_publish=AsyncMock(return_value=True),
+            release_post_publish_claim=AsyncMock(return_value=True),
+            mark_published_and_advance=AsyncMock(return_value=True),
+            increment_post_fail=AsyncMock(),
+        )
+
+        class FakeBackgroundTasks:
+            @staticmethod
+            def _unwrap_get_next_post(result):
+                return result, False
+
+            @staticmethod
+            async def _publish_post(*args):
+                return "ambiguous"
+
+        namespace = {
+            "DB": db,
+            "BackgroundTasks": FakeBackgroundTasks,
+            "asyncio": asyncio,
+            "logger": logging.getLogger(__name__),
+            "suppress": __import__("contextlib").suppress,
+            "safe_send": AsyncMock(),
+        }
+        exec(code, namespace)
+        result = await namespace["_publish_single_channel"](
+            object(), {"id": 22, "channel_id": -10022, "user_id": 7},
+            published_count=0, has_sub=True,
+        )
+
+        self.assertEqual(result, "db_pending")
+        db.claim_post_for_publish.assert_awaited_once_with(913, 22)
+        db.release_post_publish_claim.assert_not_awaited()
+        db.mark_published_and_advance.assert_not_awaited()
+        db.increment_post_fail.assert_not_awaited()
+
+    async def test_manual_retry_after_after_media_delivery_retains_claim(self):
+        code = _extract_method(
+            "handlers/handlers_callback.py",
+            "CallbackHandlers", "_publish_single"
+        )
+
+        class RetryAfterError(Exception):
+            def __init__(self, delay):
+                super().__init__("rate limited")
+                self.retry_after = delay
+
+        circuit = SimpleNamespace(
+            is_open=lambda: False,
+            record_success=unittest.mock.Mock(),
+            record_failure=unittest.mock.Mock(),
+            release_half_open=unittest.mock.Mock(),
+            record_permanent_failure=unittest.mock.Mock(),
+        )
+        db = SimpleNamespace(
+            claim_post_for_publish=AsyncMock(return_value=True),
+            release_post_publish_claim=AsyncMock(return_value=True),
+            mark_post_published=AsyncMock(return_value=True),
+            increment_post_fail=AsyncMock(),
+        )
+        bot = SimpleNamespace(
+            send_photo=AsyncMock(return_value=object()),
+            send_message=AsyncMock(side_effect=RetryAfterError(0)),
+        )
+        namespace = {
+            "CallbackHandlers": SimpleNamespace(
+                _unwrap_get_next_post=lambda value: value
+            ),
+            "DB": db,
+            "_get_publish_circuit": lambda channel_id: circuit,
+            "_metrics_inc": unittest.mock.Mock(),
+            "MAX_CAPTION_LENGTH": 1024,
+            "MAX_MESSAGE_LENGTH": 4096,
+            "RetryAfter": RetryAfterError,
+            "Forbidden": type("Forbidden", (Exception,), {}),
+            "timedelta": timedelta,
+            "_MAX_INLINE_SLEEP": 0,
+            "asyncio": asyncio,
+            "logger": logging.getLogger(__name__),
+            "_row_to_dict": lambda value: value,
+        }
+        exec(code, namespace)
+        result = await namespace["_publish_single"](
+            None, bot, 22, -10022,
+            {"id": 914, "text": "x" * 1100,
+             "media_type": "photo", "media_file_id": "file-id"},
+        )
+
+        self.assertFalse(result)
+        bot.send_photo.assert_awaited_once()
+        bot.send_message.assert_awaited_once()
+        db.release_post_publish_claim.assert_not_awaited()
+        db.mark_post_published.assert_not_awaited()
+        db.increment_post_fail.assert_not_awaited()
+
 if __name__ == "__main__":
     unittest.main()
