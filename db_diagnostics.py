@@ -3381,15 +3381,15 @@ async def run_maintenance(
         else:
             try:
                 await db.execute("VACUUM")
-            try:
-                await db.execute("ANALYZE")
-            except Exception:
-                pass
-            result['vacuum']['success'] = 1
-            result['vacuum']['details'].append(("__sqlite_full__", True, None))
-        except Exception as e:
-            result['vacuum']['failed'] = 1
-            result['vacuum']['details'].append(("__sqlite_full__", False, str(e)[:80]))
+                try:
+                    await db.execute("ANALYZE")
+                except Exception:
+                    pass
+                result['vacuum']['success'] = 1
+                result['vacuum']['details'].append(("__sqlite_full__", True, None))
+            except Exception as e:
+                result['vacuum']['failed'] = 1
+                result['vacuum']['details'].append(("__sqlite_full__", False, str(e)[:80]))
     else:
         tables = (
             [str(t) for t in allowed_vacuum_tables]
