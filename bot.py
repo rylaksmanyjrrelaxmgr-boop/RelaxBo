@@ -370,6 +370,7 @@ from handlers.handlers_message import (
     GroupRateLimiterManager,
     register_shutdown_handlers as _register_message_shutdown,
     shutdown_log_dispatcher as _shutdown_log_dispatcher,
+    shutdown_bg_tasks as _shutdown_bg_tasks,
     shutdown_delete_tasks as _shutdown_delete_tasks,
     handle_autoblocked_command as _handle_autoblocked_command,
 )
@@ -3964,14 +3965,21 @@ async def main():
             _shutdown_dependencies_stopped = False
             logger.exception("Detector task shutdown failed")
 
-        try:
-            await _shutdown_log_dispatcher(timeout=5.0)
-        except Exception:
-            pass
-        try:
-            await _shutdown_delete_tasks(timeout=3.0)
-        except Exception:
-            pass
+        for shutdown_fn, label, timeout in (
+            (_shutdown_log_dispatcher, "log dispatcher", 5.0),
+            (_shutdown_bg_tasks, "message background", 3.0),
+            (_shutdown_delete_tasks, "delayed delete", 3.0),
+        ):
+            try:
+                stopped = await shutdown_fn(timeout=timeout)
+                if stopped is False:
+                    _shutdown_dependencies_stopped = False
+                    logger.error(
+                        "%s tasks remain active; DB close is blocked", label
+                    )
+            except Exception:
+                _shutdown_dependencies_stopped = False
+                logger.exception("%s task shutdown failed", label)
 
         if _sleep_probe_available:
             try:
