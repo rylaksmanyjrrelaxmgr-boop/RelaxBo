@@ -142,12 +142,36 @@ async def _safe_cleanup(app: Optional[Application]) -> bool:
 
 
 async def _retain_after_failed_cleanup(bid: int, app: Optional[Application]) -> bool:
-    """Keep a partially started application reachable for the normal stop path."""
+    """Keep a partially started application reachable until cleanup is confirmed."""
     if app is None:
         return True
-    if await _safe_cleanup(app):
-        return True
+
+    existing = RUNNING.get(bid)
+    if existing is not None and existing is not app:
+        logger.error(
+            "managed_bot #%s: refusing to replace an existing application "
+            "while cleaning up a partial start",
+            bid,
+        )
+        return False
+
+    # Register before the first await: cancellation during cleanup must not
+    # orphan a partially initialized application or its updater.
     RUNNING[bid] = app
+    try:
+        cleaned = await _safe_cleanup(app)
+    except asyncio.CancelledError:
+        logger.error(
+            "managed_bot #%s: cleanup cancelled; partial application handle retained",
+            bid,
+        )
+        raise
+
+    if cleaned:
+        if RUNNING.get(bid) is app:
+            RUNNING.pop(bid, None)
+        return True
+
     logger.error(
         "managed_bot #%s: partial application retained after failed cleanup",
         bid,
