@@ -494,7 +494,13 @@ async def _cb_toggle(update, context) -> None:
         if is_running(bid):
             await _safe_edit(query, f"⏳ إيقاف بوت #{bid}...",
                              InlineKeyboardMarkup([]))
-            await stop_one(bid)
+            if not await stop_one(bid):
+                await _safe_edit(
+                    query,
+                    f"❌ تعذّر إيقاف بوت #{bid} بأمان. لم يتم تغيير حالته.",
+                    _kb_back(),
+                )
+                return
         else:
             await _safe_edit(query, f"⏳ تشغيل بوت #{bid}...",
                              InlineKeyboardMarkup([]))
@@ -863,9 +869,17 @@ async def _cb_del_do(update, context) -> None:
     await _safe_edit(query, f"⏳ حذف بوت #{bid}...", InlineKeyboardMarkup([]))
 
     try:
-        await stop_one(bid)
-    except Exception:
-        pass
+        if not await stop_one(bid):
+            await _safe_edit(
+                query,
+                f"❌ تعذّر إيقاف بوت #{bid} بأمان؛ أُلغِي الحذف ولم تُحذف إعداداته.",
+                _kb_back(),
+            )
+            return
+    except Exception as e:
+        logger.error("_cb_del_do: stop failed for bot #%s: %s", bid, e, exc_info=True)
+        await _safe_edit(query, "❌ تعذّر إيقاف البوت؛ أُلغِي الحذف.", _kb_back())
+        return
 
     try:
         async with get_lock():
