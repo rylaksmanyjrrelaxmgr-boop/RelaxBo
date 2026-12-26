@@ -1771,7 +1771,7 @@ class ChannelsPostsMixin:
             return 0
 
     async def get_next_post(
-        self, channel_db_id: int
+        self, channel_db_id: int, *, require_due_schedule: bool = False
     ) -> Tuple[Optional[Dict], bool]:
         """
         جلب المنشور التالي للنشر.
@@ -1822,18 +1822,20 @@ class ChannelsPostsMixin:
             # The scheduler may hold a cached due-channel list while a
             # manual publish advances this channel's schedule. Never recycle
             # just-published rows from that stale list before the next due time.
-            schedule_due = await self.fetchval(
-                "SELECT 1 FROM schedule WHERE channel_db_id = ? "
-                "AND next_publish_date IS NOT NULL "
-                "AND next_publish_date <= ?",
-                (channel_db_id, TimeUtils.utc_now()), default=0,
-            )
-            if not schedule_due:
-                logger.info(
-                    "AUTO-RECYCLE-DEFERRED channel=%s; next schedule is not due",
-                    channel_db_id,
+            if require_due_schedule:
+                schedule_due = await self.fetchval(
+                    "SELECT 1 FROM schedule WHERE channel_db_id = ? "
+                    "AND next_publish_date IS NOT NULL "
+                    "AND next_publish_date <= ?",
+                    (channel_db_id, TimeUtils.utc_now()), default=0,
                 )
-                return None, False
+                if not schedule_due:
+                    logger.info(
+                        "AUTO-RECYCLE-DEFERRED channel=%s; "
+                        "next schedule is not due",
+                        channel_db_id,
+                    )
+                    return None, False
 
             await self.execute(
                 "UPDATE posts SET published = 0, "
