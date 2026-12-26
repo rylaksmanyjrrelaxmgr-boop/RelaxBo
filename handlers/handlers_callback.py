@@ -3304,47 +3304,53 @@ class CallbackHandlers:
             _metrics_inc('publishes_rate_limited')
             return False
         except Forbidden:
-            if claim_attempted and not delivery_confirmed:
+            ban_confirmed = False
+            if claim_attempted:
                 try:
-                    await DB.release_post_publish_claim(post_id, ch_db_id)
-                except Exception as release_error:
+                    ban_confirmed = await DB.ban_channel_after_publish_forbidden(
+                        ch_db_id, post_id,
+                        release_claim=not delivery_confirmed,
+                    )
+                except Exception as ban_error:
                     logger.critical(
-                        "PUBLISH-CLAIM-RELEASE-FAILED post=%s channel=%s: %s",
-                        post_id, ch_db_id, release_error, exc_info=True)
-            elif delivery_confirmed:
+                        "PUBLISH-FORBIDDEN-ATOMIC-STOP-FAILED "
+                        "post=%s channel=%s error=%s; claim retained",
+                        post_id, ch_db_id, ban_error, exc_info=True)
+            if delivery_confirmed:
                 logger.critical(
                     "PUBLISH-PARTIAL-DELIVERY post=%s channel=%s; "
                     "Forbidden occurred after an earlier message was "
                     "accepted; claim retained",
                     post_id, ch_db_id,
                 )
-            try:
-                await DB.execute(
-                    "UPDATE user_channels SET banned=1 WHERE id=?",
-                    (ch_db_id,))
-            except Exception:
-                pass
+            if not ban_confirmed:
+                logger.critical(
+                    "PUBLISH-FORBIDDEN-CLAIM-HELD post=%s channel=%s; "
+                    "channel ban/release was not confirmed",
+                    post_id, ch_db_id,
+                )
 
             deleted_count = 0
-            try:
-                _row = await DB.fetchone(
-                    "SELECT COUNT(*) AS cnt FROM posts "
-                    "WHERE channel_db_id = ? AND published = 0",
-                    (ch_db_id,))
-                deleted_count = int(
-                    (_row.get("cnt") if isinstance(_row, dict) else 0) or 0)
-                if deleted_count > 0:
-                    await DB.execute(
-                        "DELETE FROM posts "
+            if ban_confirmed:
+                try:
+                    _row = await DB.fetchone(
+                        "SELECT COUNT(*) AS cnt FROM posts "
                         "WHERE channel_db_id = ? AND published = 0",
                         (ch_db_id,))
-                    logger.info(
-                        "🗑️ Forbidden: حذف %d منشور من قناة #%d "
-                        "(البوت مطرود — لن تُنشر أبداً)",
-                        deleted_count, ch_db_id)
-            except Exception as _del_e:
-                logger.warning(
-                    "حذف منشورات قناة #%d فشل: %s", ch_db_id, _del_e)
+                    deleted_count = int(
+                        (_row.get("cnt") if isinstance(_row, dict) else 0) or 0)
+                    if deleted_count > 0:
+                        await DB.execute(
+                            "DELETE FROM posts "
+                            "WHERE channel_db_id = ? AND published = 0",
+                            (ch_db_id,))
+                        logger.info(
+                            "🗑️ Forbidden: حذف %d منشور من قناة #%d "
+                            "(البوت مطرود — لن تُنشر أبداً)",
+                            deleted_count, ch_db_id)
+                except Exception as _del_e:
+                    logger.warning(
+                        "حذف منشورات قناة #%d فشل: %s", ch_db_id, _del_e)
             circuit.record_permanent_failure()
             _metrics_inc('publishes_forbidden')
             _metrics_inc('publishes_failed')
@@ -3356,7 +3362,11 @@ class CallbackHandlers:
                 _task.add_done_callback(ACTIVE_TASKS.discard)
             except Exception:
                 pass
-            return "db_pending" if delivery_confirmed else False
+            return (
+                "db_pending"
+                if delivery_confirmed or not ban_confirmed
+                else False
+            )
         except Exception as e:
             logger.critical(
                 "PUBLISH-DELIVERY-AMBIGUOUS manual post=%s channel=%s "
