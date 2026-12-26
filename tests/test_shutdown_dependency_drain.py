@@ -162,6 +162,58 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(stopped)
         self.assertFalse(tracked)
 
+    async def test_group_log_shutdown_reports_worker_that_resists_cancellation(self):
+        tree = ast.parse((ROOT / "group_log.py").read_text(encoding="utf-8"))
+        group_log_class = next(
+            node for node in tree.body
+            if isinstance(node, ast.ClassDef) and node.name == "GroupLog"
+        )
+        method = next(
+            node for node in group_log_class.body
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "shutdown"
+        )
+        module = ast.Module(body=[method], type_ignores=[])
+        ast.fix_missing_locations(module)
+        namespace = {"asyncio": asyncio, "logger": logging.getLogger(__name__)}
+        exec(compile(module, "group_log.py", "exec"), namespace)
+
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def resistant_worker():
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await release.wait()
+                raise
+
+        task = asyncio.create_task(resistant_worker())
+        await started.wait()
+
+        class FakeGroupLog:
+            _worker_task = task
+
+            async def drain(self, timeout):
+                return 0
+
+            def stop(self):
+                if not task.done():
+                    task.cancel()
+
+        group_log = FakeGroupLog()
+        stopped = await namespace["shutdown"](group_log, drain_timeout=0.02)
+        self.assertFalse(stopped)
+        self.assertIs(group_log._worker_task, task)
+        self.assertFalse(task.done())
+
+        release.set()
+        done, pending = await asyncio.wait({task}, timeout=1.0)
+        self.assertFalse(pending)
+        self.assertIn(task, done)
+        stopped = await namespace["shutdown"](group_log, drain_timeout=1.0)
+        self.assertTrue(stopped)
+
     def test_main_shutdown_requires_all_dependency_results_before_db_close(self):
         tree = ast.parse((ROOT / "bot.py").read_text(encoding="utf-8"))
         main = next(
