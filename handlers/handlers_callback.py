@@ -3133,6 +3133,32 @@ class CallbackHandlers:
             if not text and not media_type and not media_file_id:
                 circuit.release_half_open()
                 return False
+
+            # Fail closed before Telegram delivery if a stale/misrouted post
+            # does not belong to this channel or is no longer pending.
+            try:
+                post_owned = await DB.fetchval(
+                    "SELECT 1 FROM posts WHERE id = ? "
+                    "AND channel_db_id = ? AND published = 0",
+                    (post_id, ch_db_id),
+                )
+            except Exception as ownership_error:
+                logger.error(
+                    "Manual publish ownership check failed; refusing to send "
+                    "post=%s channel_db_id=%s: %s",
+                    post_id, ch_db_id, ownership_error, exc_info=True,
+                )
+                circuit.release_half_open()
+                return False
+            if not post_owned:
+                logger.warning(
+                    "Manual publish rejected before Telegram send: "
+                    "post=%s does not belong to pending channel_db_id=%s",
+                    post_id, ch_db_id,
+                )
+                circuit.release_half_open()
+                return False
+
             caption = text[:MAX_CAPTION_LENGTH] if text else None
 
             async def _send_followup_text(start: int) -> None:
