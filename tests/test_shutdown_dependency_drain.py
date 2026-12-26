@@ -550,19 +550,13 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("async def shutdown(self, drain_timeout: float = 5.0) -> bool:", group_log_source)
         self.assertIn("GroupLog worker remains active", group_log_source)
 
-        db_close_guards = [
+        db_close_gate_calls = [
             node for node in ast.walk(main)
-            if isinstance(node, ast.If)
-            and isinstance(node.test, ast.Name)
-            and node.test.id == "_shutdown_dependencies_stopped"
-            and any(
-                isinstance(child, ast.Call)
-                and isinstance(child.func, ast.Name)
-                and child.func.id == "_shutdown_db_pool"
-                for child in ast.walk(node)
-            )
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "_shutdown_db_pool_if_dependencies_stopped"
         ]
-        self.assertTrue(db_close_guards)
+        self.assertEqual(len(db_close_gate_calls), 1)
 
 
 if __name__ == "__main__":
