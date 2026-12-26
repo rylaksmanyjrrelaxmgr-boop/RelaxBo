@@ -206,8 +206,13 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
         delete_channel_code = source[delete_channel_start:delete_channel_end]
 
         self.assertIn("published IN (0, 1)", reset_code)
+        self.assertIn("WHERE id = ? AND published = 0",
+                      source[source.index("    async def increment_post_fail("):
+                             source.index("    async def delete_post(")])
         self.assertIn("published <> 2", delete_post_code)
         self.assertIn("published = 2", delete_channel_code)
+        self.assertIn("FOR UPDATE", delete_channel_code)
+        self.assertIn("SET id = id", delete_channel_code)
         clear_start = callback.index("            if base_data == CB.POST_CLEAR:")
         clear_end = callback.index(
             "            if base_data == CB.PUB_ALL:", clear_start)
