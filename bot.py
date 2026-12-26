@@ -1396,31 +1396,6 @@ _detector_shutdown_task = None
 _db_pool_shutdown_task = None
 
 
-async def _wait_for_shutdown_awaitable(
-    result, timeout: float, label: str
-) -> bool:
-    """Wait without discarding a still-running shutdown task."""
-    global _detector_shutdown_task, _db_pool_shutdown_task
-    task = asyncio.ensure_future(result)
-    done, pending = await asyncio.wait(
-        {task}, timeout=max(0.1, float(timeout))
-    )
-    if pending:
-        logger.error(
-            "%s shutdown is still active after %.1fs; task retained",
-            label, timeout,
-        )
-        return False
-    try:
-        error = task.exception()
-    except asyncio.CancelledError:
-        error = None
-    if error is not None:
-        logger.error("%s shutdown failed: %s", label, error)
-        return False
-    return True
-
-
 async def _shutdown_detector_tasks(timeout: float = 3.0) -> bool:
     global _detector_shutdown_task
     if not _SPAM_DETECTOR_AVAILABLE or _detectors_module is None:
