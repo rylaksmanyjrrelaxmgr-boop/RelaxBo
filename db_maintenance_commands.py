@@ -1422,40 +1422,56 @@ def start_weekly_diagnostic_task(application) -> bool:
         return False
 
 
-async def stop_weekly_diagnostic_task(timeout: float = 3.0) -> None:
-    """إيقاف المهمة الأسبوعية."""
+async def _cancel_and_drain_task(
+    task: Optional[asyncio.Task], timeout: float, label: str
+) -> bool:
+    """Cancel a task and report success only after it has actually finished."""
+    if task is None or task.done():
+        return True
+    try:
+        task.cancel()
+        done, pending = await asyncio.wait(
+            {task}, timeout=max(0.1, float(timeout))
+        )
+    except asyncio.CancelledError:
+        raise
+    except Exception as error:
+        logger.warning("%s shutdown wait failed: %s", label, error)
+        return False
+
+    if pending:
+        logger.error(
+            "%s shutdown timed out; task reference retained (timeout=%.1fs)",
+            label, timeout,
+        )
+        return False
+
+    for completed in done:
+        try:
+            error = completed.exception()
+        except asyncio.CancelledError:
+            error = None
+        if error is not None:
+            logger.warning("%s exited with error during shutdown: %s", label, error)
+    return True
+
+
+async def stop_weekly_diagnostic_task(timeout: float = 3.0) -> bool:
+    """Stop the weekly task and retain its reference if it is still active."""
     global _weekly_task
 
-    if not _is_task_alive(_weekly_task):
-        return
-
-    try:
-        try:
-            loop = asyncio.get_running_loop()
-            if loop.is_closed():
-                logger.debug(
-                    "stop_weekly_diagnostic_task: loop مغلق — تخطي"
-                )
-                _weekly_task = None
-                return
-        except RuntimeError:
-            try:
-                _weekly_task.cancel()
-            except Exception:
-                pass
-            _weekly_task = None
-            return
-
-        _weekly_task.cancel()
-        try:
-            await asyncio.wait_for(_weekly_task, timeout=timeout)
-        except (asyncio.CancelledError, asyncio.TimeoutError):
-            pass
-        logger.info("🛑 weekly diagnostic task stopped")
-    except Exception as e:
-        logger.debug(f"stop_weekly_diagnostic_task: {e}")
-    finally:
+    task = _weekly_task
+    if task is None or task.done():
         _weekly_task = None
+        return True
+
+    stopped = await _cancel_and_drain_task(
+        task, timeout, "weekly diagnostic task"
+    )
+    if stopped and _weekly_task is task:
+        _weekly_task = None
+        logger.info("🛑 weekly diagnostic task stopped")
+    return stopped
 
 
 def start_auto_vacuum_task(application) -> bool:
@@ -1490,71 +1506,27 @@ def start_auto_vacuum_task(application) -> bool:
         return False
 
 
-async def stop_auto_vacuum_task(timeout: float = 3.0) -> None:
+async def stop_auto_vacuum_task(timeout: float = 3.0) -> bool:
     """
-    إيقاف مهمة التنظيف.
-
-    🟠 v1.1.5 FIX-AM27: يُلغي أيضاً startup_tune_task.
+    Stop auto-vacuum and startup tuning, retaining references on timeout.
     """
     global _auto_vacuum_task, _startup_tune_task
 
-    try:
-        loop = asyncio.get_running_loop()
-        if loop.is_closed():
-            logger.debug(
-                "stop_auto_vacuum_task: loop مغلق — تخطي"
-            )
-            _auto_vacuum_task = None
-            _startup_tune_task = None
-            return
-    except RuntimeError:
-        if _auto_vacuum_task is not None:
-            try:
-                _auto_vacuum_task.cancel()
-            except Exception:
-                pass
-        if _startup_tune_task is not None:
-            try:
-                _startup_tune_task.cancel()
-            except Exception:
-                pass
-        _auto_vacuum_task = None
+    startup_task = _startup_tune_task
+    startup_stopped = await _cancel_and_drain_task(
+        startup_task, timeout, "startup auto-tuning task"
+    )
+    if startup_stopped and _startup_tune_task is startup_task:
         _startup_tune_task = None
-        return
 
-    # 🟠 v1.1.5 FIX-AM27: إلغاء startup_tune أولاً
-    if _is_task_alive(_startup_tune_task):
-        try:
-            _startup_tune_task.cancel()
-            try:
-                await asyncio.wait_for(
-                    _startup_tune_task, timeout=timeout
-                )
-            except (asyncio.CancelledError, asyncio.TimeoutError):
-                pass
-            logger.debug("🛑 startup_tune task stopped")
-        except Exception as e:
-            logger.debug(f"stop startup_tune: {e}")
-        finally:
-            _startup_tune_task = None
-
-    # ثم auto_vacuum
-    if _is_task_alive(_auto_vacuum_task):
-        try:
-            _auto_vacuum_task.cancel()
-            try:
-                await asyncio.wait_for(
-                    _auto_vacuum_task, timeout=timeout
-                )
-            except (asyncio.CancelledError, asyncio.TimeoutError):
-                pass
-            logger.info("🛑 auto-vacuum task stopped")
-        except Exception as e:
-            logger.debug(f"stop_auto_vacuum_task: {e}")
-        finally:
-            _auto_vacuum_task = None
-    else:
+    vacuum_task = _auto_vacuum_task
+    vacuum_stopped = await _cancel_and_drain_task(
+        vacuum_task, timeout, "auto-vacuum task"
+    )
+    if vacuum_stopped and _auto_vacuum_task is vacuum_task:
         _auto_vacuum_task = None
+
+    return startup_stopped and vacuum_stopped
 
 
 # ═══════════════════════════════════════════════════════════════════
