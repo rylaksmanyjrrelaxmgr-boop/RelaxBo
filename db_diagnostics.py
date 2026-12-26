@@ -3222,18 +3222,7 @@ async def preview_maintenance() -> Dict[str, Any]:
     total = 0
     has_errors = False
     db_type = _get_db_type()
-    allowed_set = (
-        {str(name) for name in allowed_tables if str(name) in deletable}
-        if allowed_tables is not None else None
-    )
-    expected_map = (
-        {str(name): int(count) for name, count in expected_counts.items()}
-        if isinstance(expected_counts, dict) else None
-    )
     for tbl in deletable:
-        if allowed_set is not None and tbl not in allowed_set:
-            result["skipped"].append({"name": tbl, "reason": "not_in_confirmed_plan"})
-            continue
         policy = _CLEANUP_POLICY[tbl]
         col = policy["date_column"]
         days = policy["retention"]
@@ -3296,7 +3285,18 @@ async def run_maintenance(
                     sizes_map[r["table_name"]] = int(r.get("total_bytes") or 0)
         except Exception as e:
             logger.debug(f"run_maintenance sizes: {e}")
+    allowed_set = (
+        {str(name) for name in allowed_tables if str(name) in deletable}
+        if allowed_tables is not None else None
+    )
+    expected_map = (
+        {str(name): int(count) for name, count in expected_counts.items()}
+        if isinstance(expected_counts, dict) else None
+    )
     for tbl in deletable:
+        if allowed_set is not None and tbl not in allowed_set:
+            result["skipped"].append({"name": tbl, "reason": "not_in_confirmed_plan"})
+            continue
         policy = _CLEANUP_POLICY[tbl]
         col = policy["date_column"]
         days = policy["retention"]
