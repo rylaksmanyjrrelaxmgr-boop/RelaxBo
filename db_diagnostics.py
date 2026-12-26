@@ -3386,6 +3386,7 @@ async def run_maintenance(
         )
         for t in tables:
             try:
+                t = _validate_col(t)
                 if db_type == "MYSQL":
                     await db.execute(f"ANALYZE TABLE `{t}`")
                     await db.execute(f"OPTIMIZE TABLE `{t}`")
