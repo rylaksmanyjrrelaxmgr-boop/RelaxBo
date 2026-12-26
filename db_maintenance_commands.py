@@ -73,6 +73,8 @@ import os
 import asyncio
 import logging
 import time
+import json
+import hashlib
 import html as _html_mod
 from typing import Optional, Dict, Any, List
 
@@ -110,6 +112,40 @@ def _parse_version(v) -> tuple:
         return tuple(out) if out else (0, 0, 0)
     except Exception:
         return (0, 0, 0)
+
+
+def _maintenance_plan_fingerprint(preview: Dict[str, Any]) -> str:
+    """Stable digest of the destructive scope shown in a maintenance preview."""
+    if not isinstance(preview, dict):
+        return ""
+    plan = []
+    for item in preview.get("plan") or []:
+        if not isinstance(item, dict):
+            continue
+        plan.append({
+            key: item.get(key)
+            for key in (
+                "name", "column", "days", "max_mb", "size_display",
+                "over_limit", "count", "error", "skip_reason",
+            )
+        })
+    normalized = {
+        "db_type": str(preview.get("db_type") or "").upper(),
+        "total_deletions": int(preview.get("total_deletions") or 0),
+        "has_errors": bool(preview.get("has_errors")),
+        "protected_tables": sorted(
+            str(name) for name in (preview.get("protected_tables") or [])
+        ),
+        "vacuum_tables": sorted(
+            str(name) for name in (preview.get("vacuum_tables") or [])
+        ),
+        "plan": plan,
+    }
+    encoded = json.dumps(
+        normalized, sort_keys=True, ensure_ascii=False,
+        separators=(",", ":"), default=str,
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def _format_version_display(v: str) -> str:
@@ -198,6 +234,7 @@ except ImportError:
 # ═══════════════════════════════════════════════════════════════════
 
 _CONFIRMATION_TIMEOUT_SEC = 300
+_MANUAL_MAINTENANCE_LOCK = asyncio.Lock()
 _WEEKLY_REPORT_INTERVAL_SEC = 7 * 86400
 _WEEKLY_REPORT_INITIAL_DELAY = 3600
 
@@ -493,16 +530,18 @@ async def db_maintenance_command(
             return
 
         if _preview_has_errors(preview):
+            context.user_data.pop('_maint_pending', None)
             text += (
                 "\n\n⚠️ <b>تحذير:</b> بعض استعلامات العدّ فشلت.\n"
-                "💡 تحقق من أسماء الأعمدة في الجداول."
+                "لن يُسمح بالتنفيذ حتى تنجح المعاينة بالكامل."
             )
-
-        context.user_data['_maint_pending'] = {
-            'user_id': user_id,
-            'created_at': time.monotonic(),
-            'preview': preview,
-        }
+        else:
+            context.user_data['_maint_pending'] = {
+                'user_id': user_id,
+                'created_at': time.monotonic(),
+                'preview': preview,
+                'fingerprint': _maintenance_plan_fingerprint(preview),
+            }
 
         await update.message.reply_text(
             text, parse_mode='HTML'
@@ -538,74 +577,134 @@ async def db_maintenance_command(
             )
             return
 
-        context.user_data.pop('_maint_pending', None)
-
-        status_msg = None
-        try:
-            status_msg = await update.message.reply_text(
-                "⏳ <b>جارٍ تنفيذ الصيانة...</b>\n"
-                "قد تستغرق دقائق على قواعد كبيرة.",
-                parse_mode='HTML',
+        if _MANUAL_MAINTENANCE_LOCK.locked():
+            await update.message.reply_text(
+                "⏳ توجد عملية صيانة يدوية قيد التنفيذ. "
+                "انتظر انتهائها قبل تأكيد عملية أخرى."
             )
-        except Exception as e:
-            logger.warning(f"send status msg failed: {e}")
-
-        try:
-            result = await run_maintenance()
-        except Exception as e:
-            logger.error(f"run_maintenance: {e}", exc_info=True)
-            err_text = f"❌ فشلت الصيانة: {_esc(str(e)[:200])}"
-            try:
-                if status_msg is not None:
-                    await status_msg.edit_text(err_text)
-                else:
-                    await update.message.reply_text(err_text)
-            except Exception:
-                pass
             return
-
+        await _MANUAL_MAINTENANCE_LOCK.acquire()
         try:
-            result_text = format_maintenance_result(result)
-        except Exception as e:
-            logger.error(f"format result: {e}", exc_info=True)
-            result_text = (
-                f"⚠️ اكتملت الصيانة "
-                f"({result.get('duration_sec', 0):.2f}s)"
-            )
-
-        try:
-            if status_msg is not None:
-                await status_msg.edit_text(
-                    result_text, parse_mode='HTML'
-                )
-            else:
-                await update.message.reply_text(
-                    result_text, parse_mode='HTML'
-                )
-        except Exception as e:
-            logger.warning(f"edit status: {e}")
             try:
-                await update.message.reply_text(
-                    result_text, parse_mode='HTML'
+                fresh_preview = await preview_maintenance()
+            except Exception as e:
+                logger.error(
+                    "maintenance confirmation preview failed: %s",
+                    e, exc_info=True,
                 )
-            except Exception:
-                pass
+                await update.message.reply_text(
+                    "❌ تعذّر إعادة التحقق من خطة الصيانة. "
+                    "لم يتم تنفيذ أي تغيير؛ أعد المعاينة لاحقاً."
+                )
+                return
 
-        # سجل في قناة المطور
-        try:
-            log_ch = await DB.get_dev_log_channel()
-            if log_ch:
-                await safe_send(
-                    context.bot, log_ch,
-                    f"🧹 <b>صيانة يدوية</b> "
-                    f"(بواسطة <code>{user_id}</code>)\n\n"
-                    + result_text,
+            if _preview_has_errors(fresh_preview):
+                context.user_data.pop('_maint_pending', None)
+                await update.message.reply_text(
+                    "❌ إعادة التحقق احتوت أخطاء. "
+                    "أُلغيت الموافقة؛ أعد المعاينة بعد إصلاحها."
+                )
+                return
+
+            expected_fingerprint = pending.get('fingerprint')
+            actual_fingerprint = _maintenance_plan_fingerprint(fresh_preview)
+            if (
+                not expected_fingerprint
+                or not actual_fingerprint
+                or expected_fingerprint != actual_fingerprint
+            ):
+                context.user_data.pop('_maint_pending', None)
+                await update.message.reply_text(
+                    "⚠️ تغيّرت خطة الصيانة منذ المعاينة. "
+                    "لم يتم تنفيذها. شغّل /db_maintenance لمعاينة "
+                    "الخطة الجديدة ثم أكّدها."
+                )
+                return
+
+            plan = fresh_preview.get('plan') or []
+            allowed_tables = [
+                str(item.get('name'))
+                for item in plan
+                if (
+                    isinstance(item, dict)
+                    and item.get('name')
+                    and item.get('over_limit')
+                    and not item.get('error')
+                    and int(item.get('count', 0) or 0) >= 0
+                )
+            ]
+
+            context.user_data.pop('_maint_pending', None)
+
+            status_msg = None
+            try:
+                status_msg = await update.message.reply_text(
+                    "⏳ <b>جارٍ تنفيذ الصيانة...</b>\n"
+                    "قد تستغرق دقائق على قواعد كبيرة.",
                     parse_mode='HTML',
                 )
-        except Exception as e:
-            logger.debug(f"log maintenance: {e}")
+            except Exception as e:
+                logger.warning(f"send status msg failed: {e}")
 
-        return
+            try:
+                result = await run_maintenance(allowed_tables=allowed_tables)
+            except Exception as e:
+                logger.error(f"run_maintenance: {e}", exc_info=True)
+                err_text = f"❌ فشلت الصيانة: {_esc(str(e)[:200])}"
+                try:
+                    if status_msg is not None:
+                        await status_msg.edit_text(err_text)
+                    else:
+                        await update.message.reply_text(err_text)
+                except Exception:
+                    pass
+                return
+
+            try:
+                result_text = format_maintenance_result(result)
+            except Exception as e:
+                logger.error(f"format result: {e}", exc_info=True)
+                result_text = (
+                    f"⚠️ اكتملت الصيانة "
+                    f"({result.get('duration_sec', 0):.2f}s)"
+                )
+
+            try:
+                if status_msg is not None:
+                    await status_msg.edit_text(
+                        result_text, parse_mode='HTML'
+                    )
+                else:
+                    await update.message.reply_text(
+                        result_text, parse_mode='HTML'
+                    )
+            except Exception as e:
+                logger.warning(f"edit status: {e}")
+                try:
+                    await update.message.reply_text(
+                        result_text, parse_mode='HTML'
+                    )
+                except Exception:
+                    pass
+
+            # سجل في قناة المطور
+            try:
+                log_ch = await DB.get_dev_log_channel()
+                if log_ch:
+                    await safe_send(
+                        context.bot, log_ch,
+                        f"🧹 <b>صيانة يدوية</b> "
+                        f"(بواسطة <code>{user_id}</code>)\n\n"
+                        + result_text,
+                        parse_mode='HTML',
+                    )
+            except Exception as e:
+                logger.debug(f"log maintenance: {e}")
+
+            return
+
+        finally:
+            _MANUAL_MAINTENANCE_LOCK.release()
 
     # ═══════════ CANCEL ═══════════
     if action == "cancel":
