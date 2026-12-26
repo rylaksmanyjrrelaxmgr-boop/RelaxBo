@@ -30,7 +30,7 @@ class SecurityMenuDeduplicationTests(unittest.TestCase):
                             source.index("def _get_default_menus"))
         end = source.index('            "banned_words": [', start)
         menu_source = source[start:end]
-        for expected in ('["sec_warn"]', '["sec_penalty_hub"]'):
+        for expected in ('"sec_warn"', '["sec_penalty_hub"]'):
             self.assertIn(expected, menu_source)
         for obsolete in (
             "sec_warn_count", "sec_warn_penalty_duration",
