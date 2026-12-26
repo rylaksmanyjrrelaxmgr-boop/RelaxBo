@@ -123,6 +123,17 @@ async def _persist_security_setting(chat_id: int, **values) -> bool:
 # v9.7.21-PACKAGE-IMPORT-FIX: مساعد الاستيراد الآمن
 # ═══════════════════════════════════════════════════════════════════
 
+async def _save_security_setting_or_error(
+    query, context, chat_id: int, lang, **values
+) -> bool:
+    """Save one group setting, invalidate its cache, and never report false success."""
+    if not await _persist_security_setting(chat_id, **values):
+        await _show_error(query, context, lang)
+        return False
+    await SecurityCallbacks._invalidate_security_settings_cache(chat_id)
+    return True
+
+
 def _hc_import():
     try:
         from . import handlers_callback
@@ -1379,11 +1390,12 @@ class SecurityCallbacks:
                             _get_security_settings_cached(chat_id))
                 new_val = 1 - _coerce_int(
                     settings.get('delete_banned_words', 0))
-                await DB.update_security_settings(chat_id,
-                    delete_banned_words=new_val)
-                await SecurityCallbacks._invalidate_security_settings_cache(
-                    chat_id
-                )
+                if not await _save_security_setting_or_error(
+                    query, context, chat_id, lang,
+                    delete_banned_words=new_val
+                ):
+                    return
+
                 await SecurityCallbacks._show_banned_words_menu(
                     update, context, query, chat_id, lang)
                 return
@@ -1401,17 +1413,19 @@ class SecurityCallbacks:
                     update_data['auto_reject_join'] = 0
                 elif action == "reject_join" and new_val:
                     update_data['auto_approve_join'] = 0
-                await DB.update_security_settings(chat_id, **update_data)
-                await SecurityCallbacks._invalidate_security_settings_cache(
-                    chat_id
-                )
-                # v5.7.78: toast + return to penalty hub
+                if not await _save_security_setting_or_error(
+                    query, context, chat_id, lang, **update_data
+                ):
+                    return
+
+                # Keep the administrator on the group security settings page.
                 try:
                     await _safe_answer(query, "✅ تم التحديث")
                 except Exception:
                     pass
-                await SecurityCallbacks._show_penalty_hub(
-                    query, context, chat_id, lang)
+                await SecurityCallbacks._render_security_two_phase(
+                    query, context, chat_id, lang,
+                    force_refresh_settings=True)
                 return
             if action == "penalty":
                 await SecurityCallbacks._show_penalty_types(
@@ -1581,8 +1595,10 @@ class SecurityCallbacks:
         settings_ok = False
         try:
             async with DB.transaction() as _conn:
-                await DB.update_security_settings(
+                saved = await DB.update_security_settings(
                     chat_id, conn=_conn, **values)
+                if not saved:
+                    raise RuntimeError("group security settings update returned false")
                 await DB.add_admin_log(
                     chat_id=chat_id, admin_id=user_id,
                     action=action_name, target_id=None,
@@ -1590,7 +1606,9 @@ class SecurityCallbacks:
             settings_ok = True
         except TypeError:
             try:
-                await DB.update_security_settings(chat_id, **values)
+                saved = await DB.update_security_settings(chat_id, **values)
+                if not saved:
+                    raise RuntimeError("group security settings update returned false")
                 settings_ok = True
             except Exception as e:
                 logger.error(f"_apply_all_toggle update: {e}", exc_info=True)
@@ -1616,8 +1634,8 @@ class SecurityCallbacks:
             await _safe_answer(query, "✅ تم التطبيق")
         except Exception:
             pass
-        await SecurityCallbacks._show_penalty_hub(
-            query, context, chat_id, lang)
+        await SecurityCallbacks._render_security_two_phase(
+            query, context, chat_id, lang, force_refresh_settings=True)
 
     # ═══════════════════════════════════════════════════════════════
     # الموجّه المعاملاتي
@@ -1731,15 +1749,11 @@ class SecurityCallbacks:
                     if not await _require_sec_auth(query, context, user_id,
                                                     chat_id, lang):
                         return True
-                    try:
-                        await DB.update_security_settings(
-                            chat_id, auto_penalty=penalty_type)
-                    except Exception as e:
-                        logger.error(f"pen_ update: {e}", exc_info=True)
-                        await _show_error(query, context, lang)
+                    if not await _save_security_setting_or_error(
+                        query, context, chat_id, lang,
+                        auto_penalty=penalty_type
+                    ):
                         return True
-                    await SecurityCallbacks.\
-                        _invalidate_security_settings_cache(chat_id)
                     await _safe_edit(query,
                         await _trans('applying_changes', lang,
                                      "⏳ جاري التطبيق..."),
@@ -1760,9 +1774,10 @@ class SecurityCallbacks:
                     await _trans('invalid_number', lang, "❌"),
                     bot=context.bot)
                 return True
-            await DB.update_security_settings(chat_id, max_warnings=count)
-            await SecurityCallbacks._invalidate_security_settings_cache(
-                chat_id)
+            if not await _save_security_setting_or_error(
+                query, context, chat_id, lang, max_warnings=count
+            ):
+                return True
             # v5.7.77: toast + return to penalty hub
             try:
                 await _safe_answer(query, "✅ تم التحديث")
@@ -1787,16 +1802,11 @@ class SecurityCallbacks:
                     await _trans('invalid_number', lang, "❌"),
                     bot=context.bot)
                 return True
-            try:
-                await DB.update_security_settings(
-                    chat_id, antiflood_messages=value
-                )
-            except Exception as e:
-                logger.error(f"set_antiflood_messages: {e}", exc_info=True)
-                await _show_error(query, context, lang)
+            if not await _save_security_setting_or_error(
+                query, context, chat_id, lang,
+                antiflood_messages=value
+            ):
                 return True
-            await SecurityCallbacks._invalidate_security_settings_cache(
-                chat_id)
             await SecurityCallbacks._show_antiflood_messages_buttons(
                 update, context, query, chat_id, lang
             )
@@ -1816,16 +1826,11 @@ class SecurityCallbacks:
                     await _trans('invalid_number', lang, "❌"),
                     bot=context.bot)
                 return True
-            try:
-                await DB.update_security_settings(
-                    chat_id, antiflood_seconds=value
-                )
-            except Exception as e:
-                logger.error(f"set_antiflood_seconds: {e}", exc_info=True)
-                await _show_error(query, context, lang)
+            if not await _save_security_setting_or_error(
+                query, context, chat_id, lang,
+                antiflood_seconds=value
+            ):
                 return True
-            await SecurityCallbacks._invalidate_security_settings_cache(
-                chat_id)
             await SecurityCallbacks._show_antiflood_seconds_buttons(
                 update, context, query, chat_id, lang
             )
@@ -1846,10 +1851,11 @@ class SecurityCallbacks:
                     await _trans('invalid_penalty_type', lang, "❌"),
                     bot=context.bot)
                 return True
-            await DB.update_security_settings(chat_id,
-                warn_penalty=penalty_type)
-            await SecurityCallbacks._invalidate_security_settings_cache(
-                chat_id)
+            if not await _save_security_setting_or_error(
+                query, context, chat_id, lang,
+                warn_penalty=penalty_type
+            ):
+                return True
             # v5.7.77: toast + return to penalty hub
             try:
                 await _safe_answer(query, "✅ تم التحديث")
@@ -1931,15 +1937,17 @@ class SecurityCallbacks:
                 return True
             valid_types = _get_valid_penalty_types()
             if penalty_type in valid_types:
-                await DB.update_security_settings(chat_id,
-                    delete_penalty=penalty_type)
+                if not await _save_security_setting_or_error(
+                    query, context, chat_id, lang,
+                    delete_penalty=penalty_type
+                ):
+                    return True
             else:
                 await _safe_edit(query,
                     await _trans('invalid_penalty_type', lang, "❌"),
                     bot=context.bot)
                 return True
-            await SecurityCallbacks._invalidate_security_settings_cache(
-                chat_id)
+            # The save helper already invalidated the settings cache.
             # v5.7.77: toast + return to penalty hub
             try:
                 await _safe_answer(query, "✅ تم التحديث")
@@ -2040,9 +2048,10 @@ class SecurityCallbacks:
             settings = (await SecurityCallbacks.
                         _get_security_settings_cached(chat_id))
             new_val = 1 - _coerce_int(settings.get('warn_enabled', 0))
-            await DB.update_security_settings(chat_id, warn_enabled=new_val)
-            await SecurityCallbacks._invalidate_security_settings_cache(
-                chat_id)
+            if not await _save_security_setting_or_error(
+                query, context, chat_id, lang, warn_enabled=new_val
+            ):
+                return True
                         # v5.7.54 warn_toggle_rerender v3: stay on warn section with status
             try:
                 if new_val:
@@ -2096,11 +2105,10 @@ class SecurityCallbacks:
             if action.startswith("penalty_"):
                 action = action[len("penalty_"):]
             if action in _get_valid_penalty_types():
-                await DB.update_security_settings(chat_id,
-                    auto_penalty=action)
-                await SecurityCallbacks._invalidate_security_settings_cache(
-                    chat_id
-                )
+                if not await _save_security_setting_or_error(
+                    query, context, chat_id, lang, auto_penalty=action
+                ):
+                    return True
                 # v5.7.78: toast + return to penalty hub
                 try:
                     await _safe_answer(query, "✅ تم التحديث")
@@ -2161,11 +2169,11 @@ class SecurityCallbacks:
                 return True
             penalty_type = parts[2]
             if penalty_type in _get_valid_penalty_types():
-                await DB.update_security_settings(chat_id,
-                    antiflood_penalty=penalty_type)
-                await SecurityCallbacks._invalidate_security_settings_cache(
-                    chat_id
-                )
+                if not await _save_security_setting_or_error(
+                    query, context, chat_id, lang,
+                    antiflood_penalty=penalty_type
+                ):
+                    return True
                 # v5.7.78: toast + return to penalty hub
                 try:
                     await _safe_answer(query, "✅ تم التحديث")
@@ -2217,11 +2225,11 @@ class SecurityCallbacks:
                 return True
             action_type = parts[2]
             if action_type in _get_valid_penalty_types():
-                await DB.update_security_settings(chat_id,
-                    night_mode_action=action_type)
-                await SecurityCallbacks._invalidate_security_settings_cache(
-                    chat_id
-                )
+                if not await _save_security_setting_or_error(
+                    query, context, chat_id, lang,
+                    night_mode_action=action_type
+                ):
+                    return True
                 # v5.7.78: toast + return to penalty hub
                 try:
                     await _safe_answer(query, "✅ تم التحديث")
@@ -2258,8 +2266,10 @@ class SecurityCallbacks:
             if not await _require_sec_auth(query, context, user_id,
                                             chat_id, lang):
                 return True
-            await DB.update_security_settings(chat_id, violation_strikes=count)
-            await SecurityCallbacks._invalidate_security_settings_cache(chat_id)
+            if not await _save_security_setting_or_error(
+                query, context, chat_id, lang, violation_strikes=count
+            ):
+                return True
             try:
                 await _safe_answer(query, "✅ تم تحديث عدد المخالفات: " + str(count))
             except Exception:

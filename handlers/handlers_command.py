@@ -1125,6 +1125,114 @@ def _safe_truncate_button_title(
 # CommandHandlers
 # ═══════════════════════════════════════════════════════════════════
 
+async def _persist_group_security_text_setting(
+    update, context, user_id: int, lang, chat_id, column: str, raw_text: str
+) -> bool:
+    """Validate, authorize and persist one text-entered group security setting."""
+    if not chat_id:
+        StateManager.clear(user_id)
+        return False
+
+    if not await is_authorized_in_group(context.bot, chat_id, user_id):
+        StateManager.clear(user_id)
+        try:
+            context.user_data.pop("security_chat_id", None)
+            context.user_data.pop("sec_chat", None)
+        except Exception:
+            pass
+        await _safe_edit_or_send(
+            update, context,
+            await _trans('no_permission', lang,
+                         "❌ لم تعد تملك صلاحية إدارة إعدادات هذه المجموعة.")
+        )
+        logger.warning(
+            "GROUP-SECURITY-SETTING-DENIED user=%s chat=%s column=%s",
+            user_id, chat_id, column)
+        return False
+
+    value: Any = raw_text
+    if column in (
+        "max_message_length", "slow_mode_seconds",
+        "antiflood_messages", "antiflood_seconds", "violation_strikes",
+    ):
+        try:
+            value = int(raw_text)
+        except (ValueError, TypeError):
+            await _safe_edit_or_send(
+                update, context,
+                await _trans('invalid_number', lang, "❌ قيمة غير صالحة")
+            )
+            return False
+
+        if value < 0:
+            await _safe_edit_or_send(
+                update, context,
+                await _trans('invalid_number', lang, "❌ يجب أن تكون القيمة غير سالبة")
+            )
+            return False
+        if column == "max_message_length" and not 1 <= value <= 4096:
+            await _safe_edit_or_send(
+                update, context, "❌ طول الرسالة يجب أن يكون بين 1 و4096."
+            )
+            return False
+        if column == "antiflood_messages" and not 1 <= value <= 100:
+            await _safe_edit_or_send(
+                update, context, "❌ عدد الرسائل يجب أن يكون بين 1 و100."
+            )
+            return False
+        if column == "antiflood_seconds" and not 1 <= value <= 3600:
+            await _safe_edit_or_send(
+                update, context, "❌ المدة يجب أن تكون بين 1 و3600 ثانية."
+            )
+            return False
+        if column == "violation_strikes" and not 1 <= value <= 100:
+            await _safe_edit_or_send(
+                update, context, "❌ عدد المخالفات يجب أن يكون بين 1 و100."
+            )
+            return False
+
+    if column in ("night_mode_start", "night_mode_end"):
+        if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", raw_text):
+            await _safe_edit_or_send(
+                update, context,
+                await _trans('invalid_time_format', lang, "❌ الصيغة الصحيحة HH:MM")
+            )
+            return False
+
+    try:
+        saved = await DB.update_security_settings(chat_id, **{column: value})
+        if not saved:
+            raise RuntimeError("update_security_settings returned false")
+    except Exception as exc:
+        logger.error(
+            "GROUP-SECURITY-SETTING-SAVE-FAILED user=%s chat=%s column=%s: %s",
+            user_id, chat_id, column, exc, exc_info=True)
+        await _safe_edit_or_send(
+            update, context, "❌ تعذّر حفظ الإعداد. أعد المحاولة."
+        )
+        return False
+
+    try:
+        from callback_security import SecurityCallbacks
+        await SecurityCallbacks._invalidate_security_settings_cache(chat_id)
+    except Exception as exc:
+        logger.warning(
+            "GROUP-SECURITY-SETTING-CACHE-INVALIDATION-FAILED chat=%s: %s",
+            chat_id, exc, exc_info=True)
+
+    StateManager.clear(user_id)
+    try:
+        context.user_data.pop("security_chat_id", None)
+        context.user_data.pop("sec_chat", None)
+    except Exception:
+        pass
+    await _safe_edit_or_send(
+        update, context,
+        await _trans('saved_success', lang, "✅ تم الحفظ")
+    )
+    return True
+
+
 class CommandHandlers:
 
     @staticmethod
@@ -2955,39 +3063,9 @@ class CommandHandlers:
                 (context.user_data or {}).get("security_chat_id")
                 or (context.user_data or {}).get("sec_chat")
             )
-            StateManager.clear(user_id)
-            if not chat_id:
-                return
-            value: Any = text
-            if col in ("max_message_length", "slow_mode_seconds",
-                       "antiflood_messages", "antiflood_seconds",
-                       "violation_strikes"):
-                try:
-                    value = int(text)
-                except (ValueError, TypeError):
-                    await _safe_edit_or_send(
-                        update, context,
-                        await _trans('invalid_number', lang,
-                                     "❌ قيمة غير صالحة")
-                    )
-                    return
-            try:
-                await DB.update_security_settings(chat_id, **{col: value})
-                try:
-                    from callback_security import SecurityCallbacks
-                    await SecurityCallbacks._invalidate_security_settings_cache(
-                        chat_id
-                    )
-                except Exception:
-                    pass
-                await _safe_edit_or_send(
-                    update, context,
-                    await _trans('saved_success', lang, "✅ تم الحفظ")
-                )
-            except Exception as e:
-                logger.warning(
-                    "handle_text/security %s: %s", col, e
-                )
+            await _persist_group_security_text_setting(
+                update, context, user_id, lang, chat_id, col, text
+            )
             return
 
         _SCHED_MAP = {
