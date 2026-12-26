@@ -3,6 +3,35 @@ import unittest
 import db_diagnostics as diag
 
 
+class TelegramProbeSampleAgeTests(unittest.TestCase):
+    def test_missing_sample_timestamp_is_reported_as_unavailable(self):
+        self.assertEqual(
+            diag._telegram_sample_freshness({}, now=100.0),
+            "عمر العينة غير متاح",
+        )
+
+    def test_recent_telegram_sample_is_marked_fresh(self):
+        result = diag._telegram_sample_freshness(
+            {"sampled_at": 98.0}, now=100.0
+        )
+        self.assertIn("عمر العينة: 2s", result)
+        self.assertIn("قياس حديث", result)
+
+    def test_cached_telegram_sample_age_is_reported_without_changing_latency(self):
+        result = diag._telegram_sample_freshness(
+            {"sampled_at": 40.0}, now=100.0
+        )
+        self.assertIn("عمر العينة: 60s", result)
+        self.assertIn("مخزنة مؤقتاً", result)
+        self.assertIn("TTL=300s", result)
+
+    def test_sample_older_than_cache_ttl_is_marked_stale(self):
+        result = diag._telegram_sample_freshness(
+            {"sampled_at": 1.0}, now=400.0
+        )
+        self.assertIn("أقدم من مدة التخزين", result)
+
+
 class RegionDiagnosticsTests(unittest.TestCase):
     def test_aiven_aws_cloud_name_normalizes_to_region(self):
         self.assertEqual(
