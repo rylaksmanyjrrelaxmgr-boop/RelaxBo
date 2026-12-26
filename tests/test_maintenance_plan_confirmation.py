@@ -341,7 +341,7 @@ class MaintenanceBoundedExecutionTests(unittest.IsolatedAsyncioTestCase):
             "time": time,
             "logger": logging.getLogger(__name__),
             "_get_db": lambda: FakeDB(),
-            "_get_db_type": lambda: "POSTGRES",
+            "_get_db_type": lambda: db_type,
             "_CLEANUP_POLICY": {
                 "posts": {
                     "protected": False, "date_column": "created_at",
@@ -353,7 +353,7 @@ class MaintenanceBoundedExecutionTests(unittest.IsolatedAsyncioTestCase):
                 },
             },
             "_SQL_TABLE_TOTAL_SIZE": "size-query",
-            "_is_postgres": lambda: True,
+            "_is_postgres": lambda: db_type == "POSTGRES",
             "_build_cleanup_where": lambda *args: "created_at < cutoff",
             "_validate_col": lambda name: name,
             "_fmt_bytes": lambda value: str(value),
