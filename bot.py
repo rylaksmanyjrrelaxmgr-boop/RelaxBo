@@ -71,6 +71,32 @@ from aiohttp import web
 
 from health_state import is_ready as _is_health_ready, set_ready as _set_health_ready
 
+async def _cancel_and_drain_pending_tasks(
+    tasks, timeout: float = 5.0, label: str = "event-loop"
+) -> bool:
+    """Cancel pending tasks and wait only for a bounded shutdown grace period."""
+    pending = {task for task in tasks if task is not None and not task.done()}
+    if not pending:
+        return True
+    for task in pending:
+        task.cancel()
+    try:
+        _done, still_pending = await asyncio.wait(
+            pending, timeout=max(0.0, float(timeout))
+        )
+    except asyncio.CancelledError:
+        logger.warning("%s final task drain was cancelled", label)
+        return False
+    if still_pending:
+        logger.error(
+            "%d task(s) remain after %s shutdown grace period (%.1fs); "
+            "event-loop teardown may interrupt them",
+            len(still_pending), label, timeout,
+        )
+        return False
+    return True
+
+
 if __name__ == "__main__":
     _existing_bot = sys.modules.get('bot')
     _main_mod = sys.modules.get('__main__')
@@ -4094,15 +4120,11 @@ if __name__ == "__main__":
                 except Exception:
                     pass
                 if pending:
-                    logger.info("⏳ إلغاء %d مهمة معلّقة...", len(pending))
-                    for _t in pending:
-                        _t.cancel()
-                    try:
-                        _loop.run_until_complete(
-                            asyncio.gather(*pending, return_exceptions=True)
+                    _loop.run_until_complete(
+                        _cancel_and_drain_pending_tasks(
+                            pending, timeout=5.0, label="final event-loop"
                         )
-                    except Exception:
-                        pass
+                    )
                 try:
                     if _DETECTORS_HAS_SHUTDOWN_HELPER:
                         _result = None
