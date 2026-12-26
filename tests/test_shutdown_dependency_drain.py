@@ -113,6 +113,51 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(app.updater.running)
         self.assertEqual(app.shutdown_calls, 1)
 
+    async def test_cancelled_partial_cleanup_keeps_application_registered(self):
+        ns = self._managed_namespace()
+        ns.update({"_safe_cleanup": None, "RUNNING": {}})
+        _extract_functions(
+            "managed_bots_runner.py",
+            {"_safe_cleanup", "_retain_after_failed_cleanup"},
+            ns,
+        )
+        updater_started = asyncio.Event()
+        never_release = asyncio.Event()
+
+        class Updater:
+            running = True
+
+            async def stop(self):
+                updater_started.set()
+                await never_release.wait()
+                self.running = False
+
+        class App:
+            running = True
+
+            def __init__(self):
+                self.updater = Updater()
+                self.shutdown_calls = 0
+
+            async def stop(self):
+                self.running = False
+
+            async def shutdown(self):
+                self.shutdown_calls += 1
+
+        app = App()
+        cleanup = asyncio.create_task(
+            ns["_retain_after_failed_cleanup"](92, app)
+        )
+        await updater_started.wait()
+        cleanup.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await cleanup
+
+        self.assertIs(ns["RUNNING"][92], app)
+        self.assertTrue(app.updater.running)
+        self.assertEqual(app.shutdown_calls, 0)
+
     async def test_managed_bot_handle_is_retained_until_stop_finishes(self):
         ns = self._managed_namespace()
         started = asyncio.Event()
