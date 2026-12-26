@@ -219,7 +219,7 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
             "            if base_data == CB.PUB_ALL:", clear_start)
         self.assertIn("published = 2", callback[clear_start:clear_end])
         self.assertIn("COALESCE(published, 0) <> 2", callback[clear_start:clear_end])
-        self.assertIn("قيد الإرسال/نتيجة غير محسومة",
+        self.assertIn("قيد الإرسال أو بنتيجة غير مؤكدة",
                       callback[callback.index("async def _show_post_list"):
                                callback.index("async def _show_admin_channels")])
 
