@@ -104,12 +104,14 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(cleaned)
         self.assertIs(ns["RUNNING"][91], app)
         self.assertTrue(app.updater.running)
+        # Do not tear down Application resources while polling is still active.
+        self.assertEqual(app.shutdown_calls, 0)
 
         stopped = await ns["stop_one"](91, timeout=1.0)
         self.assertTrue(stopped)
         self.assertNotIn(91, ns["RUNNING"])
         self.assertFalse(app.updater.running)
-        self.assertGreaterEqual(app.shutdown_calls, 2)
+        self.assertEqual(app.shutdown_calls, 1)
 
     async def test_managed_bot_handle_is_retained_until_stop_finishes(self):
         ns = self._managed_namespace()
