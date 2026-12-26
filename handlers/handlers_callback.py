@@ -3151,8 +3151,9 @@ class CallbackHandlers:
                 "photo", "video", "document", "audio", "animation",
                 "voice", "sticker", "video_note",
             }
-            if media_type and (
-                media_type not in supported_media_types or not media_file_id
+            if (
+                bool(media_type) != bool(media_file_id)
+                or (media_type and media_type not in supported_media_types)
             ):
                 logger.error(
                     "MANUAL-PUBLISH-INVALID-MEDIA post=%s type=%s "
@@ -3294,8 +3295,12 @@ class CallbackHandlers:
                 try:
                     released = await DB.release_post_publish_claim(
                         post_id, ch_db_id)
-                    if released:
-                        await DB.increment_post_fail(post_id)
+                    if not released:
+                        logger.critical(
+                            "MANUAL-PUBLISH-RATE-LIMIT-CLAIM-HELD "
+                            "post=%s channel=%s; release not confirmed",
+                            post_id, ch_db_id,
+                        )
                 except Exception as release_error:
                     logger.critical(
                         "PUBLISH-CLAIM-RELEASE-FAILED post=%s channel=%s: %s",
