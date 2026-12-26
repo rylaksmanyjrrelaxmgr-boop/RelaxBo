@@ -1392,45 +1392,184 @@ GROUP_COMMANDS = [
 # Helpers
 # ═══════════════════════════════════════════════════════════════════
 
-async def _shutdown_detector_tasks(timeout: float = 3.0) -> None:
-    if not _SPAM_DETECTOR_AVAILABLE or _detectors_module is None:
-        return
-    if _DETECTORS_HAS_SHUTDOWN_HELPER:
-        try:
-            try:
-                _loop = asyncio.get_running_loop()
-                result = _shutdown_default_executor_fn(_loop, timeout=timeout)
-            except TypeError:
-                result = _shutdown_default_executor_fn(timeout=timeout)
-            if asyncio.iscoroutine(result):
-                await asyncio.wait_for(result, timeout=timeout + 0.5)
-            return
-        except Exception:
-            pass
-    if callable(_shutdown_detector_pool_fn):
-        try:
-            result = _shutdown_detector_pool_fn()
-            if asyncio.iscoroutine(result):
-                await asyncio.wait_for(result, timeout=timeout)
-        except Exception:
-            pass
+_detector_shutdown_task = None
+_db_pool_shutdown_task = None
 
-async def _shutdown_db_pool(timeout: float = 5.0) -> None:
-    if not hasattr(DB, "close_pool") and not hasattr(DB, "close"):
-        return
-    _fn_name = "close_pool" if hasattr(DB, "close_pool") else "close"
-    _fn = getattr(DB, _fn_name, None)
-    if not callable(_fn):
-        return
+
+async def _wait_for_shutdown_awaitable(
+    result, timeout: float, label: str
+) -> bool:
+    """Wait without discarding a still-running shutdown task."""
+    global _detector_shutdown_task, _db_pool_shutdown_task
+    task = asyncio.ensure_future(result)
+    done, pending = await asyncio.wait(
+        {task}, timeout=max(0.1, float(timeout))
+    )
+    if pending:
+        logger.error(
+            "%s shutdown is still active after %.1fs; task retained",
+            label, timeout,
+        )
+        return False
     try:
-        result = _fn()
-        if asyncio.iscoroutine(result):
-            await asyncio.wait_for(result, timeout=timeout)
-        logger.info("✅ DB.%s() — pool مغلق", _fn_name)
-    except asyncio.TimeoutError:
-        logger.warning("⚠️ DB.%s() timeout", _fn_name)
-    except Exception:
-        pass
+        error = task.exception()
+    except asyncio.CancelledError:
+        error = None
+    if error is not None:
+        logger.error("%s shutdown failed: %s", label, error)
+        return False
+    return True
+
+
+async def _shutdown_detector_tasks(timeout: float = 3.0) -> bool:
+    global _detector_shutdown_task
+    if not _SPAM_DETECTOR_AVAILABLE or _detectors_module is None:
+        return True
+
+    if _detector_shutdown_task is not None:
+        task = _detector_shutdown_task
+        done, pending = await asyncio.wait(
+            {task}, timeout=max(0.1, float(timeout))
+        )
+        if pending:
+            logger.error("Detector executor shutdown remains active")
+            return False
+        _detector_shutdown_task = None
+        try:
+            task.result()
+        except asyncio.CancelledError:
+            return False
+        except Exception as error:
+            logger.error("Detector executor shutdown failed: %s", error)
+            return False
+        return True
+
+    shutdown_fn = (
+        _shutdown_default_executor_fn
+        if _DETECTORS_HAS_SHUTDOWN_HELPER
+        else _shutdown_detector_pool_fn
+    )
+    if not callable(shutdown_fn):
+        return True
+
+    try:
+        if shutdown_fn is _shutdown_default_executor_fn:
+            try:
+                result = shutdown_fn(asyncio.get_running_loop(), timeout=timeout)
+            except TypeError:
+                result = shutdown_fn(timeout=timeout)
+        else:
+            result = shutdown_fn()
+    except Exception as error:
+        logger.error("Detector executor shutdown invocation failed: %s", error)
+        return False
+
+    if not asyncio.iscoroutine(result) and not hasattr(result, "__await__"):
+        return True
+
+    _detector_shutdown_task = asyncio.ensure_future(result)
+    done, pending = await asyncio.wait(
+        {_detector_shutdown_task}, timeout=max(0.1, float(timeout))
+    )
+    if pending:
+        logger.error(
+            "Detector executor shutdown timed out; task retained for drain"
+        )
+        return False
+    task = _detector_shutdown_task
+    _detector_shutdown_task = None
+    try:
+        task.result()
+    except asyncio.CancelledError:
+        return False
+    except Exception as error:
+        logger.error("Detector executor shutdown failed: %s", error)
+        return False
+    return True
+
+
+async def _shutdown_db_pool(timeout: float = 5.0) -> bool:
+    global _db_pool_shutdown_task
+    if _db_pool_shutdown_task is not None:
+        task = _db_pool_shutdown_task
+        done, pending = await asyncio.wait(
+            {task}, timeout=max(0.1, float(timeout))
+        )
+        if pending:
+            logger.error("DB pool close remains active")
+            return False
+        _db_pool_shutdown_task = None
+        try:
+            task.result()
+        except asyncio.CancelledError:
+            return False
+        except Exception as error:
+            logger.error("DB pool close failed: %s", error)
+            return False
+        return True
+
+    if not hasattr(DB, "close_pool") and not hasattr(DB, "close"):
+        return True
+    fn_name = "close_pool" if hasattr(DB, "close_pool") else "close"
+    fn = getattr(DB, fn_name, None)
+    if not callable(fn):
+        return True
+    try:
+        result = fn()
+    except Exception as error:
+        logger.error("DB.%s() invocation failed: %s", fn_name, error)
+        return False
+    if asyncio.iscoroutine(result) or hasattr(result, "__await__"):
+        _db_pool_shutdown_task = asyncio.ensure_future(result)
+        done, pending = await asyncio.wait(
+            {_db_pool_shutdown_task}, timeout=max(0.1, float(timeout))
+        )
+        if pending:
+            logger.error("DB.%s() timed out; close task retained", fn_name)
+            return False
+        task = _db_pool_shutdown_task
+        _db_pool_shutdown_task = None
+        try:
+            task.result()
+        except asyncio.CancelledError:
+            return False
+        except Exception as error:
+            logger.error("DB.%s() failed: %s", fn_name, error)
+            return False
+    logger.info("✅ DB.%s() — pool مغلق", fn_name)
+    return True
+
+
+async def _cancel_and_drain_task(
+    task: Optional[asyncio.Task], timeout: float, label: str
+) -> bool:
+    """Cancel a task and return False while it is still using resources."""
+    if task is None or task.done():
+        return True
+    try:
+        task.cancel()
+        done, pending = await asyncio.wait(
+            {task}, timeout=max(0.1, float(timeout))
+        )
+    except asyncio.CancelledError:
+        raise
+    except Exception as error:
+        logger.warning("%s shutdown wait failed: %s", label, error)
+        return False
+    if pending:
+        logger.error(
+            "%s still active after %.1fs; dependent resources must stay open",
+            label, timeout,
+        )
+        return False
+    for completed in done:
+        try:
+            error = completed.exception()
+        except asyncio.CancelledError:
+            error = None
+        if error is not None:
+            logger.warning("%s exited with error during shutdown: %s", label, error)
+    return True
 
 
 # 🆕 v5.7.22: helper داخلي — يقيس كل استدعاء DB.get_admin_list (أو ما شابه)
@@ -3753,11 +3892,16 @@ async def main():
         _set_health_ready(False)
         # Stop accepting new webhook updates before draining the worker.
         _utils_module._telegram_app = None
+        _shutdown_dependencies_stopped = True
         try:
-            await _utils_module.webhook_inbox.stop_webhook_inbox_worker(
+            _webhook_stopped = await _utils_module.webhook_inbox.stop_webhook_inbox_worker(
                 timeout=10.0
             )
+            if _webhook_stopped is False:
+                _shutdown_dependencies_stopped = False
+                logger.error("Webhook inbox still active; DB close is blocked")
         except Exception:
+            _shutdown_dependencies_stopped = False
             logger.exception("Webhook inbox worker shutdown failed")
         try:
             await _shutdown_group_log()
@@ -3766,74 +3910,84 @@ async def main():
 
         if _NOTIFY_TASKS:
             try:
-                await asyncio.wait_for(
-                    asyncio.gather(*_NOTIFY_TASKS, return_exceptions=True),
-                    timeout=_NOTIFY_SHUTDOWN_TIMEOUT,
+                done, pending = await asyncio.wait(
+                    set(_NOTIFY_TASKS), timeout=_NOTIFY_SHUTDOWN_TIMEOUT
                 )
-            except asyncio.TimeoutError:
-                for _t in list(_NOTIFY_TASKS):
-                    _t.cancel()
+                if pending:
+                    for task in pending:
+                        task.cancel()
+                    done_after_cancel, pending = await asyncio.wait(
+                        pending, timeout=2.0
+                    )
+                if pending:
+                    _shutdown_dependencies_stopped = False
+                    logger.error(
+                        "%d notification task(s) remain active; DB close blocked",
+                        len(pending),
+                    )
             except asyncio.CancelledError:
                 raise
-
-        if _GIL_LAG_MONITOR_TASK is not None and not _GIL_LAG_MONITOR_TASK.done():
-            try:
-                _GIL_LAG_MONITOR_TASK.cancel()
-                try:
-                    await _GIL_LAG_MONITOR_TASK
-                except Exception:
-                    pass
             except Exception:
-                pass
+                _shutdown_dependencies_stopped = False
+                logger.exception("Notification task drain failed")
 
-        if _commands_task is not None and not _commands_task.done():
+        for task, label, timeout in (
+            (_GIL_LAG_MONITOR_TASK, "GIL lag monitor", 3.0),
+            (_commands_task, "command registration", 3.0),
+            (_managed_bots_task, "managed-bot startup", 5.0),
+        ):
             try:
-                _commands_task.cancel()
-                try:
-                    await asyncio.wait_for(_commands_task, timeout=3.0)
-                except (asyncio.TimeoutError, asyncio.CancelledError, Exception):
-                    pass
+                if not await _cancel_and_drain_task(task, timeout, label):
+                    _shutdown_dependencies_stopped = False
+            except asyncio.CancelledError:
+                _shutdown_dependencies_stopped = False
+                logger.warning("%s drain was cancelled", label)
             except Exception:
-                pass
+                _shutdown_dependencies_stopped = False
+                logger.exception("%s drain failed", label)
 
-        if _managed_bots_task is not None and not _managed_bots_task.done():
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        if tasks:
             try:
-                await asyncio.wait_for(_managed_bots_task, timeout=5.0)
-            except asyncio.TimeoutError:
-                try:
-                    _managed_bots_task.cancel()
-                except Exception:
-                    pass
-            except Exception:
-                pass
-
-        for t in tasks:
-            if not t.done():
-                t.cancel()
-        try:
-            await asyncio.wait_for(
-                asyncio.gather(*tasks, return_exceptions=True),
-                timeout=_BG_TASKS_SHUTDOWN_TIMEOUT,
-            )
-        except (asyncio.TimeoutError, asyncio.CancelledError):
-            pass
+                done, pending = await asyncio.wait(
+                    set(tasks), timeout=_BG_TASKS_SHUTDOWN_TIMEOUT
+                )
+                if pending:
+                    _shutdown_dependencies_stopped = False
+                    logger.error(
+                        "%d background task(s) remain active; DB close blocked",
+                        len(pending),
+                    )
+            except asyncio.CancelledError:
+                _shutdown_dependencies_stopped = False
+                logger.warning("Background task drain was cancelled")
 
         if _MAINT_CMDS_AVAILABLE and callable(stop_weekly_diagnostic_task):
             try:
-                await stop_weekly_diagnostic_task(timeout=3.0)
+                stopped = await stop_weekly_diagnostic_task(timeout=3.0)
+                if stopped is False:
+                    _shutdown_dependencies_stopped = False
             except Exception:
-                pass
+                _shutdown_dependencies_stopped = False
+                logger.exception("Weekly diagnostic task shutdown failed")
 
         if _MAINT_CMDS_AVAILABLE and callable(stop_auto_vacuum_task):
             try:
-                await stop_auto_vacuum_task(timeout=3.0)
+                stopped = await stop_auto_vacuum_task(timeout=3.0)
+                if stopped is False:
+                    _shutdown_dependencies_stopped = False
             except Exception:
-                pass
+                _shutdown_dependencies_stopped = False
+                logger.exception("Auto-vacuum task shutdown failed")
 
         try:
-            await _shutdown_detector_tasks(timeout=3.0)
+            if not await _shutdown_detector_tasks(timeout=3.0):
+                _shutdown_dependencies_stopped = False
         except Exception:
-            pass
+            _shutdown_dependencies_stopped = False
+            logger.exception("Detector task shutdown failed")
 
         try:
             await _shutdown_log_dispatcher(timeout=5.0)
@@ -3851,33 +4005,44 @@ async def main():
             except Exception:
                 pass
 
-        if not app_shutdown_done:
+        try:
+            from managed_bots_runner import stop_all_managed_bots
+            managed_stopped = await stop_all_managed_bots(timeout=15.0)
+            if managed_stopped is False:
+                _shutdown_dependencies_stopped = False
+                logger.error("Managed bots remain active; DB close is blocked")
+        except Exception as _mb_e:
+            _shutdown_dependencies_stopped = False
+            logger.exception("Managed bots shutdown failed: %s", _mb_e)
+
+        if not app_shutdown_done and _shutdown_dependencies_stopped:
             try:
                 if getattr(app, "running", False):
-                    try:
-                        await app.stop()
-                    except Exception:
-                        pass
-            except Exception:
-                pass
-            try:
+                    await app.stop()
                 await app.shutdown()
                 app_shutdown_done = True
             except asyncio.CancelledError:
                 raise
             except Exception:
-                pass
+                _shutdown_dependencies_stopped = False
+                logger.exception("Main Telegram application shutdown failed")
+        elif not _shutdown_dependencies_stopped:
+            logger.error(
+                "Skipping Application.stop/shutdown because DB-dependent "
+                "tasks may still be active"
+            )
 
-        try:
-            from managed_bots_runner import stop_all_managed_bots
-            await stop_all_managed_bots(timeout=15.0)
-        except Exception as _mb_e:
-            logger.warning("⚠️ managed_bots shutdown: %s", _mb_e)
-
-        try:
-            await _shutdown_db_pool(timeout=5.0)
-        except Exception:
-            pass
+        if _shutdown_dependencies_stopped:
+            try:
+                if not await _shutdown_db_pool(timeout=5.0):
+                    logger.error("DB pool close did not complete")
+            except Exception:
+                logger.exception("DB pool close failed")
+        else:
+            logger.error(
+                "Skipping DB pool close: one or more dependent tasks "
+                "were not confirmed stopped"
+            )
 
         if _early_runner is not None:
             try:
