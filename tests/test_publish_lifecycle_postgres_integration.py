@@ -100,6 +100,7 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 CREATE TABLE user_channels (
                     id INTEGER PRIMARY KEY,
                     user_id BIGINT NOT NULL,
+                    banned INTEGER NOT NULL DEFAULT 0,
                     removed_at TIMESTAMP
                 )
             """)
