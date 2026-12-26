@@ -142,6 +142,7 @@ class PublishRecycleRegressionTests(unittest.IsolatedAsyncioTestCase):
                 "id": 901, "text": "stale cached row"
             })
             set_next_post = AsyncMock()
+            invalidate = AsyncMock()
 
         db = _DatabaseWithRecycledPost()
         cache = _StalePostsCache()
@@ -158,6 +159,7 @@ class PublishRecycleRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(db.updates), 1)
         cache.get_next_post.assert_not_awaited()
         cache.set_next_post.assert_not_awaited()
+        cache.invalidate.assert_awaited_once_with(44)
 
     async def test_cache_lookup_failure_falls_back_to_global_invalidation(self):
         class _FailingLookupDB:
