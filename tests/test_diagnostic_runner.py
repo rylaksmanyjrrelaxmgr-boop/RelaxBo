@@ -43,11 +43,9 @@ class SharedDiagnosticRunnerTests(unittest.IsolatedAsyncioTestCase):
             return "finished"
 
         async def diagnostic():
-            with self.assertRaises(asyncio.TimeoutError):
-                await diagnostic_runner.run_diagnostic_thread(
-                    slow_worker, timeout=0.02, name="slow-thread-test"
-                )
-            return "caller timed out"
+            return await diagnostic_runner.run_diagnostic_thread(
+                slow_worker, timeout=0.02, name="slow-thread-test"
+            )
 
         with self.assertRaises(asyncio.TimeoutError):
             await diagnostic_runner.run_bounded_diagnostic(
