@@ -1192,7 +1192,7 @@ async def _persist_group_security_text_setting(
             return False
 
     if column in ("night_mode_start", "night_mode_end"):
-        if not re.fullmatch(r"(?:[01]\\d|2[0-3]):[0-5]\\d", raw_text):
+        if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", raw_text):
             await _safe_edit_or_send(
                 update, context,
                 await _trans('invalid_time_format', lang, "❌ الصيغة الصحيحة HH:MM")
