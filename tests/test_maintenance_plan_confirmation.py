@@ -208,10 +208,9 @@ class MaintenanceAllowedTablesTests(unittest.IsolatedAsyncioTestCase):
 
         result = await run_maintenance(allowed_tables=["posts"], expected_counts={"posts": 4})
 
-        self.assertEqual(
-            executed,
-            ['DELETE FROM posts WHERE created_at < cutoff'],
-        )
+        self.assertEqual(len(executed), 1)
+        self.assertIn("WITH candidates", executed[0])
+        self.assertIn("LIMIT 4", executed[0])
         self.assertEqual(result["deletions"], {"posts": 4})
         self.assertIn(
             {"name": "comments", "reason": "not_in_confirmed_plan"},
