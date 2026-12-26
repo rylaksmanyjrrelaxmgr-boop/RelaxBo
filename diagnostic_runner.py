@@ -61,7 +61,11 @@ async def run_bounded_diagnostic(name, coro_factory, timeout=20.0):
     """Return on deadline while retaining the lock until all work exits."""
     global _ACTIVE_DIAGNOSTIC_TASK
 
-    if _DIAGNOSTIC_LOCK.locked() or _ACTIVE_DIAGNOSTIC_TASK is not None:
+    if (
+        _DIAGNOSTIC_LOCK.locked()
+        or _ACTIVE_DIAGNOSTIC_TASK is not None
+        or _ACTIVE_DIAGNOSTIC_CHILD_TASKS
+    ):
         raise DiagnosticBusyError("another database diagnostic is still running")
 
     await _DIAGNOSTIC_LOCK.acquire()
