@@ -38,6 +38,33 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
             namespace,
         )
 
+    async def test_managed_bot_running_check_requires_live_app_and_updater(self):
+        ns = self._managed_namespace()
+
+        class Updater:
+            running = True
+
+        class App:
+            running = True
+            updater = Updater()
+
+        app = App()
+        self.assertTrue(ns["_managed_application_is_running"](app))
+
+        app.updater.running = False
+        self.assertFalse(ns["_managed_application_is_running"](app))
+
+        app.updater.running = True
+        app.running = False
+        self.assertFalse(ns["_managed_application_is_running"](app))
+
+        source = (ROOT / "managed_bots_runner.py").read_text(encoding="utf-8")
+        self.assertIn(
+            "existing_token == token and _managed_application_is_running(existing)",
+            source,
+        )
+        self.assertIn("attempting safe recovery", source)
+
     async def test_managed_bot_handle_is_retained_until_stop_finishes(self):
         ns = self._managed_namespace()
         started = asyncio.Event()
