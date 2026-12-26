@@ -3297,6 +3297,13 @@ async def run_maintenance(
         if allowed_set is not None and tbl not in allowed_set:
             result["skipped"].append({"name": tbl, "reason": "not_in_confirmed_plan"})
             continue
+        if allowed_set is not None and (
+            expected_map is None or tbl not in expected_map
+        ):
+            result["skipped"].append({
+                "name": tbl, "reason": "missing_confirmed_count"
+            })
+            continue
         policy = _CLEANUP_POLICY[tbl]
         col = policy["date_column"]
         days = policy["retention"]
@@ -3367,8 +3374,13 @@ async def run_maintenance(
             result['deletions'][tbl] = 0
             result['deletion_errors'][tbl] = str(e)[:100]
     if db_type == "SQLITE":
-        try:
-            await db.execute("VACUUM")
+        if allowed_vacuum_tables is not None and not allowed_vacuum_tables:
+            result["vacuum"]["details"].append(
+                ("__sqlite_full__", True, "no confirmed vacuum scope; skipped")
+            )
+        else:
+            try:
+                await db.execute("VACUUM")
             try:
                 await db.execute("ANALYZE")
             except Exception:
