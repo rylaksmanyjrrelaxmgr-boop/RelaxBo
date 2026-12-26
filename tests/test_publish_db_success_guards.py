@@ -39,6 +39,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             yield object()
 
         db.transaction = transaction
+        db.fetchval = AsyncMock(return_value=None)
         db._execute_with_conn = AsyncMock(return_value=0)
         db._fetchval_with_conn = AsyncMock(return_value=22)
 
