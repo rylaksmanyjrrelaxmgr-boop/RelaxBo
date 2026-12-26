@@ -1144,9 +1144,13 @@ class ChannelsPostsMixin:
                     )
 
                 for row in rows or []:
-                    channel_id = (
-                        row.get("id") if isinstance(row, dict) else row["id"]
-                    )
+                    if isinstance(row, dict):
+                        channel_id = row.get("id")
+                    else:
+                        try:
+                            channel_id = row["id"]
+                        except (KeyError, TypeError, IndexError):
+                            channel_id = row[0]
                     active_claims = await self._fetchval_with_conn(
                         conn,
                         "SELECT COUNT(*) FROM posts "
