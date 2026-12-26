@@ -7620,7 +7620,7 @@ class Database(
                     conn,
                     "UPDATE posts SET published = 1, "
                     "published_at = ?, fail_count = 0 "
-                    "WHERE id = ? AND channel_db_id = ?",
+                    "WHERE id = ? AND channel_db_id = ? AND published = 2",
                     now, post_id, channel_db_id)
                 if not updated:
                     logger.warning(
