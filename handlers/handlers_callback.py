@@ -1752,8 +1752,20 @@ class CallbackHandlers:
             if base_data == CB.POST_CLEAR:
                 active = await DB.get_active_channel(user_id)
                 if active:
+                    active_claims = await DB.fetchval(
+                        "SELECT COUNT(*) FROM posts "
+                        "WHERE channel_db_id = ? AND published = 2",
+                        (active,), default=0)
+                    if int(active_claims or 0) > 0:
+                        await safe_send(
+                            context.bot, user_id,
+                            "⚠️ لا يمكن مسح المنشورات الآن؛ توجد عملية نشر "
+                            "قيد التنفيذ أو نتيجة إرسال غير مؤكدة. "
+                            "لن نحذفها حتى لا نفقد منشوراً جارياً أو نكرر إرساله.")
+                        return
                     await DB.execute(
-                        "DELETE FROM posts WHERE channel_db_id=?",
+                        "DELETE FROM posts WHERE channel_db_id=? "
+                        "AND published <> 2",
                         (active,))
                     await _invalidate_after_channel_change(
                         user_id, active)
