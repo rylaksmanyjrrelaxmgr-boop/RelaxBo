@@ -30,6 +30,9 @@ class _PostgresPostsDB(ChannelsPostsMixin):
     async def _get_channel_lock(self, channel_db_id):
         return asyncio.Lock()
 
+    async def _has_removed_at_column(self):
+        return True
+
     @staticmethod
     def _prepare(query):
         index = 0
