@@ -3786,6 +3786,20 @@ class BackgroundTasks:
         try:
             await _send()
             return True
+        except Forbidden as e:
+            if delivery_confirmed:
+                logger.critical(
+                    "PUBLISH-PARTIAL-DELIVERY-FORBIDDEN post=%s channel=%s "
+                    "error=%s; claim retained",
+                    post.get("id"), channel_id, e, exc_info=True,
+                )
+                return "forbidden_partial"
+            logger.warning(
+                "PUBLISH-FORBIDDEN post=%s channel=%s error=%s; "
+                "Telegram rejected before delivery",
+                post.get("id"), channel_id, e,
+            )
+            return "forbidden"
         except RetryAfter as e:
             if not delivery_confirmed:
                 logger.warning(
@@ -3851,6 +3865,63 @@ class BackgroundTasks:
 
             delivery = await BackgroundTasks._publish_post(
                 bot, ch['channel_id'], post)
+            if delivery in ("forbidden", "forbidden_partial"):
+                try:
+                    await DB.execute(
+                        "UPDATE user_channels SET banned = 1 WHERE id = ?",
+                        (ch["id"],),
+                    )
+                except Exception as ban_error:
+                    logger.error(
+                        "PUBLISH-FORBIDDEN-BAN-FAILED channel=%s error=%s",
+                        ch["id"], ban_error, exc_info=True,
+                    )
+                if delivery == "forbidden":
+                    try:
+                        await DB.release_post_publish_claim(
+                            post["id"], ch["id"])
+                    except Exception as release_error:
+                        logger.critical(
+                            "PUBLISH-FORBIDDEN-CLAIM-RELEASE-FAILED "
+                            "post=%s channel=%s error=%s",
+                            post["id"], ch["id"], release_error,
+                            exc_info=True,
+                        )
+                try:
+                    deleted = await DB.execute(
+                        "DELETE FROM posts WHERE channel_db_id = ? "
+                        "AND published = 0",
+                        (ch["id"],),
+                    )
+                except Exception as cleanup_error:
+                    deleted = 0
+                    logger.warning(
+                        "PUBLISH-FORBIDDEN-CLEANUP-FAILED channel=%s error=%s",
+                        ch["id"], cleanup_error, exc_info=True,
+                    )
+                logger.warning(
+                    "PUBLISH-FORBIDDEN channel=%s post=%s partial=%s "
+                    "pending_deleted=%s",
+                    ch["id"], post["id"],
+                    delivery == "forbidden_partial", deleted,
+                )
+                if user_id:
+                    with suppress(Exception):
+                        await safe_send(
+                            bot, user_id,
+                            "⚠️ تعذّر النشر لأن البوت لم يعد يملك صلاحية "
+                            "النشر في القناة. تم إيقاف النشر لهذه القناة.")
+                try:
+                    from handlers.handlers_callback import _metrics_inc
+                    _metrics_inc('publishes_forbidden')
+                    _metrics_inc('publishes_failed')
+                except Exception:
+                    pass
+                return (
+                    "db_pending" if delivery == "forbidden_partial"
+                    else False
+                )
+
             if delivery == "ambiguous":
                 logger.critical(
                     "PUBLISH-CLAIM-HELD post=%s channel=%s; "
