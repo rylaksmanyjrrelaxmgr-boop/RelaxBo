@@ -66,6 +66,7 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
 
         first = await ns["stop_one"](71, timeout=0.02)
         self.assertFalse(first)
+        await started.wait()
         self.assertIs(ns["RUNNING"][71], app)
         self.assertIn(71, ns["_STOPPING_TASKS"])
         self.assertFalse(ns["_STOPPING_TASKS"][71].done())
