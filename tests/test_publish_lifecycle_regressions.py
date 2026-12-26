@@ -166,7 +166,31 @@ class PublishRecycleRegressionTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result, (None, False))
         self.assertEqual(len(db.updates), 0)
-        self.assertIn("next_publish_date <= ?", db.fetchvals[2])
+        self.assertIn("next_publish_date <= ?", db.fetchvals[0])
+
+    async def test_stale_automatic_schedule_blocks_pending_post_selection(self):
+        class _PendingButNotDueDB(_RecycleDB):
+            async def fetchone(self, query, params, default=None):
+                self.selects.append(query)
+                return {"id": 904, "text": "pending"}
+
+            async def fetchval(self, query, params, default=0):
+                self.fetchvals.append(query)
+                if "FROM schedule" in query:
+                    return 0
+                return 1
+
+        db = _PendingButNotDueDB()
+        get_next_post = _load_get_next_post()
+
+        with patch.object(database, "CACHE_AVAILABLE", False):
+            result = await get_next_post(
+                db, 44, require_due_schedule=True)
+
+        self.assertEqual(result, (None, False))
+        self.assertEqual(db.selects, [])
+        self.assertEqual(len(db.updates), 0)
+        self.assertIn("next_publish_date <= ?", db.fetchvals[0])
 
     async def test_manual_recycle_is_not_blocked_by_future_schedule(self):
         class _FutureScheduleDB(_RecycleDB):
