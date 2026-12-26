@@ -157,6 +157,37 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(params[1:], (91, 22))
         db._invalidate_post_cache.assert_awaited_once_with(91)
 
+    async def test_removed_channel_cleanup_skips_claimed_channel(self):
+        cleanup = _method(
+            "database_channels_posts.py",
+            "ChannelsPostsMixin",
+            "hard_delete_removed_channels_before",
+        )
+        conn = object()
+        db = type("DB", (), {})()
+
+        @asynccontextmanager
+        async def transaction():
+            yield conn
+
+        db.transaction = transaction
+        db._has_removed_at_column = AsyncMock(return_value=True)
+        db._execute_with_conn = AsyncMock(side_effect=[2, 1])
+        db._fetchall_with_conn = AsyncMock(return_value=[
+            {"id": 44}, {"id": 45},
+        ])
+        db._fetchval_with_conn = AsyncMock(side_effect=[1, 0])
+
+        with patch.object(database, "DB_TYPE", "sqlite"):
+            deleted = await cleanup(db, "2026-01-01")
+
+        self.assertEqual(deleted, 1)
+        self.assertEqual(db._fetchval_with_conn.await_count, 2)
+        delete_sql, delete_params = db._execute_with_conn.await_args.args[1:]
+        self.assertIn("NOT EXISTS", delete_sql)
+        self.assertIn("p.published = 2", delete_sql)
+        self.assertEqual(delete_params, (45, "2026-01-01"))
+
     async def test_automatic_sender_does_not_retry_a_timeout(self):
         send = _method("utils.py", "BackgroundTasks", "_publish_post")
         timeout = asyncio.TimeoutError("response lost")
