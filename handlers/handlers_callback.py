@@ -3195,7 +3195,7 @@ class CallbackHandlers:
                     await bot.send_message(
                         ch_tele, text if text else ".")
             try:
-                marked = await DB.mark_post_published(post_id)
+                marked = await DB.mark_post_published(post_id, ch_db_id)
             except Exception as mark_error:
                 logger.critical(
                     "🚨 Telegram accepted manual publish for %s, but "
