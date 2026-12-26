@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import database
 
@@ -172,7 +172,8 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result, "db_pending")
-        db.claim_post_for_publish.assert_awaited_once_with(909, 22)
+        db.claim_post_for_publish.assert_awaited_once_with(
+            909, 22, require_due_schedule=True)
         db.mark_published_and_advance.assert_not_awaited()
         db.release_post_publish_claim.assert_not_awaited()
         db.increment_post_fail.assert_not_awaited()
