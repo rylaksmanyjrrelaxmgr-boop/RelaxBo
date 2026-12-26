@@ -947,11 +947,28 @@ class GroupLog:
             )
             return remaining
 
-    async def shutdown(self, drain_timeout: float = 5.0) -> None:
-        try:
-            await self.drain(timeout=drain_timeout)
-        finally:
-            self.stop()
+    async def shutdown(self, drain_timeout: float = 5.0) -> bool:
+        """Drain queued logs, then confirm the worker has actually stopped."""
+        remaining = await self.drain(timeout=drain_timeout)
+        if remaining:
+            logger.warning(
+                "GroupLog shutdown will stop worker with %d queued item(s)",
+                remaining,
+            )
+        self.stop()
+        task = self._worker_task
+        if task is None or task.done():
+            return True
+        done, pending = await asyncio.wait(
+            {task}, timeout=max(0.1, float(drain_timeout))
+        )
+        if pending:
+            logger.error(
+                "GroupLog worker remains active after shutdown timeout; "
+                "DB connection must remain open"
+            )
+            return False
+        return task in done
 
     @property
     def queue_size(self) -> int:
