@@ -75,6 +75,9 @@ class _PostgresPostsDB(ChannelsPostsMixin):
     async def _fetchall_with_conn(self, conn, query, *params):
         return await conn.fetch(self._prepare(query), *params)
 
+    async def _fetchone_with_conn(self, conn, query, *params):
+        return await conn.fetchrow(self._prepare(query), *params)
+
     async def _fetchval_with_conn(self, conn, query, *params, default=None):
         value = await conn.fetchval(self._prepare(query), *params)
         return value if value is not None else default
