@@ -149,6 +149,10 @@ class PublishRecycleRegressionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_auto_recycle_waits_until_next_schedule_is_due(self):
         class _FutureScheduleDB(_RecycleDB):
+            async def fetchone(self, query, params):
+                self.selects.append(query)
+                return None if len(self.selects) == 1 else {"id": 903}
+
             async def fetchval(self, query, params, default=0):
                 self.fetchvals.append(query)
                 if "SELECT COUNT(*) FROM posts" in query:
