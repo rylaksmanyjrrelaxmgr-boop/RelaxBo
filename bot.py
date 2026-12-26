@@ -1770,19 +1770,36 @@ def _init_group_log_instance(app) -> bool:
         logger.error("❌ GroupLog: %s", e)
         return False
 
-async def _shutdown_group_log() -> None:
+async def _shutdown_group_log() -> bool:
     global _GROUP_LOG_INSTANCE
-    if _GROUP_LOG_INSTANCE is None:
-        return
+    instance = _GROUP_LOG_INSTANCE
+    if instance is None:
+        return True
     try:
-        if hasattr(_GROUP_LOG_INSTANCE, "shutdown"):
-            await _GROUP_LOG_INSTANCE.shutdown(drain_timeout=5.0)
-        elif hasattr(_GROUP_LOG_INSTANCE, "stop"):
-            _GROUP_LOG_INSTANCE.stop()
+        if callable(getattr(instance, "shutdown", None)):
+            result = await instance.shutdown(drain_timeout=5.0)
+            stopped = result is not False
+        elif callable(getattr(instance, "stop", None)):
+            instance.stop()
+            worker = getattr(instance, "_worker_task", None)
+            if worker is None or worker.done():
+                stopped = True
+            else:
+                done, pending = await asyncio.wait({worker}, timeout=5.0)
+                stopped = not pending
+        else:
+            stopped = not bool(getattr(instance, "is_running", False))
+        if stopped and _GROUP_LOG_INSTANCE is instance:
+            _GROUP_LOG_INSTANCE = None
+            logger.info("GroupLog worker shutdown confirmed")
+            return True
+        logger.error("GroupLog worker remains active; DB close is blocked")
+        return False
+    except asyncio.CancelledError:
+        raise
     except Exception:
-        pass
-    finally:
-        _GROUP_LOG_INSTANCE = None
+        logger.exception("GroupLog shutdown failed")
+        return False
 
 async def cleanup_admin_logs_periodically() -> None:
     if not _ADMIN_LOGS_CLEANUP_AVAILABLE:
@@ -3880,9 +3897,11 @@ async def main():
             _shutdown_dependencies_stopped = False
             logger.exception("Webhook inbox worker shutdown failed")
         try:
-            await _shutdown_group_log()
+            if not await _shutdown_group_log():
+                _shutdown_dependencies_stopped = False
         except Exception:
-            pass
+            _shutdown_dependencies_stopped = False
+            logger.exception("GroupLog shutdown failed")
 
         if _NOTIFY_TASKS:
             try:
