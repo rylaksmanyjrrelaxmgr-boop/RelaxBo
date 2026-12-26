@@ -647,6 +647,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             "_CAPTION_MEDIA_TYPES": {"photo", "video", "document", "audio", "animation"},
             "asyncio": asyncio,
             "RetryAfter": rate_after,
+            "Forbidden": type("Forbidden", (Exception,), {}),
             "logger": logging.getLogger(__name__),
         }
         exec(code, namespace)
@@ -731,6 +732,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             "_CAPTION_MEDIA_TYPES": {"photo", "video", "document", "audio", "animation"},
             "asyncio": asyncio,
             "RetryAfter": RetryAfterError,
+            "Forbidden": type("Forbidden", (Exception,), {}),
             "logger": logging.getLogger(__name__),
         }
         exec(code, namespace)
