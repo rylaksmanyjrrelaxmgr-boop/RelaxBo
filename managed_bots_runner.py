@@ -150,11 +150,16 @@ async def start_one(
         return False
 
     stopping = _STOPPING_TASKS.get(bid)
-    if stopping is not None and not stopping.done():
-        logger.warning("start_one(#%s): previous application is still stopping", bid)
-        return False
-    if stopping is not None and stopping.done():
-        _STOPPING_TASKS.pop(bid, None)
+    if stopping is not None:
+        if not stopping.done():
+            logger.warning("start_one(#%s): previous application is still stopping", bid)
+            return False
+        if not await stop_one(bid):
+            logger.error(
+                "start_one(#%s): previous application shutdown was incomplete",
+                bid,
+            )
+            return False
 
     existing = RUNNING.get(bid)
     if existing is not None:
