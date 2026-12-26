@@ -1688,14 +1688,10 @@ class ChannelsPostsMixin:
         Returns:
             (post_dict, was_recycled)
         """
-        from database import CACHE_AVAILABLE, posts_cache
-
+        # The next-post cache is process-local and can be stale when
+        # another worker/instance publishes or removes the same row.
+        # Always validate eligibility against the database before returning.
         async with await self._get_channel_lock(channel_db_id):
-            if CACHE_AVAILABLE:
-                cached = await posts_cache.get_next_post(channel_db_id)
-                if cached:
-                    return cached, False
-
             post_row = await self.fetchone(
                 """SELECT p.id, p.text, p.media_type,
                           p.media_file_id, p.fail_count
@@ -1706,10 +1702,6 @@ class ChannelsPostsMixin:
                 (channel_db_id,),
             )
             if post_row:
-                if CACHE_AVAILABLE:
-                    await posts_cache.set_next_post(
-                        channel_db_id, post_row
-                    )
                 return post_row, False
 
             # ✅ v7.5.25 FIX-6: default=0
@@ -1730,12 +1722,6 @@ class ChannelsPostsMixin:
                 (channel_db_id,),
             )
 
-            if CACHE_AVAILABLE:
-                try:
-                    await posts_cache.invalidate(channel_db_id)
-                except TypeError:
-                    await posts_cache.invalidate()
-
             post_row = await self.fetchone(
                 """SELECT p.id, p.text, p.media_type,
                           p.media_file_id, p.fail_count
@@ -1746,10 +1732,6 @@ class ChannelsPostsMixin:
                 (channel_db_id,),
             )
             if post_row:
-                if CACHE_AVAILABLE:
-                    await posts_cache.set_next_post(
-                        channel_db_id, post_row
-                    )
                 return post_row, True
             return None, False
 
