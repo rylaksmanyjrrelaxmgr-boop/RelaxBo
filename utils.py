@@ -3683,146 +3683,104 @@ class BackgroundTasks:
             return []
 
     @staticmethod
-    async def _publish_post(bot, channel_id: int, post: dict) -> bool:
-        """نشر منشور واحد مع fallback بدون caption."""
+    async def _publish_post(bot, channel_id: int, post: dict) -> bool | str:
+        """Send once. Any transport/follow-up error is ambiguous, never retried."""
         _SEND_KWARGS = {
             "read_timeout": 60.0, "write_timeout": 60.0,
             "connect_timeout": 30.0, "pool_timeout": 15.0,
         }
-        _MAX_RETRIES = 2
-        _RETRY_DELAY = 3.0
         text = post.get('text', '') or ''
         media_type = post.get('media_type')
         media_file_id = post.get('media_file_id')
+        if not text and not media_type and not media_file_id:
+            return False
         caption = text[:1024] if text else None
 
         async def _send_followup_text():
             if not text:
                 return
-            if media_type in _CAPTION_MEDIA_TYPES:
-                if len(text) <= 1024:
-                    return
-                remaining = text[1024:]
-            else:
-                remaining = text
+            remaining = (
+                text[1024:] if media_type in _CAPTION_MEDIA_TYPES else text
+            )
             if not remaining:
                 return
-            try:
-                if len(remaining) > 4096:
-                    for i in range(0, len(remaining), 4096):
-                        chunk = remaining[i:i + 4096]
-                        await bot.send_message(
-                            channel_id, chunk, **_SEND_KWARGS)
-                        await asyncio.sleep(0.3)
-                else:
-                    await bot.send_message(
-                        channel_id, remaining, **_SEND_KWARGS)
-            except Exception as _fex:
-                logger.warning(
-                    "⚠️ Publish follow-up text فشل | ch=%s media=%s: %s",
-                    channel_id, media_type, _fex)
+            for i in range(0, len(remaining), 4096):
+                chunk = remaining[i:i + 4096]
+                await bot.send_message(
+                    channel_id, chunk, **_SEND_KWARGS)
+                if i + 4096 < len(remaining):
+                    await asyncio.sleep(0.3)
 
-        async def _send(with_caption: bool = True):
-            _cap = caption if with_caption else None
+        async def _send():
             if media_type == 'photo' and media_file_id:
                 sent = await bot.send_photo(
-                    channel_id, media_file_id, caption=_cap, **_SEND_KWARGS)
-                if with_caption:
-                    await _send_followup_text()
+                    channel_id, media_file_id, caption=caption,
+                    **_SEND_KWARGS)
+                await _send_followup_text()
                 return sent
             elif media_type == 'video' and media_file_id:
                 sent = await bot.send_video(
-                    channel_id, media_file_id, caption=_cap, **_SEND_KWARGS)
-                if with_caption:
-                    await _send_followup_text()
+                    channel_id, media_file_id, caption=caption,
+                    **_SEND_KWARGS)
+                await _send_followup_text()
                 return sent
             elif media_type == 'document' and media_file_id:
                 sent = await bot.send_document(
-                    channel_id, media_file_id, caption=_cap, **_SEND_KWARGS)
-                if with_caption:
-                    await _send_followup_text()
+                    channel_id, media_file_id, caption=caption,
+                    **_SEND_KWARGS)
+                await _send_followup_text()
                 return sent
             elif media_type == 'audio' and media_file_id:
                 sent = await bot.send_audio(
-                    channel_id, media_file_id, caption=_cap, **_SEND_KWARGS)
-                if with_caption:
-                    await _send_followup_text()
+                    channel_id, media_file_id, caption=caption,
+                    **_SEND_KWARGS)
+                await _send_followup_text()
                 return sent
             elif media_type == 'voice' and media_file_id:
                 sent = await bot.send_voice(
                     channel_id, media_file_id, **_SEND_KWARGS)
-                if with_caption:
-                    await _send_followup_text()
+                await _send_followup_text()
                 return sent
             elif media_type == 'animation' and media_file_id:
                 sent = await bot.send_animation(
-                    channel_id, media_file_id, caption=_cap, **_SEND_KWARGS)
-                if with_caption:
-                    await _send_followup_text()
+                    channel_id, media_file_id, caption=caption,
+                    **_SEND_KWARGS)
+                await _send_followup_text()
                 return sent
             elif media_type == 'sticker' and media_file_id:
                 sent = await bot.send_sticker(
                     channel_id, media_file_id, **_SEND_KWARGS)
-                if with_caption:
-                    await _send_followup_text()
+                await _send_followup_text()
                 return sent
             elif media_type == 'video_note' and media_file_id:
                 sent = await bot.send_video_note(
                     channel_id, media_file_id, **_SEND_KWARGS)
-                if with_caption:
-                    await _send_followup_text()
+                await _send_followup_text()
                 return sent
-            else:
-                if text and len(text) > 4096:
-                    sent = None
-                    for i in range(0, len(text), 4096):
-                        sent = await bot.send_message(
-                            channel_id, text[i:i + 4096], **_SEND_KWARGS)
+            if len(text) > 4096:
+                sent = None
+                for i in range(0, len(text), 4096):
+                    sent = await bot.send_message(
+                        channel_id, text[i:i + 4096], **_SEND_KWARGS)
+                    if i + 4096 < len(text):
                         await asyncio.sleep(0.3)
-                    return sent
-                else:
-                    return await bot.send_message(
-                        channel_id, text if text else ".", **_SEND_KWARGS)
+                return sent
+            return await bot.send_message(
+                channel_id, text if text else ".", **_SEND_KWARGS)
 
-        last_error = None
-        for attempt in range(_MAX_RETRIES + 1):
-            try:
-                await _send(with_caption=True)
-                return True
-            except TimedOut as e:
-                last_error = e
-                if attempt < _MAX_RETRIES:
-                    delay = _RETRY_DELAY * (attempt + 1)
-                    logger.warning(
-                        "⏱️ Publish timed out (attempt %d/%d) — "
-                        "retry in %.1fs | ch=%s",
-                        attempt + 1, _MAX_RETRIES + 1, delay, channel_id)
-                    await asyncio.sleep(delay)
-                    continue
-                logger.warning(
-                    "⚠️ Publish timed out %dx — "
-                    "trying without caption | ch=%s",
-                    _MAX_RETRIES + 1, channel_id)
-                try:
-                    await _send(with_caption=False)
-                    logger.info(
-                        "✅ Publish succeeded without caption | ch=%s",
-                        channel_id)
-                    return True
-                except Exception as final_e:
-                    logger.error(
-                        "❌ Publish error (no-caption fallback): %s "
-                        "| ch=%s", final_e, channel_id)
-                    return False
-            except Exception as e:
-                logger.error(
-                    "❌ Publish error: %s | ch=%s",
-                    e, channel_id, exc_info=True)
-                return False
-        if last_error:
-            logger.error(
-                "❌ Publish error: %s | ch=%s", last_error, channel_id)
-        return False
+        try:
+            await _send()
+            return True
+        except Exception as e:
+            # Telegram may have accepted the request before the response was
+            # lost. Keep published=2 and never issue a fallback/retry.
+            logger.critical(
+                "PUBLISH-DELIVERY-AMBIGUOUS post=%s channel=%s "
+                "error=%s: %s; claim retained, automatic retry blocked",
+                post.get("id"), channel_id, type(e).__name__, e,
+                exc_info=True,
+            )
+            return "ambiguous"
 
     @staticmethod
     def _unwrap_get_next_post(result) -> Tuple[Optional[Dict], bool]:
@@ -3840,7 +3798,7 @@ class BackgroundTasks:
     @staticmethod
     async def _publish_single_channel(bot, ch, published_count,
                                        has_sub: bool = None) -> bool | str:
-        user_id = None
+        claim_attempted = False
         try:
             user_id = ch.get('user_id') if isinstance(ch, dict) else None
             if has_sub is None:
@@ -3854,9 +3812,24 @@ class BackgroundTasks:
             post, recycled = BackgroundTasks._unwrap_get_next_post(raw_result)
             if not post:
                 return False
-            success = await BackgroundTasks._publish_post(
+
+            claim_attempted = True
+            claimed = await DB.claim_post_for_publish(
+                post['id'], ch['id'])
+            if not claimed:
+                return False
+
+            delivery = await BackgroundTasks._publish_post(
                 bot, ch['channel_id'], post)
-            if success:
+            if delivery == "ambiguous":
+                logger.critical(
+                    "PUBLISH-CLAIM-HELD post=%s channel=%s; "
+                    "manual reconciliation required",
+                    post['id'], ch['id'],
+                )
+                return "db_pending"
+
+            if delivery is True:
                 mark_ok = False
                 last_err = None
                 for attempt in range(3):
@@ -3867,9 +3840,6 @@ class BackgroundTasks:
                             break
                         last_err = RuntimeError(
                             "mark_published_and_advance returned False")
-                        # False means the post/channel relationship or the
-                        # database write could not be confirmed; retrying it
-                        # cannot safely establish a successful publication.
                         break
                     except Exception as _e:
                         last_err = _e
@@ -3879,7 +3849,7 @@ class BackgroundTasks:
                     logger.critical(
                         "🚨 Telegram accepted publish for %s, but database "
                         "confirmation failed for post=%s: %s. "
-                        "Delivery state is ambiguous; not counting success.",
+                        "Claim remains held; no automatic resend.",
                         ch['channel_id'], post['id'], last_err)
                     return "db_pending"
                 if published_count == 0 or recycled:
@@ -3887,53 +3857,52 @@ class BackgroundTasks:
                         with suppress(Exception):
                             await safe_send(
                                 bot, user_id, "✅ تم نشر منشور في قناتك")
-                # 🆕 v7.10.24 FIX-METRICS-INTEGRATION
-                # 🆕 v7.10.26 FIX-METRIC-VISIBILITY: warning بدل debug
                 try:
                     from bot import record_bot_metric
                     record_bot_metric("posts_success")
                 except ImportError as _ie:
                     logger.warning(
-                        "⚠️ record_bot_metric غير متاح — "
-                        "metrics ستكون 0 | err=%s", _ie
-                    )
+                        "⚠️ record_bot_metric غير متاح — metrics ستكون 0 | err=%s",
+                        _ie)
                 except Exception as _me:
                     logger.warning(
                         "⚠️ record_bot_metric فشل | err=%s: %s",
-                        type(_me).__name__, _me
-                    )
+                        type(_me).__name__, _me)
                 try:
                     from handlers_callback import _metrics_inc
                     _metrics_inc('publishes_success')
                 except Exception as _me:
                     logger.debug("_metrics_inc success: %s", _me)
                 return True
-            else:
+
+            # False is reserved for a pre-send validation failure. Release
+            # first; increment_post_fail itself refuses claimed rows.
+            released = await DB.release_post_publish_claim(
+                post['id'], ch['id'])
+            if released:
                 await DB.increment_post_fail(post['id'])
-                # 🆕 v7.10.24 FIX-METRICS-INTEGRATION
-                # 🆕 v7.10.26 FIX-METRIC-VISIBILITY: warning بدل debug
-                try:
-                    from bot import record_bot_metric
-                    record_bot_metric("posts_failed")
-                except ImportError as _ie:
-                    logger.warning(
-                        "⚠️ record_bot_metric غير متاح (fail) | err=%s", _ie
-                    )
-                except Exception as _me:
-                    logger.warning(
-                        "⚠️ record_bot_metric فشل (fail) | err=%s: %s",
-                        type(_me).__name__, _me
-                    )
-                try:
-                    from handlers_callback import _metrics_inc
-                    _metrics_inc('publishes_failed')
-                except Exception as _me:
-                    logger.debug("_metrics_inc failed: %s", _me)
-                return False
+            try:
+                from bot import record_bot_metric
+                record_bot_metric("posts_failed")
+            except Exception as _me:
+                logger.warning("⚠️ posts_failed metric: %s", _me)
+            try:
+                from handlers_callback import _metrics_inc
+                _metrics_inc('publishes_failed')
+            except Exception as _me:
+                logger.debug("_metrics_inc failed: %s", _me)
+            return False
         except Exception as e:
             logger.error(
                 "❌ خطأ في قناة %s: %s",
-                ch.get('id', 'غير معروفة'), e)
+                ch.get('id', 'غير معروفة'), e, exc_info=True)
+            if claim_attempted:
+                logger.critical(
+                    "PUBLISH-CLAIM-HELD channel=%s post=%s; "
+                    "claim outcome uncertain, refusing automatic retry",
+                    ch.get('id'), (post or {}).get('id') if 'post' in locals() else None,
+                )
+                return "db_pending"
             return False
 
     @staticmethod
