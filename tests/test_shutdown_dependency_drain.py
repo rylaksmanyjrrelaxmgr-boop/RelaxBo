@@ -540,7 +540,9 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         )
         source = (ROOT / "bot.py").read_text(encoding="utf-8")
         self.assertIn("_shutdown_dependencies_stopped = True", source)
-        self.assertIn("if _shutdown_dependencies_stopped:", source)
+        self.assertIn(
+            "_shutdown_db_pool_if_dependencies_stopped(", source
+        )
         self.assertIn("if managed_stopped is False:", source)
         self.assertIn("if stopped is False:", source)
         self.assertIn("if not await _shutdown_detector_tasks", source)
