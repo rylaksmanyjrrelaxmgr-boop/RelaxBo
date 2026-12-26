@@ -1,7 +1,7 @@
 """Database-backed published-post metrics.
 
-Publication time is authoritative. The sent timestamp is the compatibility
-fallback for schemas that predate published_at; creation time is last resort.
+Publication time is authoritative. Older schemas fall back to created_at;
+PostgreSQL may use sent_at as a final fallback when created_at is also absent.
 """
 from typing import Optional
 
