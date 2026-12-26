@@ -1395,11 +1395,13 @@ def start_weekly_diagnostic_task(application) -> bool:
     global _weekly_task
 
     if _is_task_alive(_weekly_task):
-        try:
-            _weekly_task.cancel()
-            logger.info("🔄 إلغاء المهمة الأسبوعية السابقة")
-        except Exception as e:
-            logger.debug(f"cancel previous weekly task: {e}")
+        logger.info(
+            "start_weekly_diagnostic_task: existing task is still active; "
+            "refusing to replace its tracked reference"
+        )
+        return True
+    if _weekly_task is not None and _weekly_task.done():
+        _weekly_task = None
 
     try:
         bot = getattr(application, 'bot', None)
@@ -1479,11 +1481,13 @@ def start_auto_vacuum_task(application) -> bool:
     global _auto_vacuum_task
 
     if _is_task_alive(_auto_vacuum_task):
-        try:
-            _auto_vacuum_task.cancel()
-            logger.info("🔄 إلغاء مهمة التنظيف السابقة")
-        except Exception as e:
-            logger.debug(f"cancel previous auto_vacuum task: {e}")
+        logger.info(
+            "start_auto_vacuum_task: existing task is still active; "
+            "refusing to replace its tracked reference"
+        )
+        return True
+    if _auto_vacuum_task is not None and _auto_vacuum_task.done():
+        _auto_vacuum_task = None
 
     try:
         bot = getattr(application, 'bot', None)
