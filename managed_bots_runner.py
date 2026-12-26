@@ -69,6 +69,14 @@ RUNNING: Dict[int, Application] = {}
 _STOPPING_TASKS: Dict[int, asyncio.Task] = {}
 
 
+def _managed_application_is_running(app: Optional[Application]) -> bool:
+    """Return true only when both the PTB application and polling updater run."""
+    if app is None or not bool(getattr(app, "running", False)):
+        return False
+    updater = getattr(app, "updater", None)
+    return updater is not None and bool(getattr(updater, "running", False))
+
+
 def _is_token_conflict(token: str) -> bool:
     if not _RELAX_TOKEN or not token:
         return False
@@ -167,10 +175,17 @@ async def start_one(
             existing_token = getattr(existing.bot, "token", "") or ""
         except Exception:
             existing_token = ""
-        if existing_token == token:
+        if existing_token == token and _managed_application_is_running(existing):
             logger.debug("start_one(#%s): يعمل مسبقاً بنفس التوكن", bid)
             return True
-        logger.warning("start_one(#%s): التوكن تغيّر — إعادة تشغيل", bid)
+        if existing_token == token:
+            logger.warning(
+                "start_one(#%s): app is registered but application/updater "
+                "is not running; attempting safe recovery",
+                bid,
+            )
+        else:
+            logger.warning("start_one(#%s): التوكن تغيّر — إعادة تشغيل", bid)
         if not await stop_one(bid):
             logger.error("start_one(#%s): refusing restart because previous app did not stop", bid)
             return False
