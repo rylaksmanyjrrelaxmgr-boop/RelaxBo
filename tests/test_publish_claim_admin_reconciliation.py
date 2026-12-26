@@ -168,7 +168,7 @@ class PublishClaimAdminReconciliationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(handled)
         sql = self.db.fetchall.await_args.args[0]
         self.assertIn("p.published = 2", sql)
-        self.assertIn("JOIN user_channels", sql)
+        self.assertIn("LEFT JOIN user_channels", sql)
         self.assertIn("LIMIT ? OFFSET ?", sql)
         self.assertEqual(self.db.fetchall.await_args.args[1], (15, 0))
 
@@ -191,6 +191,31 @@ class PublishClaimAdminReconciliationTests(unittest.IsolatedAsyncioTestCase):
         ]
         self.assertIn("admin_publish_claims:0", callbacks)
         self.assertIn("admin_publish_claims:30", callbacks)
+
+    async def test_orphan_claim_is_visible_but_cannot_be_reconciled(self):
+        self.db.fetchone = AsyncMock(return_value={
+            "post_id": 91, "channel_db_id": 22, "text": "sample",
+            "media_type": "text", "channel_name": None, "channel_id": None,
+        })
+
+        handled = await self.invoke("admin_pub_claim:91:22")
+
+        self.assertTrue(handled)
+        sql = self.db.fetchone.await_args.args[0]
+        self.assertIn("LEFT JOIN user_channels", sql)
+        self.assertIn("p.published = 2", sql)
+        markup = self.ns["safe_edit"].await_args.kwargs["reply_markup"]
+        callbacks = [
+            button.callback_data
+            for row in markup.inline_keyboard
+            for button in row
+        ]
+        self.assertIn("admin_publish_claims", callbacks)
+        self.assertFalse(any(
+            value.startswith(("admin_pub_done:", "admin_pub_release:"))
+            for value in callbacks
+        ))
+        self.assertIn("لم تعد موجودة", self.ns["safe_edit"].await_args.args[1])
 
 
 if __name__ == "__main__":
