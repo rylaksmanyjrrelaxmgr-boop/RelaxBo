@@ -3229,35 +3229,22 @@ class CallbackHandlers:
                 delivery_confirmed = True
 
             try:
-                marked = await DB.mark_post_published(post_id, ch_db_id)
+                confirmed = await DB.mark_published_and_advance(
+                    ch_db_id, post_id)
             except Exception as mark_error:
                 logger.critical(
                     "🚨 Telegram accepted manual publish for %s, but "
-                    "database marking raised for post=%s: %s. "
-                    "Claim remains held; no automatic resend.",
+                    "atomic post/schedule confirmation raised for post=%s: "
+                    "%s. Claim retained when transaction did not commit.",
                     ch_tele, post_id, mark_error, exc_info=True)
                 circuit.release_half_open()
                 return "db_pending"
-            if marked is not True:
+            if confirmed is not True:
                 logger.critical(
                     "🚨 Telegram accepted manual publish for %s, but "
-                    "database did not confirm claimed post=%s; "
-                    "claim remains held.",
+                    "atomic post/schedule confirmation was not confirmed "
+                    "for post=%s; claim retained when transaction rolled back.",
                     ch_tele, post_id)
-                circuit.release_half_open()
-                return "db_pending"
-            try:
-                last_updated = await DB.update_last_publish(ch_db_id)
-                if last_updated is not True:
-                    raise RuntimeError("update_last_publish returned False")
-                next_updated = await DB.update_next_publish(ch_db_id)
-                if next_updated is not True:
-                    raise RuntimeError("update_next_publish returned False")
-            except Exception as schedule_error:
-                logger.critical(
-                    "🚨 Telegram accepted manual publish and post=%s was "
-                    "marked, but schedule update failed for channel=%s: %s.",
-                    post_id, ch_db_id, schedule_error, exc_info=True)
                 circuit.release_half_open()
                 return "db_pending"
             circuit.record_success()
