@@ -3695,8 +3695,9 @@ class BackgroundTasks:
         supported_media_types = _CAPTION_MEDIA_TYPES | {
             "voice", "sticker", "video_note",
         }
-        if media_type and (
-            media_type not in supported_media_types or not media_file_id
+        if (
+            bool(media_type) != bool(media_file_id)
+            or (media_type and media_type not in supported_media_types)
         ):
             logger.error(
                 "PUBLISH-INVALID-MEDIA post=%s type=%s has_file_id=%s; "
@@ -3819,7 +3820,7 @@ class BackgroundTasks:
                     "retry_after=%s; Telegram rejected before delivery",
                     post.get("id"), channel_id, e.retry_after,
                 )
-                return False
+                return "rate_limited"
             logger.critical(
                 "PUBLISH-PARTIAL-DELIVERY post=%s channel=%s "
                 "RetryAfter=%s after prior chunk; claim retained",
@@ -3939,6 +3940,28 @@ class BackgroundTasks:
                     if delivery == "forbidden_partial" or not ban_confirmed
                     else False
                 )
+
+            if delivery == "rate_limited":
+                released = await DB.release_post_publish_claim(
+                    post['id'], ch['id'])
+                if not released:
+                    logger.critical(
+                        "PUBLISH-RATE-LIMIT-CLAIM-RELEASE-UNCONFIRMED "
+                        "post=%s channel=%s; claim remains held",
+                        post['id'], ch['id'],
+                    )
+                    return "db_pending"
+                logger.info(
+                    "PUBLISH-RATE-LIMIT-RETRYABLE post=%s channel=%s; "
+                    "claim released without incrementing post fail_count",
+                    post['id'], ch['id'],
+                )
+                try:
+                    from handlers.handlers_callback import _metrics_inc
+                    _metrics_inc('publishes_rate_limited')
+                except Exception:
+                    pass
+                return False
 
             if delivery == "ambiguous":
                 logger.critical(
