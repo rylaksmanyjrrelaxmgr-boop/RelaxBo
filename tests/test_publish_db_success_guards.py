@@ -40,10 +40,16 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
 
         db.transaction = transaction
         db._execute_with_conn = AsyncMock(return_value=0)
+        db._fetchval_with_conn = AsyncMock(return_value=22)
 
-        result = await db.mark_published_and_advance(22, 901)
+        with patch.object(database, "DB_TYPE", "postgres"):
+            result = await db.mark_published_and_advance(22, 901)
 
         self.assertIs(result, False)
+        self.assertIn(
+            "SELECT id FROM user_channels WHERE id = ? FOR UPDATE",
+            db._fetchval_with_conn.await_args.args[1],
+        )
         args = db._execute_with_conn.await_args.args
         self.assertIn("WHERE id = ? AND channel_db_id = ? AND published = 2", args[1])
         self.assertEqual(args[3:], (901, 22))
@@ -856,7 +862,8 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result, "db_pending")
-        db.claim_post_for_publish.assert_awaited_once_with(913, 22)
+        db.claim_post_for_publish.assert_awaited_once_with(
+            913, 22, require_due_schedule=True)
         db.release_post_publish_claim.assert_not_awaited()
         db.mark_published_and_advance.assert_not_awaited()
         db.increment_post_fail.assert_not_awaited()
