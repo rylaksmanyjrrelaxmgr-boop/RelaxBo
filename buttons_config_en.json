@@ -1081,7 +1081,8 @@
     "admin_health": "📊 Health Report",
     "full_health_btn": "🏥 التشخيص الشامل",
     "mb_panel": "🎛️ مدير البوتات",
-    "latency_btn": "🔬 اختبار الكمون"
+    "latency_btn": "🔬 اختبار الكمون",
+    "sec_penalty_hub": "⚖️ Penalty management"
   },
   "menus": {
     "main_menu": {
@@ -1452,21 +1453,7 @@
           "sec_warn"
         ],
         [
-          "sec_warn_count"
-        ],
-        [
-          "sec_warn_penalty",
-          "sec_warn_penalty_duration"
-        ],
-        [
-          "sec_violation_penalties"
-        ],
-        [
-          "sec_penalty",
-          "sec_del_pen"
-        ],
-        [
-          "sec_penalty_durations"
+          "sec_penalty_hub"
         ],
         [
           "sec_adv_act",
@@ -1477,10 +1464,6 @@
         ],
         [
           "log_channel_btn"
-        ],
-        [
-          "sec_antiflood_settings",
-          "sec_night_settings"
         ],
         [
           "sec_enable_all",
