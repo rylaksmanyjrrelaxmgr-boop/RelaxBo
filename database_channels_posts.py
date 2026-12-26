@@ -1807,6 +1807,18 @@ class ChannelsPostsMixin:
             if auto_recycle != 1:
                 return None, False
 
+            active_claims = await self.fetchval(
+                "SELECT COUNT(*) FROM posts "
+                "WHERE channel_db_id = ? AND published = 2",
+                (channel_db_id,), default=0,
+            )
+            if int(active_claims or 0) > 0:
+                logger.info(
+                    "AUTO-RECYCLE-DEFERRED channel=%s active_publish_claims=%s",
+                    channel_db_id, active_claims,
+                )
+                return None, False
+
             await self.execute(
                 "UPDATE posts SET published = 0, "
                 "published_at = NULL, fail_count = 0 "
