@@ -783,6 +783,92 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         db.mark_published_and_advance.assert_not_awaited()
         db.increment_post_fail.assert_not_awaited()
 
+    async def test_auto_forbidden_releases_claim_and_cleans_pending_posts(self):
+        code = _extract_method(
+            "utils.py", "BackgroundTasks", "_publish_single_channel"
+        )
+        db = SimpleNamespace(
+            has_active_subscription=AsyncMock(return_value=True),
+            get_next_post=AsyncMock(return_value={"id": 918}),
+            claim_post_for_publish=AsyncMock(return_value=True),
+            release_post_publish_claim=AsyncMock(return_value=True),
+            execute=AsyncMock(return_value=1),
+            increment_post_fail=AsyncMock(),
+        )
+
+        class FakeBackgroundTasks:
+            @staticmethod
+            def _unwrap_get_next_post(result):
+                return result, False
+
+            @staticmethod
+            async def _publish_post(*args):
+                return "forbidden"
+
+        safe_send_mock = AsyncMock()
+        namespace = {
+            "DB": db,
+            "BackgroundTasks": FakeBackgroundTasks,
+            "asyncio": asyncio,
+            "logger": logging.getLogger(__name__),
+            "suppress": __import__("contextlib").suppress,
+            "safe_send": safe_send_mock,
+        }
+        exec(code, namespace)
+        result = await namespace["_publish_single_channel"](
+            object(), {"id": 22, "channel_id": -10022, "user_id": 7},
+            published_count=0, has_sub=True,
+        )
+
+        self.assertIs(result, False)
+        db.release_post_publish_claim.assert_awaited_once_with(918, 22)
+        self.assertEqual(db.execute.await_count, 2)
+        self.assertIn("SET banned = 1", db.execute.await_args_list[0].args[0])
+        self.assertIn("DELETE FROM posts", db.execute.await_args_list[1].args[0])
+        safe_send_mock.assert_awaited_once()
+
+    async def test_auto_forbidden_after_partial_delivery_keeps_claim(self):
+        code = _extract_method(
+            "utils.py", "BackgroundTasks", "_publish_single_channel"
+        )
+        db = SimpleNamespace(
+            has_active_subscription=AsyncMock(return_value=True),
+            get_next_post=AsyncMock(return_value={"id": 919}),
+            claim_post_for_publish=AsyncMock(return_value=True),
+            release_post_publish_claim=AsyncMock(return_value=True),
+            execute=AsyncMock(return_value=1),
+            increment_post_fail=AsyncMock(),
+        )
+
+        class FakeBackgroundTasks:
+            @staticmethod
+            def _unwrap_get_next_post(result):
+                return result, False
+
+            @staticmethod
+            async def _publish_post(*args):
+                return "forbidden_partial"
+
+        safe_send_mock = AsyncMock()
+        namespace = {
+            "DB": db,
+            "BackgroundTasks": FakeBackgroundTasks,
+            "asyncio": asyncio,
+            "logger": logging.getLogger(__name__),
+            "suppress": __import__("contextlib").suppress,
+            "safe_send": safe_send_mock,
+        }
+        exec(code, namespace)
+        result = await namespace["_publish_single_channel"](
+            object(), {"id": 22, "channel_id": -10022, "user_id": 7},
+            published_count=0, has_sub=True,
+        )
+
+        self.assertEqual(result, "db_pending")
+        db.release_post_publish_claim.assert_not_awaited()
+        self.assertEqual(db.execute.await_count, 2)
+        safe_send_mock.assert_awaited_once()
+
     async def test_manual_retry_after_after_media_delivery_retains_claim(self):
         code = _extract_method(
             "handlers/handlers_callback.py",
