@@ -419,7 +419,12 @@ async def restart_one(
     *,
     max_retries: int = 3,
 ) -> bool:
-    await stop_one(bid)
+    if not await stop_one(bid):
+        logger.error(
+            "restart_one(#%s): refusing restart because previous app did not stop",
+            bid,
+        )
+        return False
     return await start_one(bid, token, max_retries=max_retries)
 
 
