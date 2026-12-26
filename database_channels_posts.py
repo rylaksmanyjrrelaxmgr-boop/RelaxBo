@@ -843,6 +843,29 @@ class ChannelsPostsMixin:
 
         try:
             async with self.transaction() as conn:
+                from database import DB_TYPE
+                if DB_TYPE == "sqlite":
+                    await self._execute_with_conn(
+                        conn,
+                        "UPDATE user_channels SET id = id "
+                        "WHERE id = ? AND user_id = ?",
+                        channel_db_id, user_id,
+                    )
+                    channel_exists = await self._fetchval_with_conn(
+                        conn,
+                        "SELECT 1 FROM user_channels "
+                        "WHERE id = ? AND user_id = ?",
+                        channel_db_id, user_id,
+                    )
+                else:
+                    channel_exists = await self._fetchval_with_conn(
+                        conn,
+                        "SELECT id FROM user_channels "
+                        "WHERE id = ? AND user_id = ? FOR UPDATE",
+                        channel_db_id, user_id,
+                    )
+                if not channel_exists:
+                    return False
                 active_claims = await self._fetchval_with_conn(
                     conn,
                     "SELECT COUNT(*) FROM posts "
@@ -1758,12 +1781,38 @@ class ChannelsPostsMixin:
         reclaimed automatically: Telegram may have accepted a send whose
         response was lost, so an automatic lease expiry could duplicate it.
         """
-        affected = await self.execute(
-            "UPDATE posts SET published = 2 "
-            "WHERE id = ? AND channel_db_id = ? AND published = 0 "
-            "AND (fail_count IS NULL OR fail_count < 3)",
-            (post_id, channel_db_id),
-        )
+        from database import DB_TYPE
+
+        # Serialize claim acquisition against channel deletion. SQLite's
+        # transaction is deferred, so acquire its writer reservation with a
+        # harmless parent-row update; PG/MySQL use a row-level FOR UPDATE.
+        async with self.transaction() as conn:
+            if DB_TYPE == "sqlite":
+                await self._execute_with_conn(
+                    conn,
+                    "UPDATE user_channels SET id = id WHERE id = ?",
+                    channel_db_id,
+                )
+                channel_exists = await self._fetchval_with_conn(
+                    conn,
+                    "SELECT 1 FROM user_channels WHERE id = ?",
+                    channel_db_id,
+                )
+            else:
+                channel_exists = await self._fetchval_with_conn(
+                    conn,
+                    "SELECT id FROM user_channels WHERE id = ? FOR UPDATE",
+                    channel_db_id,
+                )
+            if not channel_exists:
+                return False
+            affected = await self._execute_with_conn(
+                conn,
+                "UPDATE posts SET published = 2 "
+                "WHERE id = ? AND channel_db_id = ? AND published = 0 "
+                "AND (fail_count IS NULL OR fail_count < 3)",
+                post_id, channel_db_id,
+            )
         if affected <= 0:
             logger.info(
                 "PUBLISH-CLAIM-REJECTED post=%s channel=%s; "
