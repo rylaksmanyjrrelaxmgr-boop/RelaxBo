@@ -97,6 +97,42 @@ class SharedDiagnosticRunnerTests(unittest.IsolatedAsyncioTestCase):
         await active
         await self._wait_until_idle()
 
+    def test_user_facing_diagnostic_handlers_use_shared_runner(self):
+        analytics = ast.parse(
+            (ROOT / "handlers_analytics.py").read_text(encoding="utf-8")
+        )
+        expected = {"show_full_health", "show_latency", "show_databases"}
+        found = {}
+        for node in ast.walk(analytics):
+            if isinstance(node, ast.AsyncFunctionDef) and node.name in expected:
+                found[node.name] = {
+                    child.func.id
+                    for child in ast.walk(node)
+                    if isinstance(child, ast.Call)
+                    and isinstance(child.func, ast.Name)
+                }
+        self.assertEqual(set(found), expected)
+        for name in expected:
+            self.assertIn("run_bounded_diagnostic", found[name], name)
+
+        commands = ast.parse(
+            (ROOT / "handlers" / "handlers_command.py").read_text(
+                encoding="utf-8"
+            )
+        )
+        db_diag = next(
+            node for node in ast.walk(commands)
+            if isinstance(node, ast.AsyncFunctionDef)
+            and node.name == "db_diag"
+        )
+        calls = {
+            child.func.id
+            for child in ast.walk(db_diag)
+            if isinstance(child, ast.Call)
+            and isinstance(child.func, ast.Name)
+        }
+        self.assertIn("run_bounded_diagnostic", calls)
+
     def test_db_diagnostics_routes_blocking_threads_through_tracker(self):
         source = (ROOT / "db_diagnostics.py").read_text(encoding="utf-8")
         self.assertIn("from diagnostic_runner import run_diagnostic_thread", source)
