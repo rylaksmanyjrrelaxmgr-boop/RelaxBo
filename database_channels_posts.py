@@ -1116,26 +1116,76 @@ class ChannelsPostsMixin:
         if not await self._has_removed_at_column():
             return 0
 
+        from database import DB_TYPE
+        deleted_total = 0
         try:
-            result = await self.execute(
-                "DELETE FROM user_channels "
-                "WHERE removed_at IS NOT NULL "
-                "AND removed_at < ?",
-                (cutoff_dt,),
-            )
+            async with self.transaction() as conn:
+                if DB_TYPE == "sqlite":
+                    # Reserve the SQLite writer before reading candidates.
+                    await self._execute_with_conn(
+                        conn,
+                        "UPDATE user_channels SET id = id "
+                        "WHERE removed_at IS NOT NULL AND removed_at < ?",
+                        cutoff_dt,
+                    )
+                    rows = await self._fetchall_with_conn(
+                        conn,
+                        "SELECT id FROM user_channels "
+                        "WHERE removed_at IS NOT NULL AND removed_at < ?",
+                        cutoff_dt,
+                    )
+                else:
+                    rows = await self._fetchall_with_conn(
+                        conn,
+                        "SELECT id FROM user_channels "
+                        "WHERE removed_at IS NOT NULL AND removed_at < ? "
+                        "FOR UPDATE",
+                        cutoff_dt,
+                    )
 
-            if isinstance(result, int) and result > 0:
+                for row in rows or []:
+                    channel_id = (
+                        row.get("id") if isinstance(row, dict) else row["id"]
+                    )
+                    active_claims = await self._fetchval_with_conn(
+                        conn,
+                        "SELECT COUNT(*) FROM posts "
+                        "WHERE channel_db_id = ? AND published = 2",
+                        channel_id,
+                        default=0,
+                    )
+                    if int(active_claims or 0) > 0:
+                        logger.warning(
+                            "REMOVED-CHANNEL-DELETE-SKIPPED channel=%s "
+                            "active_publish_claims=%s",
+                            channel_id, active_claims,
+                        )
+                        continue
+
+                    deleted = await self._execute_with_conn(
+                        conn,
+                        "DELETE FROM user_channels "
+                        "WHERE id = ? AND removed_at IS NOT NULL "
+                        "AND removed_at < ? "
+                        "AND NOT EXISTS ("
+                        "SELECT 1 FROM posts p "
+                        "WHERE p.channel_db_id = user_channels.id "
+                        "AND p.published = 2)",
+                        channel_id, cutoff_dt,
+                    )
+                    deleted_total += max(0, int(deleted or 0))
+
+            if deleted_total:
                 logger.info(
-                    f"🧹 حذف نهائي: {result} قناة مهجورة "
-                    f"(مُزالة قبل {cutoff_dt})"
+                    "🧹 حذف نهائي: %d قناة مهجورة (مُزالة قبل %s)",
+                    deleted_total, cutoff_dt,
                 )
-                return result
-            return 0
+            return deleted_total
 
         except Exception as e:
             logger.error(
-                f"❌ hard_delete_removed_channels_before: {e}",
-                exc_info=True,
+                "❌ hard_delete_removed_channels_before: %s",
+                e, exc_info=True,
             )
             return 0
 
@@ -1790,6 +1840,10 @@ class ChannelsPostsMixin:
         """
         from database import DB_TYPE
 
+        has_removed_at = await self._has_removed_at_column()
+        active_channel_filter = (
+            " AND removed_at IS NULL" if has_removed_at else ""
+        )
         # Serialize claim acquisition against channel deletion. SQLite's
         # transaction is deferred, so acquire its writer reservation with a
         # harmless parent-row update; PG/MySQL use a row-level FOR UPDATE.
@@ -1797,18 +1851,22 @@ class ChannelsPostsMixin:
             if DB_TYPE == "sqlite":
                 await self._execute_with_conn(
                     conn,
-                    "UPDATE user_channels SET id = id WHERE id = ?",
+                    "UPDATE user_channels SET id = id "
+                    "WHERE id = ? AND banned = 0" + active_channel_filter,
                     channel_db_id,
                 )
                 channel_exists = await self._fetchval_with_conn(
                     conn,
-                    "SELECT 1 FROM user_channels WHERE id = ?",
+                    "SELECT 1 FROM user_channels "
+                    "WHERE id = ? AND banned = 0" + active_channel_filter,
                     channel_db_id,
                 )
             else:
                 channel_exists = await self._fetchval_with_conn(
                     conn,
-                    "SELECT id FROM user_channels WHERE id = ? FOR UPDATE",
+                    "SELECT id FROM user_channels "
+                    "WHERE id = ? AND banned = 0" + active_channel_filter
+                    + " FOR UPDATE",
                     channel_db_id,
                 )
             if not channel_exists:
