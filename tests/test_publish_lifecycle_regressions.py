@@ -57,6 +57,8 @@ class _RecycleDB:
         return None
 
     async def fetchval(self, query, params, default=0):
+        if "SELECT COUNT(*) FROM posts" in query:
+            return 0
         return 1
 
     async def execute(self, query, params):
@@ -122,6 +124,27 @@ class PublishRecycleRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(db.selects), 1)
         cache.get_next_post.assert_not_awaited()
         cache.set_next_post.assert_not_awaited()
+
+    async def test_auto_recycle_waits_for_active_publish_claim(self):
+        class _ClaimedDB(_RecycleDB):
+            async def fetchval(self, query, params, default=0):
+                if "SELECT COUNT(*) FROM posts" in query:
+                    return 1
+                return 1
+
+        db = _ClaimedDB()
+        get_next_post = _load_get_next_post()
+
+        with patch.object(database, "CACHE_AVAILABLE", False):
+            result = await get_next_post(db, 44)
+
+        self.assertEqual(result, (None, False))
+        self.assertEqual(len(db.updates), 0)
+        self.assertTrue(any("published = 2" in query
+                            for query in [
+                                "SELECT COUNT(*) FROM posts "
+                                "WHERE channel_db_id = ? AND published = 2"
+                            ]))
 
     async def test_stale_cache_is_ignored_after_auto_recycle(self):
         recycled_post = {
