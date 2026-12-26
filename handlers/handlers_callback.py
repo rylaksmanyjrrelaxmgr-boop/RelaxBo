@@ -4924,7 +4924,9 @@ class CallbackHandlers:
             "admin_pub_release:",
             "admin_pub_release_confirm:",
         )
-        if data != "admin_publish_claims" and not data.startswith(prefixes):
+        if (data != "admin_publish_claims"
+                and not data.startswith("admin_publish_claims:")
+                and not data.startswith(prefixes)):
             return False
 
         # Recheck authorization at the action boundary; callback payloads are
@@ -4936,16 +4938,29 @@ class CallbackHandlers:
             return True
         lang = lang or await DB.get_user_language(user_id) or 'ar'
 
-        if data == "admin_publish_claims":
+        if data == "admin_publish_claims" or data.startswith("admin_publish_claims:"):
+            offset = 0
+            if ":" in data:
+                offset = max(0, _coerce_int(data.split(":", 1)[1], 0))
+            total = _coerce_int(
+                await DB.fetchval(
+                    "SELECT COUNT(*) FROM posts WHERE published = 2",
+                    default=0),
+                0,
+            )
+            max_offset = ((total - 1) // 15) * 15 if total else 0
+            offset = min(offset, max_offset)
             rows = await DB.fetchall(
                 "SELECT p.id AS post_id, p.channel_db_id, p.text, "
                 "p.created_at, uc.channel_name, uc.channel_id "
                 "FROM posts p JOIN user_channels uc "
                 "ON uc.id = p.channel_db_id "
                 "WHERE p.published = 2 "
-                "ORDER BY p.id ASC LIMIT 15")
+                "ORDER BY p.id ASC LIMIT ? OFFSET ?",
+                (15, offset))
             lines = ["⚠️ <b>منشورات تحتاج تسوية</b>",
                      "لا تختَر تحرير الحجز إلا بعد التحقق أن تيليجرام لم يستلم المنشور.",
+                     f"المعروض: {min(offset + 1, total)}–{min(offset + len(rows or []), total)} من {total}",
                      ""]
             keyboard = []
             for item in rows or []:
@@ -4965,10 +4980,21 @@ class CallbackHandlers:
                 keyboard.append([InlineKeyboardButton(
                     f"مراجعة المنشور #{post_id}",
                     callback_data=f"admin_pub_claim:{post_id}:{channel_db_id}")])
-            if not keyboard:
+            if total <= 0:
                 lines.append("✅ لا توجد حجوزات عالقة حالياً.")
+            navigation = []
+            if offset > 0:
+                navigation.append(InlineKeyboardButton(
+                    "⬅️ السابق",
+                    callback_data=f"admin_publish_claims:{max(0, offset - 15)}"))
+            if offset + 15 < total:
+                navigation.append(InlineKeyboardButton(
+                    "التالي ➡️",
+                    callback_data=f"admin_publish_claims:{offset + 15}"))
+            if navigation:
+                keyboard.append(navigation)
             keyboard.append([InlineKeyboardButton(
-                "↻ تحديث", callback_data="admin_publish_claims")])
+                "↻ تحديث", callback_data=f"admin_publish_claims:{offset}")])
             keyboard.append([InlineKeyboardButton(
                 KeyboardFactory.get_text("back", lang),
                 callback_data=CB.ADMIN_CHANNELS)])
