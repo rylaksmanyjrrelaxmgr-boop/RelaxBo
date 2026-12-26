@@ -957,6 +957,126 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(db.execute.await_count, 1)
         safe_send_mock.assert_awaited_once()
 
+    async def test_manual_forbidden_bans_before_releasing_claim(self):
+        code = _extract_method(
+            "handlers/handlers_callback.py",
+            "CallbackHandlers", "_publish_single"
+        )
+
+        class ForbiddenError(Exception):
+            pass
+
+        circuit = SimpleNamespace(
+            is_open=lambda: False,
+            record_success=unittest.mock.Mock(),
+            record_failure=unittest.mock.Mock(),
+            release_half_open=unittest.mock.Mock(),
+            record_permanent_failure=unittest.mock.Mock(),
+        )
+        db = SimpleNamespace(
+            claim_post_for_publish=AsyncMock(return_value=True),
+            ban_channel_after_publish_forbidden=AsyncMock(return_value=True),
+            fetchone=AsyncMock(return_value={"cnt": 0}),
+            execute=AsyncMock(return_value=0),
+        )
+        bot = SimpleNamespace(
+            send_message=AsyncMock(side_effect=ForbiddenError("not an admin"))
+        )
+
+        async def notify(*args, **kwargs):
+            return None
+
+        namespace = {
+            "CallbackHandlers": SimpleNamespace(
+                _unwrap_get_next_post=lambda value: value
+            ),
+            "DB": db,
+            "_get_publish_circuit": lambda channel_id: circuit,
+            "_metrics_inc": unittest.mock.Mock(),
+            "MAX_CAPTION_LENGTH": 1024,
+            "MAX_MESSAGE_LENGTH": 4096,
+            "RetryAfter": type("RetryAfter", (Exception,), {}),
+            "Forbidden": ForbiddenError,
+            "timedelta": timedelta,
+            "_MAX_INLINE_SLEEP": 0,
+            "asyncio": asyncio,
+            "logger": logging.getLogger(__name__),
+            "_row_to_dict": lambda value: value,
+            "_notify_channel_owner_kicked": notify,
+            "ACTIVE_TASKS": set(),
+        }
+        exec(code, namespace)
+        result = await namespace["_publish_single"](
+            None, bot, 22, -10022, {"id": 920, "text": "hello"}
+        )
+        await asyncio.sleep(0)
+
+        self.assertIs(result, False)
+        db.ban_channel_after_publish_forbidden.assert_awaited_once_with(
+            22, 920, release_claim=True)
+        db.fetchone.assert_awaited_once()
+        db.execute.assert_not_awaited()
+
+    async def test_manual_forbidden_ban_failure_keeps_claim_and_skips_cleanup(self):
+        code = _extract_method(
+            "handlers/handlers_callback.py",
+            "CallbackHandlers", "_publish_single"
+        )
+
+        class ForbiddenError(Exception):
+            pass
+
+        circuit = SimpleNamespace(
+            is_open=lambda: False,
+            record_success=unittest.mock.Mock(),
+            record_failure=unittest.mock.Mock(),
+            release_half_open=unittest.mock.Mock(),
+            record_permanent_failure=unittest.mock.Mock(),
+        )
+        db = SimpleNamespace(
+            claim_post_for_publish=AsyncMock(return_value=True),
+            ban_channel_after_publish_forbidden=AsyncMock(return_value=False),
+            fetchone=AsyncMock(return_value={"cnt": 1}),
+            execute=AsyncMock(return_value=1),
+        )
+        bot = SimpleNamespace(
+            send_message=AsyncMock(side_effect=ForbiddenError("not an admin"))
+        )
+
+        async def notify(*args, **kwargs):
+            return None
+
+        namespace = {
+            "CallbackHandlers": SimpleNamespace(
+                _unwrap_get_next_post=lambda value: value
+            ),
+            "DB": db,
+            "_get_publish_circuit": lambda channel_id: circuit,
+            "_metrics_inc": unittest.mock.Mock(),
+            "MAX_CAPTION_LENGTH": 1024,
+            "MAX_MESSAGE_LENGTH": 4096,
+            "RetryAfter": type("RetryAfter", (Exception,), {}),
+            "Forbidden": ForbiddenError,
+            "timedelta": timedelta,
+            "_MAX_INLINE_SLEEP": 0,
+            "asyncio": asyncio,
+            "logger": logging.getLogger(__name__),
+            "_row_to_dict": lambda value: value,
+            "_notify_channel_owner_kicked": notify,
+            "ACTIVE_TASKS": set(),
+        }
+        exec(code, namespace)
+        result = await namespace["_publish_single"](
+            None, bot, 22, -10022, {"id": 921, "text": "hello"}
+        )
+        await asyncio.sleep(0)
+
+        self.assertEqual(result, "db_pending")
+        db.ban_channel_after_publish_forbidden.assert_awaited_once_with(
+            22, 921, release_claim=True)
+        db.fetchone.assert_not_awaited()
+        db.execute.assert_not_awaited()
+
     async def test_manual_retry_after_after_media_delivery_retains_claim(self):
         code = _extract_method(
             "handlers/handlers_callback.py",
