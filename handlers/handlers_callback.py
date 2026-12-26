@@ -3165,6 +3165,7 @@ class CallbackHandlers:
             caption = text[:MAX_CAPTION_LENGTH] if text else None
 
             async def _send_followup_text(start: int) -> None:
+                nonlocal delivery_confirmed
                 if not text or start >= len(text):
                     return
                 remaining = text[start:]
@@ -3220,7 +3221,7 @@ class CallbackHandlers:
                     for i in range(0, len(text), MAX_MESSAGE_LENGTH):
                         await bot.send_message(
                             ch_tele, text[i:i + MAX_MESSAGE_LENGTH])
-                delivery_confirmed = True
+                        delivery_confirmed = True
                         if i + MAX_MESSAGE_LENGTH < len(text):
                             await asyncio.sleep(0.3)
                 else:
