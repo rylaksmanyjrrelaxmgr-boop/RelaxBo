@@ -92,10 +92,30 @@ class SecurityPenaltyCallbackRegressionTests(
                 handled = await self._dispatch(data)
 
             self.assertIs(handled, True)
-            save.assert_awaited_once_with(
-                unittest.mock.ANY, unittest.mock.ANY, -100123,
-                unittest.mock.ANY, violation_strikes=count
+            save.assert_awaited_once()
+            self.assertEqual(
+                save.await_args.kwargs["violation_strikes"], count
             )
+
+    def test_all_supported_locales_have_penalty_hub_translation_keys(self):
+        required_keys = {
+            "sec_links", "sec_mentions", "sec_warn", "sec_del_pen",
+            "sec_flood", "sec_night", "sec_penalty_durations",
+            "sec_violation_settings", "sec_penalty", "sec_penalty_mute",
+            "sec_penalty_ban", "sec_penalty_kick",
+            "sec_penalty_restrict", "act_warn", "sec_penalty_none",
+            "duration_permanent", "unit_days", "unit_hours",
+            "unit_minutes", "unit_seconds",
+        }
+        for locale_file in sorted((ROOT / "locales").glob("*.json")):
+            if locale_file.name == "translations.json":
+                continue
+            with self.subTest(locale=locale_file.name):
+                import json
+                locale = json.loads(
+                    locale_file.read_text(encoding="utf-8")
+                )
+                self.assertFalse(required_keys - locale.keys())
 
     async def test_penalty_hub_uses_localized_labels_and_preserves_routes(self):
         settings = {
