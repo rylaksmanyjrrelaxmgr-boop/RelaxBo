@@ -176,6 +176,7 @@ class RestoreDedupSafetyTests(unittest.TestCase):
             ],
             ["user_id", "referral_code", "name"],
             [["referral_code"]],
+            table_name="users",
         )
 
         self.assertEqual(removed, 1)
@@ -291,6 +292,7 @@ class RestoreDedupSafetyTests(unittest.TestCase):
                 self.assertFalse(result["ok"])
                 self.assertEqual(result["mode"], "outer")
                 self.assertIn("conflicting rows", result["error"])
+                self.assertIn("users", result["error"])
                 fake_asyncpg.connect.assert_not_awaited()
 
         asyncio.run(run())
