@@ -3166,7 +3166,14 @@ class CallbackHandlers:
                 return False
 
             claim_attempted = True
-            claimed = await DB.claim_post_for_publish(post_id, ch_db_id)
+            claim_kwargs = {}
+            if "publish_schedule_marker" in post:
+                claim_kwargs.update(
+                    expected_schedule_marker=post.get("publish_schedule_marker"),
+                    validate_schedule_marker=True,
+                )
+            claimed = await DB.claim_post_for_publish(
+                post_id, ch_db_id, **claim_kwargs)
             if not claimed:
                 circuit.release_half_open()
                 logger.info(
