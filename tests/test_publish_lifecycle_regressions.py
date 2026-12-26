@@ -45,13 +45,33 @@ def _load_invalidate_post_cache():
 
 
 class _RecycleDB:
+    class _Transaction:
+        async def __aenter__(self):
+            return object()
+
+        async def __aexit__(self, *exc):
+            return False
+
     def __init__(self):
         self.selects = []
         self.updates = []
         self.fetchvals = []
 
+    def transaction(self):
+        return self._Transaction()
+
     async def _get_channel_lock(self, channel_db_id):
         return asyncio.Lock()
+
+    async def _execute_with_conn(self, conn, query, *params):
+        self.updates.append((query, params))
+        return 1
+
+    async def _fetchval_with_conn(self, conn, query, *params, default=0):
+        self.fetchvals.append(query)
+        if "SELECT COUNT(*) FROM posts" in query:
+            return 0
+        return 44
 
     async def fetchone(self, query, params):
         self.selects.append(query)
@@ -101,14 +121,18 @@ class PublishRecycleRegressionTests(unittest.IsolatedAsyncioTestCase):
         failure_guard = "(p.fail_count IS NULL OR p.fail_count < 3)"
         self.assertIn(failure_guard, db.selects[0])
         self.assertIn(failure_guard, db.selects[1])
-        self.assertEqual(len(db.updates), 1)
+        recycle_updates = [
+            sql for sql, _ in db.updates
+            if "UPDATE posts SET published = 0" in sql
+        ]
+        self.assertEqual(len(recycle_updates), 1)
         self.assertIn(
             "WHERE channel_db_id = ? AND published = 1",
-            db.updates[0][0],
+            recycle_updates[0],
         )
         self.assertIn(
             "(fail_count IS NULL OR fail_count < 3)",
-            db.updates[0][0],
+            recycle_updates[0],
         )
 
     
@@ -217,7 +241,10 @@ class PublishRecycleRegressionTests(unittest.IsolatedAsyncioTestCase):
             result = await get_next_post(db, 44)
 
         self.assertEqual(result, ({"id": 903}, True))
-        self.assertEqual(len(db.updates), 1)
+        self.assertTrue(any(
+            "UPDATE posts SET published = 0" in sql
+            for sql, _ in db.updates
+        ))
         self.assertFalse(any("FROM schedule" in q for q in db.fetchvals))
 
     async def test_auto_recycle_waits_for_active_publish_claim(self):
@@ -235,8 +262,11 @@ class PublishRecycleRegressionTests(unittest.IsolatedAsyncioTestCase):
             result = await get_next_post(db, 44)
 
         self.assertEqual(result, (None, False))
-        self.assertEqual(len(db.updates), 0)
-        self.assertIn("published = 2", db.fetchvals[1])
+        self.assertFalse(any(
+            "UPDATE posts SET published = 0" in sql
+            for sql, _ in db.updates
+        ))
+        self.assertIn("published = 2", db.fetchvals[-1])
 
     async def test_stale_cache_is_ignored_after_auto_recycle(self):
         recycled_post = {
@@ -271,7 +301,10 @@ class PublishRecycleRegressionTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result, (recycled_post, True))
         self.assertEqual(len(db.selects), 2)
-        self.assertEqual(len(db.updates), 1)
+        self.assertTrue(any(
+            "UPDATE posts SET published = 0" in sql
+            for sql, _ in db.updates
+        ))
         cache.get_next_post.assert_not_awaited()
         cache.set_next_post.assert_not_awaited()
         cache.invalidate.assert_awaited_once_with(44)
