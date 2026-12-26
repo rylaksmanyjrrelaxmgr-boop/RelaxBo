@@ -66,6 +66,15 @@ _RELAX_TOKEN: str = (
 
 
 RUNNING: Dict[int, Application] = {}
+_STOPPING_TASKS: Dict[int, asyncio.Task] = {}
+
+
+def _managed_application_is_running(app: Optional[Application]) -> bool:
+    """Return true only when both the PTB application and polling updater run."""
+    if app is None or not bool(getattr(app, "running", False)):
+        return False
+    updater = getattr(app, "updater", None)
+    return updater is not None and bool(getattr(updater, "running", False))
 
 
 def _is_token_conflict(token: str) -> bool:
@@ -80,24 +89,103 @@ def _is_token_conflict(token: str) -> bool:
     return False
 
 
-async def _safe_cleanup(app: Optional[Application]) -> None:
+async def _safe_cleanup(app: Optional[Application]) -> bool:
+    """Best-effort cleanup; report incomplete shutdown so callers retain the handle."""
     if app is None:
-        return
-    try:
-        updater = getattr(app, "updater", None)
-        if updater is not None and getattr(updater, "running", False):
+        return True
+
+    failures = []
+    updater = getattr(app, "updater", None)
+    if updater is not None and getattr(updater, "running", False):
+        try:
             await updater.stop()
-    except Exception as _e:
-        logger.debug("cleanup updater: %s", _e)
-    try:
-        if getattr(app, "running", False):
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            failures.append(("updater.stop", error))
+        if getattr(updater, "running", False):
+            logger.error(
+                "managed app cleanup incomplete: updater is still running; "
+                "preserving application resources for a later stop attempt"
+            )
+            return False
+
+    if getattr(app, "running", False):
+        try:
             await app.stop()
-    except Exception as _e:
-        logger.debug("cleanup app.stop: %s", _e)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            failures.append(("app.stop", error))
+        if getattr(app, "running", False):
+            logger.error(
+                "managed app cleanup incomplete: application is still running; "
+                "preserving application resources for a later stop attempt"
+            )
+            return False
+
+    # PTB Application.shutdown() raises RuntimeError when initialize() never
+    # completed. In that state there are no initialized PTB resources to close.
+    if getattr(app, "_initialized", True) is not False:
+        try:
+            await app.shutdown()
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            failures.append(("app.shutdown", error))
+
+    updater_running = bool(
+        updater is not None and getattr(updater, "running", False)
+    )
+    app_running = bool(getattr(app, "running", False))
+    if failures or updater_running or app_running:
+        for stage, error in failures:
+            logger.error("managed app cleanup %s failed: %s", stage, error)
+        logger.error(
+            "managed app cleanup incomplete (updater_running=%s app_running=%s); "
+            "application handle must be retained",
+            updater_running, app_running,
+        )
+        return False
+    return True
+
+
+async def _retain_after_failed_cleanup(bid: int, app: Optional[Application]) -> bool:
+    """Keep a partially started application reachable until cleanup is confirmed."""
+    if app is None:
+        return True
+
+    existing = RUNNING.get(bid)
+    if existing is not None and existing is not app:
+        logger.error(
+            "managed_bot #%s: refusing to replace an existing application "
+            "while cleaning up a partial start",
+            bid,
+        )
+        return False
+
+    # Register before the first await: cancellation during cleanup must not
+    # orphan a partially initialized application or its updater.
+    RUNNING[bid] = app
     try:
-        await app.shutdown()
-    except Exception as _e:
-        logger.debug("cleanup app.shutdown: %s", _e)
+        cleaned = await _safe_cleanup(app)
+    except asyncio.CancelledError:
+        logger.error(
+            "managed_bot #%s: cleanup cancelled; partial application handle retained",
+            bid,
+        )
+        raise
+
+    if cleaned:
+        if RUNNING.get(bid) is app:
+            RUNNING.pop(bid, None)
+        return True
+
+    logger.error(
+        "managed_bot #%s: partial application retained after failed cleanup",
+        bid,
+    )
+    return False
 
 
 async def _error_handler(update: Any, context: Any) -> None:
@@ -148,17 +236,38 @@ async def start_one(
     if _is_token_conflict(token):
         return False
 
+    stopping = _STOPPING_TASKS.get(bid)
+    if stopping is not None:
+        if not stopping.done():
+            logger.warning("start_one(#%s): previous application is still stopping", bid)
+            return False
+        if not await stop_one(bid):
+            logger.error(
+                "start_one(#%s): previous application shutdown was incomplete",
+                bid,
+            )
+            return False
+
     existing = RUNNING.get(bid)
     if existing is not None:
         try:
             existing_token = getattr(existing.bot, "token", "") or ""
         except Exception:
             existing_token = ""
-        if existing_token == token:
+        if existing_token == token and _managed_application_is_running(existing):
             logger.debug("start_one(#%s): يعمل مسبقاً بنفس التوكن", bid)
             return True
-        logger.warning("start_one(#%s): التوكن تغيّر — إعادة تشغيل", bid)
-        await stop_one(bid)
+        if existing_token == token:
+            logger.warning(
+                "start_one(#%s): app is registered but application/updater "
+                "is not running; attempting safe recovery",
+                bid,
+            )
+        else:
+            logger.warning("start_one(#%s): التوكن تغيّر — إعادة تشغيل", bid)
+        if not await stop_one(bid):
+            logger.error("start_one(#%s): refusing restart because previous app did not stop", bid)
+            return False
 
     try:
         from handlers.handlers_managed_public import (
@@ -244,12 +353,14 @@ async def start_one(
 
         except InvalidToken as _e:
             logger.error("❌ managed_bot #%s: توكن غير صالح — %s", bid, _e)
-            await _safe_cleanup(app)
+            if not await _retain_after_failed_cleanup(bid, app):
+                return False
             return False
 
         except Forbidden as _e:
             logger.error("❌ managed_bot #%s: محظور — %s", bid, _e)
-            await _safe_cleanup(app)
+            if not await _retain_after_failed_cleanup(bid, app):
+                return False
             return False
 
         except Conflict as _e:
@@ -262,7 +373,8 @@ async def start_one(
                 else _RETRY_DELAYS[-1],
                 attempt, max_retries,
             )
-            await _safe_cleanup(app)
+            if not await _retain_after_failed_cleanup(bid, app):
+                return False
             if attempt < max_retries:
                 delay = (
                     _RETRY_DELAYS[attempt - 1]
@@ -278,7 +390,8 @@ async def start_one(
                 "📡 managed_bot #%s: خطأ شبكة (%d/%d)",
                 bid, attempt, max_retries,
             )
-            await _safe_cleanup(app)
+            if not await _retain_after_failed_cleanup(bid, app):
+                return False
             if attempt < max_retries:
                 delay = (
                     _RETRY_DELAYS[attempt - 1]
@@ -289,7 +402,8 @@ async def start_one(
                 continue
 
         except asyncio.CancelledError:
-            await _safe_cleanup(app)
+            if not await _retain_after_failed_cleanup(bid, app):
+                return False
             raise
 
         except Exception as _e:
@@ -297,7 +411,8 @@ async def start_one(
                 "❌ managed_bot #%s: %s: %s",
                 bid, type(_e).__name__, _e, exc_info=True,
             )
-            await _safe_cleanup(app)
+            if not await _retain_after_failed_cleanup(bid, app):
+                return False
             return False
 
     logger.error(
@@ -307,37 +422,111 @@ async def start_one(
     return False
 
 
-async def stop_one(bid: int, timeout: float = 10.0) -> None:
-    app = RUNNING.pop(bid, None)
-    if app is None:
-        return
+async def stop_one(bid: int, timeout: float = 10.0) -> bool:
+    """Stop a managed bot without losing its handle when shutdown is incomplete."""
+    app = RUNNING.get(bid)
+    task = _STOPPING_TASKS.get(bid)
+    if app is None and task is None:
+        return True
 
-    async def _do() -> None:
-        try:
+    if task is None:
+        if app is None:
+            return True
+
+        async def _do() -> bool:
+            failures = []
             updater = getattr(app, "updater", None)
             if updater is not None and getattr(updater, "running", False):
-                await updater.stop()
-        except Exception as _e:
-            logger.debug("stop_one(#%s) updater: %s", bid, _e)
-        try:
+                try:
+                    await updater.stop()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as error:
+                    failures.append(("updater.stop", error))
+                if getattr(updater, "running", False):
+                    logger.error(
+                        "managed_bot #%s updater remains active; "
+                        "preserving application resources",
+                        bid,
+                    )
+                    return False
             if getattr(app, "running", False):
-                await app.stop()
-        except Exception as _e:
-            logger.debug("stop_one(#%s) app.stop: %s", bid, _e)
-        try:
-            await app.shutdown()
-        except Exception as _e:
-            logger.debug("stop_one(#%s) shutdown: %s", bid, _e)
+                try:
+                    await app.stop()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as error:
+                    failures.append(("app.stop", error))
+                if getattr(app, "running", False):
+                    logger.error(
+                        "managed_bot #%s application remains active; "
+                        "preserving application resources",
+                        bid,
+                    )
+                    return False
+            # PTB shutdown is only valid after a successful initialize().
+            if getattr(app, "_initialized", True) is not False:
+                try:
+                    await app.shutdown()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as error:
+                    failures.append(("app.shutdown", error))
+
+            updater_running = bool(
+                updater is not None and getattr(updater, "running", False)
+            )
+            app_running = bool(getattr(app, "running", False))
+            if failures or updater_running or app_running:
+                for stage, error in failures:
+                    logger.warning(
+                        "stop_one(#%s) %s failed: %s", bid, stage, error
+                    )
+                logger.error(
+                    "managed_bot #%s shutdown incomplete "
+                    "(updater_running=%s app_running=%s)",
+                    bid, updater_running, app_running,
+                )
+                return False
+            return True
+
+        task = asyncio.create_task(_do(), name=f"managed-bot-stop-{bid}")
+        _STOPPING_TASKS[bid] = task
 
     try:
-        await asyncio.wait_for(_do(), timeout=timeout)
-        logger.info("🛑 managed_bot #%s stopped", bid)
-    except asyncio.TimeoutError:
-        logger.warning("⏱️ stop_one(#%s): timeout %.0fs", bid, timeout)
+        done, pending = await asyncio.wait(
+            {task}, timeout=max(0.1, float(timeout))
+        )
     except asyncio.CancelledError:
         raise
-    except Exception as _e:
-        logger.warning("stop_one(#%s): %s", bid, _e)
+    except Exception as error:
+        logger.warning("stop_one(#%s) wait failed: %s", bid, error)
+        return False
+
+    if pending:
+        logger.warning(
+            "stop_one(#%s) still active after %.1fs; app reference retained",
+            bid, timeout,
+        )
+        return False
+
+    _STOPPING_TASKS.pop(bid, None)
+    try:
+        stopped = bool(task.result())
+    except asyncio.CancelledError:
+        stopped = False
+    except Exception as error:
+        logger.warning("stop_one(#%s) task failed: %s", bid, error)
+        stopped = False
+
+    if stopped:
+        if RUNNING.get(bid) is app:
+            RUNNING.pop(bid, None)
+        logger.info("🛑 managed_bot #%s stopped", bid)
+        return True
+
+    logger.error("managed_bot #%s remains registered after incomplete shutdown", bid)
+    return False
 
 
 async def restart_one(
@@ -346,7 +535,12 @@ async def restart_one(
     *,
     max_retries: int = 3,
 ) -> bool:
-    await stop_one(bid)
+    if not await stop_one(bid):
+        logger.error(
+            "restart_one(#%s): refusing restart because previous app did not stop",
+            bid,
+        )
+        return False
     return await start_one(bid, token, max_retries=max_retries)
 
 
@@ -463,23 +657,36 @@ async def start_all_managed_bots() -> Dict[int, bool]:
     return results
 
 
-async def stop_all_managed_bots(timeout: float = 15.0) -> None:
-    if not RUNNING:
-        return
-    bids = list(RUNNING.keys())
+async def stop_all_managed_bots(timeout: float = 15.0) -> bool:
+    bids = sorted(set(RUNNING) | set(_STOPPING_TASKS))
+    if not bids:
+        return True
     logger.info("🛑 managed_bots: إيقاف %d بوت...", len(bids))
     try:
-        await asyncio.gather(
+        results = await asyncio.gather(
             *(stop_one(bid, timeout=timeout) for bid in bids),
             return_exceptions=True,
         )
     except asyncio.CancelledError:
         raise
-    except Exception as _e:
-        logger.warning("stop_all_managed_bots: %s", _e, exc_info=True)
-    finally:
-        RUNNING.clear()
+    except Exception as error:
+        logger.warning("stop_all_managed_bots: %s", error, exc_info=True)
+        return False
+
+    failed = [
+        bid for bid, result in zip(bids, results)
+        if result is not True
+    ]
+    if failed or RUNNING or any(not task.done() for task in _STOPPING_TASKS.values()):
+        logger.error(
+            "managed_bots shutdown incomplete; retained=%s pending=%s",
+            sorted(RUNNING), sorted(
+                bid for bid, task in _STOPPING_TASKS.items() if not task.done()
+            ),
+        )
+        return False
     logger.info("✅ managed_bots: أُوقفت كل البوتات")
+    return True
 
 
 __all__ = [

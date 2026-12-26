@@ -392,12 +392,23 @@ class WebhookInboxWorker:
         self.max_attempts = max(1, int(max_attempts))
         self.update_factory = update_factory
         self._task = None
+        self._inflight_tasks = set()
         self._stopping = False
         self._last_cleanup_at = 0.0
+
+    def _track_inflight(self, task: asyncio.Task) -> None:
+        self._inflight_tasks.add(task)
+        task.add_done_callback(self._inflight_tasks.discard)
 
     async def start(self) -> None:
         if self._task is not None and not self._task.done():
             return
+        if self._inflight_tasks:
+            raise RuntimeError(
+                "Webhook inbox cannot restart while previous update tasks remain active"
+            )
+        if self._task is not None and self._task.done():
+            self._task = None
         await ensure_webhook_inbox_table(self.db, self.db_type)
         self._stopping = False
         self._task = asyncio.create_task(
@@ -405,19 +416,36 @@ class WebhookInboxWorker:
         )
         logger.info("Webhook inbox worker started")
 
-    async def stop(self, timeout: float = 10.0) -> None:
+    async def stop(self, timeout: float = 10.0) -> bool:
+        """Stop the worker and all child tasks, retaining references on timeout."""
         self._stopping = True
-        task = self._task
-        self._task = None
-        if task is None:
-            return
-        task.cancel()
-        try:
-            await asyncio.wait_for(task, timeout=max(0.1, float(timeout)))
-        except asyncio.CancelledError:
-            pass
-        except asyncio.TimeoutError:
-            logger.warning("Webhook inbox worker did not stop within %.1fs", timeout)
+        worker_task = self._task
+        tasks = set(self._inflight_tasks)
+        if worker_task is not None:
+            tasks.add(worker_task)
+        if not tasks:
+            self._task = None
+            return True
+
+        for task in tasks:
+            if not task.done() and not getattr(task, "cancelling", lambda: 0)():
+                task.cancel()
+
+        done, pending = await asyncio.wait(
+            tasks, timeout=max(0.1, float(timeout))
+        )
+        self._inflight_tasks.difference_update(done)
+        if pending:
+            logger.error(
+                "Webhook inbox shutdown incomplete: %d task(s) still active; "
+                "references retained",
+                len(pending),
+            )
+            return False
+
+        if worker_task is not None and worker_task in done:
+            self._task = None
+        return not self._inflight_tasks
 
     async def _run(self) -> None:
         while not self._stopping:
@@ -495,17 +523,32 @@ class WebhookInboxWorker:
                 self.app.process_update(update),
                 name=f"wh-inbox-{update_id}",
             )
+            self._track_inflight(processing_task)
             heartbeat_task = asyncio.create_task(
                 self._renew_lease(claim, lost_lease),
                 name=f"wh-lease-{update_id}",
             )
+            self._track_inflight(heartbeat_task)
+            self._track_inflight(lost_waiter)
             done, _ = await asyncio.wait(
                 (processing_task, lost_waiter),
                 return_when=asyncio.FIRST_COMPLETED,
             )
             if lost_waiter in done and lost_lease.is_set():
-                processing_task.cancel()
-                await asyncio.gather(processing_task, return_exceptions=True)
+                if not processing_task.done() and not getattr(processing_task, "cancelling", lambda: 0)():
+                    processing_task.cancel()
+                done, pending = await asyncio.wait(
+                    {processing_task}, timeout=2.0
+                )
+                if pending:
+                    logger.error(
+                        "Webhook update handler %s remains active after lease loss; "
+                        "worker will not claim another update until it exits",
+                        update_id,
+                    )
+                    # Do not let this worker process another update while the
+                    # previous handler may still be applying side effects.
+                    await processing_task
                 return
 
             await processing_task
@@ -523,8 +566,17 @@ class WebhookInboxWorker:
                 )
         except asyncio.CancelledError:
             if processing_task is not None and not processing_task.done():
-                processing_task.cancel()
-                await asyncio.gather(processing_task, return_exceptions=True)
+                if not processing_task.cancelling():
+                    processing_task.cancel()
+                done, pending = await asyncio.wait(
+                    {processing_task}, timeout=2.0
+                )
+                if pending:
+                    logger.error(
+                        "Webhook update handler %s is still stopping; "
+                        "task reference retained",
+                        update_id,
+                    )
             raise
         except Exception as error:
             logger.exception("Webhook update %s failed", update_id)
@@ -557,30 +609,47 @@ class WebhookInboxWorker:
                 logger.exception("Could not schedule retry for update_id=%s", update_id)
         finally:
             _CURRENT_UPDATE_FAILURE.reset(token)
-            lost_waiter.cancel()
-            if heartbeat_task is not None:
-                heartbeat_task.cancel()
-                await asyncio.gather(heartbeat_task, return_exceptions=True)
-            await asyncio.gather(lost_waiter, return_exceptions=True)
+            if not lost_waiter.done():
+                lost_waiter.cancel()
+            if heartbeat_task is not None and not heartbeat_task.done():
+                if not getattr(heartbeat_task, "cancelling", lambda: 0)():
+                    heartbeat_task.cancel()
+                done, pending = await asyncio.wait(
+                    {heartbeat_task}, timeout=1.0
+                )
+                if pending:
+                    logger.error(
+                        "Webhook lease task for update %s is still stopping",
+                        update_id,
+                    )
+            await asyncio.wait({lost_waiter}, timeout=0.1)
 
 
 _WEBHOOK_INBOX_WORKER = None
 
 
 async def start_webhook_inbox_worker(app: Any, db: Any, db_type: str) -> None:
-    """Create/verify inbox storage and start the durable update worker."""
+    """Start only after any previous worker and child tasks have stopped."""
     global _WEBHOOK_INBOX_WORKER
     if _WEBHOOK_INBOX_WORKER is not None:
-        await _WEBHOOK_INBOX_WORKER.stop()
+        stopped = await _WEBHOOK_INBOX_WORKER.stop()
+        if not stopped:
+            raise RuntimeError(
+                "Previous webhook inbox worker is still active; refusing duplicate start"
+            )
+        _WEBHOOK_INBOX_WORKER = None
     worker = WebhookInboxWorker(app, db, db_type)
     await worker.start()
     _WEBHOOK_INBOX_WORKER = worker
 
 
-async def stop_webhook_inbox_worker(timeout: float = 10.0) -> None:
-    """Stop the worker before the application database pool is closed."""
+async def stop_webhook_inbox_worker(timeout: float = 10.0) -> bool:
+    """Stop the worker before closing application/database resources."""
     global _WEBHOOK_INBOX_WORKER
     worker = _WEBHOOK_INBOX_WORKER
-    _WEBHOOK_INBOX_WORKER = None
-    if worker is not None:
-        await worker.stop(timeout=timeout)
+    if worker is None:
+        return True
+    stopped = await worker.stop(timeout=timeout)
+    if stopped and _WEBHOOK_INBOX_WORKER is worker:
+        _WEBHOOK_INBOX_WORKER = None
+    return stopped
