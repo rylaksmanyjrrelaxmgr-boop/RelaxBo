@@ -641,6 +641,70 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(group_log_calls, [])
 
+    async def test_detector_executor_shutdown_timeout_is_retained_without_cancellation(self):
+        ns = _extract_functions(
+            "handlers/handlers_message_detectors.py",
+            {"shutdown_default_executor"},
+            {
+                "asyncio": asyncio,
+                "Optional": Optional,
+                "logger": logging.getLogger(__name__),
+                "_shutdown_shared_pool": lambda: pool_calls.append(True),
+                "_DEFAULT_EXECUTOR_SHUTDOWN_TASK": None,
+            },
+        )
+        started = asyncio.Event()
+        release = asyncio.Event()
+        pool_calls = []
+
+        class FakeLoop:
+            calls = 0
+
+            def is_closed(self):
+                return False
+
+            async def shutdown_default_executor(self):
+                self.calls += 1
+                started.set()
+                await release.wait()
+
+        loop = FakeLoop()
+        first = await ns["shutdown_default_executor"](loop, timeout=0.01)
+        self.assertFalse(first)
+        await started.wait()
+        self.assertEqual(loop.calls, 1)
+        retained = ns["_DEFAULT_EXECUTOR_SHUTDOWN_TASK"]
+        self.assertIsNotNone(retained)
+        self.assertFalse(retained.done())
+        self.assertFalse(retained.cancelled())
+
+        release.set()
+        second = await ns["shutdown_default_executor"](loop, timeout=1.0)
+        self.assertTrue(second)
+        self.assertEqual(loop.calls, 1)
+        self.assertIsNone(ns["_DEFAULT_EXECUTOR_SHUTDOWN_TASK"])
+        self.assertEqual(len(pool_calls), 2)
+
+    async def test_detector_shutdown_false_result_blocks_dependency_completion(self):
+        async def shutdown_default_executor(loop=None, timeout=3.0):
+            return False
+
+        ns = _extract_functions(
+            "bot.py",
+            {"_shutdown_detector_tasks"},
+            {
+                "asyncio": asyncio,
+                "logger": logging.getLogger(__name__),
+                "_detector_shutdown_task": None,
+                "_SPAM_DETECTOR_AVAILABLE": True,
+                "_detectors_module": object(),
+                "_DETECTORS_HAS_SHUTDOWN_HELPER": True,
+                "_shutdown_default_executor_fn": shutdown_default_executor,
+                "_shutdown_detector_pool_fn": None,
+            },
+        )
+        self.assertFalse(await ns["_shutdown_detector_tasks"](timeout=0.01))
+
     def test_main_shutdown_requires_all_dependency_results_before_db_close(self):
         tree = ast.parse((ROOT / "bot.py").read_text(encoding="utf-8"))
         main = next(
