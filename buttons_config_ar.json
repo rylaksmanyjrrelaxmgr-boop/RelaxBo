@@ -386,7 +386,7 @@
     "unit_months": "ش",
     "unit_messages_abbr": "ر",
     "admin_health": "📊 تقرير الحالة",
-    "sec_penalty_hub": "⚖️ العقوبات",
+    "sec_penalty_hub": "⚖️ إدارة العقوبات",
     "back_btn": "🔙 Back",
     "cancel_btn": "❌ Cancel",
     "cancel_confirm": "❌ Cancel",
@@ -1412,21 +1412,7 @@
           "sec_warn"
         ],
         [
-          "sec_warn_count"
-        ],
-        [
-          "sec_warn_penalty",
-          "sec_warn_penalty_duration"
-        ],
-        [
-          "sec_violation_penalties"
-        ],
-        [
-          "sec_penalty",
-          "sec_del_pen"
-        ],
-        [
-          "sec_penalty_durations"
+          "sec_penalty_hub"
         ],
         [
           "sec_adv_act",
@@ -1437,10 +1423,6 @@
         ],
         [
           "log_channel_btn"
-        ],
-        [
-          "sec_antiflood_settings",
-          "sec_night_settings"
         ],
         [
           "sec_enable_all",
