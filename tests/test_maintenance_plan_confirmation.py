@@ -305,7 +305,7 @@ class MaintenanceConfirmationTests(unittest.IsolatedAsyncioTestCase):
 
         await handler(update, context)
 
-        run.assert_awaited_once_with(allowed_tables=["posts"])
+        run.assert_awaited_once_with(\n            allowed_tables=["posts"],\n            expected_counts={"posts": 4},\n            allowed_vacuum_tables=["posts", "users"],\n        )
         status_message.edit_text.assert_awaited_once()
         self.assertNotIn("_maint_pending", context.user_data)
 
