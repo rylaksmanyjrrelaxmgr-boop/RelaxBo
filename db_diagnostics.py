@@ -577,6 +577,17 @@ async def _check_column_exists(db, table: str, column: str) -> bool:
         return False
 
 
+async def _call_optional_db_method(db, method_name: str):
+    """Call an optional DB lifecycle method without awaiting sync return values."""
+    method = getattr(db, method_name, None)
+    if not callable(method):
+        return None
+    result = method()
+    if hasattr(result, "__await__"):
+        return await result
+    return result
+
+
 async def _safe_count(db, sql: str, params: tuple = ()) -> int:
     if db is None:
         return 0
@@ -4007,7 +4018,7 @@ async def _fix_expire_stale_invoices(db) -> Dict[str, Any]:
     # تنفيذ UPDATE
     try:
         await db.execute(update_sql)
-        await getattr(db, "commit", lambda: None)()
+        await _call_optional_db_method(db, "commit")
         logger.info(
             "✅ FIX expire_stale_invoices: %d فاتورة → expired", affected)
         return {
@@ -4021,7 +4032,7 @@ async def _fix_expire_stale_invoices(db) -> Dict[str, Any]:
         }
     except Exception as e:
         try:
-            await getattr(db, "rollback", lambda: None)()
+            await _call_optional_db_method(db, "rollback")
         except Exception:
             pass
         logger.error("❌ FIX expire_stale_invoices failed: %s", e)
@@ -4057,7 +4068,7 @@ async def _fix_reset_failed_posts(db) -> Dict[str, Any]:
 
     try:
         await db.execute(update_sql)
-        await getattr(db, "commit", lambda: None)()
+        await _call_optional_db_method(db, "commit")
         logger.info(
             "✅ FIX reset_failed_posts: %d منشور → fail_count=0", affected)
         return {
@@ -4071,7 +4082,7 @@ async def _fix_reset_failed_posts(db) -> Dict[str, Any]:
         }
     except Exception as e:
         try:
-            await getattr(db, "rollback", lambda: None)()
+            await _call_optional_db_method(db, "rollback")
         except Exception:
             pass
         logger.error("❌ FIX reset_failed_posts failed: %s", e)
@@ -4221,12 +4232,28 @@ async def _build_sections(*, include_probes: bool = True) -> List[str]:
     parts: List[str] = []
     critical_idx_tables = ["posts", "banned_words", "bot_groups",
                            "users", "user_channels", "subscriptions"]
+    # Keep diagnostic fan-out small so /db_diag cannot occupy most of
+    # the shared pool while normal bot handlers are processing updates.
+    section_semaphore = asyncio.Semaphore(2)
+
+    async def _run_section(awaitable):
+        async with section_semaphore:
+            return await awaitable
+
+    section_jobs = (
+        _get_db_metadata(),
+        _get_all_tables_health(),
+        _get_activity_stats(force=True),
+        _get_pg_settings(),
+        _get_table_sizes(limit=15),
+        _get_cleanup_status(),
+        _get_all_table_names(),
+        _get_indexes(critical_idx_tables),
+    )
     gathered = await asyncio.gather(
-        _get_db_metadata(), _get_all_tables_health(),
-        _get_activity_stats(force=True), _get_pg_settings(),
-        _get_table_sizes(limit=15), _get_cleanup_status(),
-        _get_all_table_names(), _get_indexes(critical_idx_tables),
-        return_exceptions=True)
+        *(_run_section(job) for job in section_jobs),
+        return_exceptions=True,
+    )
     meta = gathered[0] if not isinstance(gathered[0], BaseException) else {}
     health_result = (gathered[1] if not isinstance(gathered[1], BaseException)
                      else (None, None))

@@ -103,6 +103,7 @@ _BOT_SENDER_IDS = frozenset({ANONYMOUS_BOT_ID, CHANNEL_BOT_ID})
 TELEGRAM_MESSAGE_LIMIT = 4096
 TELEGRAM_BUTTON_TEXT_LIMIT = 64
 DB_DIAG_SPLIT_DELAY = 0.35
+_DB_DIAG_TIMEOUT_SEC = 15.0
 
 SEND_READ_TIMEOUT = 20.0
 SEND_WRITE_TIMEOUT = 20.0
@@ -3967,61 +3968,65 @@ class CommandHandlers:
         )
         if not ok:
             logger.warning(
-                f"db_diag: initial message failed (user={user_id}), "
-                f"continuing anyway"
+                "db_diag: initial message failed (user=%s), continuing",
+                user_id,
             )
 
         try:
-            from db_diagnostics import diagnose_db_split
-            _has_split = True
-        except (ImportError, AttributeError):
-            diagnose_db_split = None
-            _has_split = False
-
-        if _has_split:
-            try:
-                parts = await diagnose_db_split()
-                if not parts:
-                    await _safe_send_message(
-                        context.bot, target_chat,
-                        "⚠️ التقرير فارغ.",
-                    )
-                    return
-
-                merged = "\n\n".join(parts)
-                sent = await _send_long_report(
-                    context, target_chat, merged,
-                    parse_mode='HTML',
-                    limit=TELEGRAM_MESSAGE_LIMIT,
-                    split_delay=DB_DIAG_SPLIT_DELAY,
-                )
-                if sent == 0:
-                    await _safe_send_message(
-                        context.bot, target_chat,
-                        "⚠️ فشل إرسال التقرير.",
-                    )
-                logger.info(f"✅ db_diag split: أُرسِلت {sent} جزء")
-                return
-            except Exception as e:
-                logger.error(
-                    f"db_diag split فشل، fallback: {e}",
-                    exc_info=True,
-                )
-
-        try:
-            from db_diagnostics import diagnose_db
-        except ImportError:
+            from diagnostic_runner import (
+                DiagnosticBusyError, run_bounded_diagnostic,
+            )
+        except ImportError as e:
+            logger.error("db_diag shared runner unavailable: %s", e)
             await _safe_send_message(
                 context.bot, target_chat,
-                "❌ ملف <code>db_diagnostics.py</code> غير موجود في المشروع",
-                parse_mode='HTML',
+                "❌ تعذر تشغيل التشخيص الآمن.",
             )
             return
 
         try:
-            result = await diagnose_db()
+            try:
+                from db_diagnostics import diagnose_db_split
+            except (ImportError, AttributeError):
+                diagnose_db_split = None
+
+            if diagnose_db_split is not None:
+                result = await run_bounded_diagnostic(
+                    "db_diag",
+                    lambda: diagnose_db_split(include_probes=False),
+                    timeout=_DB_DIAG_TIMEOUT_SEC,
+                )
+                if not result:
+                    await _safe_send_message(
+                        context.bot, target_chat, "⚠️ التقرير فارغ."
+                    )
+                    return
+                report = "\n\n".join(result)
+            else:
+                from db_diagnostics import diagnose_db
+                report = await run_bounded_diagnostic(
+                    "db_diag",
+                    lambda: diagnose_db(include_probes=False),
+                    timeout=_DB_DIAG_TIMEOUT_SEC,
+                )
+        except DiagnosticBusyError:
+            await _safe_send_message(
+                context.bot, target_chat,
+                "⏳ يوجد تشخيص آخر قيد التنفيذ. انتظر انتهاءه ثم أعد المحاولة.",
+            )
+            return
+        except asyncio.TimeoutError:
+            logger.warning(
+                "db_diag timed out after %.1fs", _DB_DIAG_TIMEOUT_SEC
+            )
+            await _safe_send_message(
+                context.bot, target_chat,
+                "⏱️ انتهت مهلة التشخيص بعد 15 ثانية. "
+                "لم يُكمل التقرير؛ أُبقيت حماية منع التداخل حتى ينتهي العمل.",
+            )
+            return
         except Exception as e:
-            logger.error(f"db_diag: {e}", exc_info=True)
+            logger.error("db_diag: %s", e, exc_info=True)
             await _safe_send_message(
                 context.bot, target_chat,
                 f"❌ فشل التشخيص: <code>{escape(str(e)[:200])}</code>",
@@ -4031,18 +4036,18 @@ class CommandHandlers:
 
         try:
             sent = await _send_long_report(
-                context, target_chat, result,
+                context, target_chat, report,
                 parse_mode='HTML',
                 limit=TELEGRAM_MESSAGE_LIMIT,
                 split_delay=DB_DIAG_SPLIT_DELAY,
             )
             if sent == 0:
                 await _safe_send_message(
-                    context.bot, target_chat,
-                    "⚠️ فشل إرسال التقرير.",
+                    context.bot, target_chat, "⚠️ فشل إرسال التقرير."
                 )
+            logger.info("✅ db_diag: أُرسِلت %s جزء", sent)
         except Exception as e:
-            logger.error(f"db_diag send: {e}", exc_info=True)
+            logger.error("db_diag send: %s", e, exc_info=True)
             await _safe_send_message(
                 context.bot, target_chat,
                 f"❌ فشل الإرسال: <code>{escape(str(e)[:150])}</code>",
