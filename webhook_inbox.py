@@ -535,8 +535,17 @@ class WebhookInboxWorker:
                 return_when=asyncio.FIRST_COMPLETED,
             )
             if lost_waiter in done and lost_lease.is_set():
-                processing_task.cancel()
-                await asyncio.gather(processing_task, return_exceptions=True)
+                if not processing_task.done() and not processing_task.cancelling():
+                    processing_task.cancel()
+                done, pending = await asyncio.wait(
+                    {processing_task}, timeout=2.0
+                )
+                if pending:
+                    logger.error(
+                        "Webhook update handler %s remains active after lease loss; "
+                        "task reference retained",
+                        update_id,
+                    )
                 return
 
             await processing_task
