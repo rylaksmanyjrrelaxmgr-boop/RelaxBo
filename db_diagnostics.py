@@ -832,6 +832,15 @@ async def _inspect_channels_anomalies(db) -> None:
                 "reset_failed_posts",
                 "🔄 تصفير عدّاد الفشل")
 
+        publish_claims = await _safe_count(
+            db,
+            "SELECT COUNT(*) FROM posts WHERE published = 2")
+        if publish_claims > 0:
+            _warn(
+                f"{publish_claims} منشور في حالة نشر غير محسومة "
+                "(published=2)؛ أوقفنا إعادة إرساله تلقائياً لمنع التكرار. "
+                "يحتاج مراجعة نتيجة الإرسال قبل تحريره.")
+
 
 async def _inspect_managed_bots_anomalies(db) -> None:
     if not await _check_table_exists(db, "managed_bots"):
