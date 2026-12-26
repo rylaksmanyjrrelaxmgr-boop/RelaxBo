@@ -194,6 +194,10 @@ class PublishRecycleRegressionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_manual_recycle_is_not_blocked_by_future_schedule(self):
         class _FutureScheduleDB(_RecycleDB):
+            async def fetchone(self, query, params):
+                self.selects.append(query)
+                return {"id": 903} if len(self.selects) == 2 else None
+
             async def fetchval(self, query, params, default=0):
                 self.fetchvals.append(query)
                 if "SELECT COUNT(*) FROM posts" in query:
