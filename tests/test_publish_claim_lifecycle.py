@@ -3,8 +3,11 @@ import ast
 import asyncio
 import logging
 import unittest
+from contextlib import asynccontextmanager
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
+
+import database
 
 
 def _method(path, class_name, method_name):
@@ -41,17 +44,29 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
             "claim_post_for_publish",
         )
         db = type("DB", (), {})()
-        db.execute = AsyncMock(return_value=1)
+
+        @asynccontextmanager
+        async def transaction():
+            yield object()
+
+        db.transaction = transaction
+        db._fetchone_with_conn = AsyncMock(return_value={"id": 22})
+        db._fetchval_with_conn = AsyncMock(return_value=22)
+        db._execute_with_conn = AsyncMock(side_effect=[1, 1])
         db._invalidate_post_cache = AsyncMock()
 
-        result = await claim(db, 91, 22)
+        with patch.object(database, "DB_TYPE", "sqlite"):
+            result = await claim(db, 91, 22)
 
         self.assertIs(result, True)
-        sql, params = db.execute.await_args.args
-        self.assertIn("SET published = 2", sql)
-        self.assertIn("id = ? AND channel_db_id = ? AND published = 0", sql)
-        self.assertIn("fail_count < 3", sql)
-        self.assertEqual(params, (91, 22))
+        self.assertEqual(db._execute_with_conn.await_count, 2)
+        lock_sql = db._execute_with_conn.await_args_list[0].args[1]
+        claim_sql = db._execute_with_conn.await_args_list[1].args[1]
+        self.assertIn("UPDATE user_channels SET id = id", lock_sql)
+        self.assertIn("SET published = 2", claim_sql)
+        self.assertIn("id = ? AND channel_db_id = ? AND published = 0", claim_sql)
+        self.assertIn("fail_count < 3", claim_sql)
+        self.assertEqual(db._execute_with_conn.await_args_list[1].args[2:], (91, 22))
         db._invalidate_post_cache.assert_awaited_once_with(91)
 
     async def test_second_publisher_cannot_claim_already_claimed_post(self):
@@ -61,13 +76,48 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
             "claim_post_for_publish",
         )
         db = type("DB", (), {})()
-        db.execute = AsyncMock(return_value=0)
+
+        @asynccontextmanager
+        async def transaction():
+            yield object()
+
+        db.transaction = transaction
+        db._fetchval_with_conn = AsyncMock(return_value=22)
+        db._execute_with_conn = AsyncMock(side_effect=[1, 0])
         db._invalidate_post_cache = AsyncMock()
 
-        result = await claim(db, 91, 22)
+        with patch.object(database, "DB_TYPE", "sqlite"):
+            result = await claim(db, 91, 22)
 
         self.assertIs(result, False)
+        self.assertEqual(db._execute_with_conn.await_count, 2)
         db._invalidate_post_cache.assert_not_awaited()
+
+    async def test_postgres_claim_locks_channel_before_updating_post(self):
+        claim = _method(
+            "database_channels_posts.py",
+            "ChannelsPostsMixin",
+            "claim_post_for_publish",
+        )
+        db = type("DB", (), {})()
+
+        @asynccontextmanager
+        async def transaction():
+            yield object()
+
+        db.transaction = transaction
+        db._fetchval_with_conn = AsyncMock(return_value=22)
+        db._execute_with_conn = AsyncMock(return_value=1)
+        db._invalidate_post_cache = AsyncMock()
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            result = await claim(db, 91, 22)
+
+        self.assertIs(result, True)
+        lock_sql = db._fetchval_with_conn.await_args.args[1]
+        self.assertIn("FOR UPDATE", lock_sql)
+        self.assertIn("UPDATE posts SET published = 2",
+                      db._execute_with_conn.await_args.args[1])
 
     async def test_release_only_changes_an_existing_inflight_claim(self):
         release = _method(
