@@ -4042,7 +4042,7 @@ class CommandHandlers:
 
         try:
             sent = await _send_long_report(
-                context, target_chat, result,
+                context, target_chat, report,
                 parse_mode='HTML',
                 limit=TELEGRAM_MESSAGE_LIMIT,
                 split_delay=DB_DIAG_SPLIT_DELAY,
