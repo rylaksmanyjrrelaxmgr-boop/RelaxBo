@@ -128,6 +128,12 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 )
             """)
             await conn.execute("""
+                CREATE TABLE settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT
+                )
+            """)
+            await conn.execute("""
                 CREATE TABLE last_publish (
                     channel_db_id INTEGER PRIMARY KEY,
                     last_publish_time TIMESTAMP
