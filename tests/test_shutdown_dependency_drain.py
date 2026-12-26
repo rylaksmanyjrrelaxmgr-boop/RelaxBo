@@ -3,6 +3,7 @@ import asyncio
 import logging
 import unittest
 from pathlib import Path
+from typing import Optional
 
 
 ROOT = Path(__file__).resolve().parents[1]
