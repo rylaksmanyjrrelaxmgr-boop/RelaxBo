@@ -310,6 +310,9 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
             _worker_task = None
             stop_called = False
 
+            async def drain(self, timeout):
+                return await namespace["drain"](self, timeout)
+
             def stop(self):
                 self.stop_called = True
 
