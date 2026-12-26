@@ -52,8 +52,7 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
         db.transaction = transaction
         db._fetchone_with_conn = AsyncMock(return_value={"id": 22})
-            async def _has_removed_at_column(self):
-                return False
+        db._has_removed_at_column = AsyncMock(return_value=False)
         db._fetchval_with_conn = AsyncMock(return_value=22)
         db._execute_with_conn = AsyncMock(side_effect=[1, 1])
         db._invalidate_post_cache = AsyncMock()
