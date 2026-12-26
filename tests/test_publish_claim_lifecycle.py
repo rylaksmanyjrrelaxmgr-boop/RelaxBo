@@ -119,7 +119,7 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
             result = await claim(db, 91, 22)
 
         self.assertIs(result, True)
-        lock_sql = db._fetchval_with_conn.await_args.args[1]
+        lock_sql = db._fetchval_with_conn.await_args_list[0].args[1]
         self.assertIn("FOR UPDATE", lock_sql)
         self.assertIn("UPDATE posts SET published = 2",
                       db._execute_with_conn.await_args.args[1])
