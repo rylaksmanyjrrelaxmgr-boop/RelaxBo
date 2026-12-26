@@ -1728,6 +1728,8 @@ class ChannelsPostsMixin:
         # The next-post cache is process-local and can be stale when
         # another worker/instance publishes or removes the same row.
         # Always validate eligibility against the database before returning.
+        from database import CACHE_AVAILABLE, posts_cache
+
         async with await self._get_channel_lock(channel_db_id):
             post_row = await self.fetchone(
                 """SELECT p.id, p.text, p.media_type,
@@ -1758,6 +1760,11 @@ class ChannelsPostsMixin:
                 "AND (fail_count IS NULL OR fail_count < 3)",
                 (channel_db_id,),
             )
+            if CACHE_AVAILABLE:
+                try:
+                    await posts_cache.invalidate(channel_db_id)
+                except TypeError:
+                    await posts_cache.invalidate()
 
             post_row = await self.fetchone(
                 """SELECT p.id, p.text, p.media_type,
