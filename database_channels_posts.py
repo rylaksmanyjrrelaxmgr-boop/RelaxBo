@@ -1785,6 +1785,21 @@ class ChannelsPostsMixin:
         from database import CACHE_AVAILABLE, posts_cache, TimeUtils
 
         async with await self._get_channel_lock(channel_db_id):
+            if require_due_schedule:
+                schedule_due = await self.fetchval(
+                    "SELECT 1 FROM schedule WHERE channel_db_id = ? "
+                    "AND next_publish_date IS NOT NULL "
+                    "AND next_publish_date <= ?",
+                    (channel_db_id, TimeUtils.utc_now()), default=0,
+                )
+                if not schedule_due:
+                    logger.info(
+                        "AUTO-PUBLISH-DEFERRED channel=%s; "
+                        "cached due-channel entry is stale",
+                        channel_db_id,
+                    )
+                    return None, False
+
             post_row = await self.fetchone(
                 """SELECT p.id, p.text, p.media_type,
                           p.media_file_id, p.fail_count
@@ -1818,24 +1833,6 @@ class ChannelsPostsMixin:
                     channel_db_id, active_claims,
                 )
                 return None, False
-
-            # The scheduler may hold a cached due-channel list while a
-            # manual publish advances this channel's schedule. Never recycle
-            # just-published rows from that stale list before the next due time.
-            if require_due_schedule:
-                schedule_due = await self.fetchval(
-                    "SELECT 1 FROM schedule WHERE channel_db_id = ? "
-                    "AND next_publish_date IS NOT NULL "
-                    "AND next_publish_date <= ?",
-                    (channel_db_id, TimeUtils.utc_now()), default=0,
-                )
-                if not schedule_due:
-                    logger.info(
-                        "AUTO-RECYCLE-DEFERRED channel=%s; "
-                        "next schedule is not due",
-                        channel_db_id,
-                    )
-                    return None, False
 
             await self.execute(
                 "UPDATE posts SET published = 0, "
