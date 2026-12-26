@@ -183,7 +183,8 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(deleted, 1)
         self.assertEqual(db._fetchval_with_conn.await_count, 2)
-        delete_sql, delete_params = db._execute_with_conn.await_args.args[1:]
+        delete_args = db._execute_with_conn.await_args.args
+        delete_sql, delete_params = delete_args[1], delete_args[2:]
         self.assertIn("NOT EXISTS", delete_sql)
         self.assertIn("p.published = 2", delete_sql)
         self.assertEqual(delete_params, (45, "2026-01-01"))
