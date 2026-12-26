@@ -407,10 +407,21 @@ def install_default_executor(loop: Optional[asyncio.AbstractEventLoop] = None) -
         logger.warning("install_default_executor: %r", exc)
 
 
+_DEFAULT_EXECUTOR_SHUTDOWN_TASK = None
+
+
 async def shutdown_default_executor(
     loop: Optional[asyncio.AbstractEventLoop] = None,
     timeout: float = 3.0,
-) -> None:
+) -> bool:
+    """Request executor shutdown without cancelling or re-awaiting timed-out work.
+
+    asyncio's shutdown coroutine may be cancellation-resistant while it joins
+    worker threads. Keep one task alive across bounded retries instead of
+    cancelling it and then awaiting a second shutdown call without a limit.
+    """
+    global _DEFAULT_EXECUTOR_SHUTDOWN_TASK
+    shutdown_ok = True
     try:
         if loop is None:
             try:
@@ -419,26 +430,49 @@ async def shutdown_default_executor(
                 loop = None
 
         if loop is not None and not loop.is_closed():
-            try:
-                shutdown_method = getattr(
-                    loop, "shutdown_default_executor", None,
-                )
-                if callable(shutdown_method):
-                    try:
-                        await asyncio.wait_for(
-                            shutdown_method(), timeout=timeout,
-                        )
-                    except (asyncio.TimeoutError, TypeError, AttributeError):
-                        try:
-                            await shutdown_method()
-                        except Exception:
-                            pass
-            except Exception as _e:
-                logger.debug("shutdown_default_executor (loop): %s", _e)
+            shutdown_method = getattr(
+                loop, "shutdown_default_executor", None,
+            )
+            if callable(shutdown_method):
+                task = _DEFAULT_EXECUTOR_SHUTDOWN_TASK
+                if task is None:
+                    task = asyncio.ensure_future(shutdown_method())
+                    _DEFAULT_EXECUTOR_SHUTDOWN_TASK = task
 
+                done, pending = await asyncio.wait(
+                    {task}, timeout=max(0.1, float(timeout))
+                )
+                if pending:
+                    logger.warning(
+                        "Default executor shutdown still active after %.1fs; "
+                        "task retained without cancellation",
+                        timeout,
+                    )
+                    shutdown_ok = False
+                else:
+                    _DEFAULT_EXECUTOR_SHUTDOWN_TASK = None
+                    try:
+                        task.result()
+                    except asyncio.CancelledError:
+                        logger.warning("Default executor shutdown task was cancelled")
+                        shutdown_ok = False
+                    except Exception as error:
+                        logger.warning(
+                            "Default executor shutdown failed: %s", error
+                        )
+                        shutdown_ok = False
+
+        # Non-blocking: queued detector work is cancelled; running worker
+        # threads are allowed to finish without blocking the event loop.
         _shutdown_shared_pool()
+        return shutdown_ok
     except Exception as exc:
-        logger.debug("shutdown_default_executor: %r", exc)
+        logger.warning("shutdown_default_executor: %r", exc)
+        try:
+            _shutdown_shared_pool()
+        except Exception:
+            pass
+        return False
 
 
 # =============================================================================
