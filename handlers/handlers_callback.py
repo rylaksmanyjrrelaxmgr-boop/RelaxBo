@@ -3633,9 +3633,13 @@ class CallbackHandlers:
             raw_preview = str(pd.get('text') or '')
             preview = _html.escape(
                 raw_preview.translate(_CONTROL_CHARS_MAP)[:30])
-            text += f"🆔 {pid}: {preview}\n"
-            kb.append([InlineKeyboardButton(f"🗑️ {pid}",
-                callback_data=f"post_del_confirm:{pid}")])
+            is_claimed = _coerce_int(pd.get('published'), 0) == 2
+            if is_claimed:
+                text += f"⏳ {pid}: {preview} — قيد الإرسال/نتيجة غير محسومة\n"
+            else:
+                text += f"🆔 {pid}: {preview}\n"
+                kb.append([InlineKeyboardButton(f"🗑️ {pid}",
+                    callback_data=f"post_del_confirm:{pid}")])
         nav = []
         if page > 0:
             nav.append(InlineKeyboardButton(
