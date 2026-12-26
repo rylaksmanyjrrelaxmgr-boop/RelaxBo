@@ -65,6 +65,32 @@ class SharedDiagnosticRunnerTests(unittest.IsolatedAsyncioTestCase):
         await self._wait_until_idle()
         self.assertFalse(diagnostic_runner._ACTIVE_DIAGNOSTIC_CHILD_TASKS)
 
+    async def test_orphaned_thread_worker_blocks_new_diagnostic(self):
+        started = threading.Event()
+        release = threading.Event()
+
+        def slow_worker():
+            started.set()
+            release.wait(2.0)
+            return "finished"
+
+        worker = asyncio.create_task(
+            diagnostic_runner.run_diagnostic_thread(
+                slow_worker, name="orphan-thread-test"
+            )
+        )
+        self.assertTrue(await asyncio.to_thread(started.wait, 1.0))
+
+        with self.assertRaises(diagnostic_runner.DiagnosticBusyError):
+            await diagnostic_runner.run_bounded_diagnostic(
+                "must-wait-for-orphan", lambda: asyncio.sleep(0), timeout=0.1
+            )
+
+        release.set()
+        self.assertEqual(await worker, "finished")
+        await self._wait_until_idle()
+        self.assertFalse(diagnostic_runner._ACTIVE_DIAGNOSTIC_CHILD_TASKS)
+
     async def test_successful_diagnostic_releases_lock(self):
         result = await diagnostic_runner.run_bounded_diagnostic(
             "fast", lambda: asyncio.sleep(0, result={"ok": True}), timeout=1.0
