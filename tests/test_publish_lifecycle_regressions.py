@@ -48,6 +48,7 @@ class _RecycleDB:
     def __init__(self):
         self.selects = []
         self.updates = []
+        self.fetchvals = []
 
     async def _get_channel_lock(self, channel_db_id):
         return asyncio.Lock()
@@ -57,6 +58,7 @@ class _RecycleDB:
         return None
 
     async def fetchval(self, query, params, default=0):
+        self.fetchvals.append(query)
         if "SELECT COUNT(*) FROM posts" in query:
             return 0
         return 1
@@ -140,11 +142,7 @@ class PublishRecycleRegressionTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result, (None, False))
         self.assertEqual(len(db.updates), 0)
-        self.assertTrue(any("published = 2" in query
-                            for query in [
-                                "SELECT COUNT(*) FROM posts "
-                                "WHERE channel_db_id = ? AND published = 2"
-                            ]))
+        self.assertIn("published = 2", db.fetchvals[1])
 
     async def test_stale_cache_is_ignored_after_auto_recycle(self):
         recycled_post = {
