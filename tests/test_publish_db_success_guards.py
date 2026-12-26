@@ -319,6 +319,55 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         circuit.record_failure.assert_not_called()
         circuit.release_half_open.assert_called_once()
 
+    async def test_manual_publish_uses_atomic_post_and_schedule_confirmation(self):
+        code = _extract_method(
+            "handlers/handlers_callback.py",
+            "CallbackHandlers", "_publish_single"
+        )
+        circuit = SimpleNamespace(
+            is_open=lambda: False,
+            record_success=unittest.mock.Mock(),
+            record_failure=unittest.mock.Mock(),
+            release_half_open=unittest.mock.Mock(),
+        )
+        db = SimpleNamespace(
+            claim_post_for_publish=AsyncMock(return_value=True),
+            mark_published_and_advance=AsyncMock(return_value=True),
+            mark_post_published=AsyncMock(),
+            update_last_publish=AsyncMock(),
+            update_next_publish=AsyncMock(),
+            increment_post_fail=AsyncMock(),
+        )
+        bot = SimpleNamespace(send_message=AsyncMock(return_value=object()))
+        namespace = {
+            "CallbackHandlers": SimpleNamespace(
+                _unwrap_get_next_post=lambda value: value
+            ),
+            "DB": db,
+            "_get_publish_circuit": lambda channel_id: circuit,
+            "_metrics_inc": unittest.mock.Mock(),
+            "MAX_CAPTION_LENGTH": 1024,
+            "MAX_MESSAGE_LENGTH": 4096,
+            "RetryAfter": type("RetryAfter", (Exception,), {}),
+            "Forbidden": type("Forbidden", (Exception,), {}),
+            "timedelta": timedelta,
+            "asyncio": asyncio,
+            "logger": logging.getLogger(__name__),
+            "_row_to_dict": lambda value: value,
+        }
+        exec(code, namespace)
+        result = await namespace["_publish_single"](
+            None, bot, 22, -10022, {"id": 915, "text": "hello"}
+        )
+
+        self.assertIs(result, True)
+        db.claim_post_for_publish.assert_awaited_once_with(915, 22)
+        db.mark_published_and_advance.assert_awaited_once_with(22, 915)
+        db.mark_post_published.assert_not_awaited()
+        db.update_last_publish.assert_not_awaited()
+        db.update_next_publish.assert_not_awaited()
+        circuit.record_success.assert_called_once()
+
     async def test_manual_atomic_confirmation_false_is_not_success(self):
         code = _extract_method(
             "handlers/handlers_callback.py",
