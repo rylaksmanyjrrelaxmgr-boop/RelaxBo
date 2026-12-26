@@ -119,9 +119,15 @@ class SharedDiagnosticRunnerTests(unittest.IsolatedAsyncioTestCase):
         active = diagnostic_runner._ACTIVE_DIAGNOSTIC_TASK
         self.assertIsNotNone(active)
         self.assertFalse(active.cancelled())
+        self.assertFalse(
+            await diagnostic_runner.shutdown_diagnostics(timeout=0.02)
+        )
         release.set()
         await active
         await self._wait_until_idle()
+        self.assertTrue(
+            await diagnostic_runner.shutdown_diagnostics(timeout=0.1)
+        )
 
     def test_user_facing_diagnostic_handlers_use_shared_runner(self):
         analytics = ast.parse(
