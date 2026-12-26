@@ -3380,12 +3380,19 @@ async def run_maintenance(
             result['deletions'][tbl] = 0
             result['deletion_errors'][tbl] = str(e)[:100]
     if db_type == "SQLITE":
-        if allowed_vacuum_tables is not None and (
-            not allowed_vacuum_tables or not allow_sqlite_database_vacuum
+        has_explicit_scope = (
+            allowed_tables is not None or allowed_vacuum_tables is not None
+        )
+        if has_explicit_scope and (
+            not allow_sqlite_database_vacuum
+            or (
+                allowed_vacuum_tables is not None
+                and not allowed_vacuum_tables
+            )
         ):
             reason = (
                 "no confirmed vacuum scope"
-                if not allowed_vacuum_tables
+                if allowed_vacuum_tables is not None and not allowed_vacuum_tables
                 else "database-wide VACUUM was not explicitly confirmed"
             )
             result["vacuum"]["details"].append(
