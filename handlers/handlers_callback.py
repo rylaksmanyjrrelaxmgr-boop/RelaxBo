@@ -3264,6 +3264,16 @@ class CallbackHandlers:
             _metrics_inc('publishes_success')
             return True
         except RetryAfter as e:
+            if delivery_confirmed:
+                logger.critical(
+                    "PUBLISH-PARTIAL-DELIVERY post=%s channel=%s; "
+                    "RetryAfter occurred after a Telegram message was "
+                    "accepted; claim retained and retry blocked",
+                    post_id, ch_db_id,
+                )
+                circuit.release_half_open()
+                _metrics_inc('publishes_rate_limited')
+                return "db_pending"
             delay = e.retry_after
             if isinstance(delay, timedelta):
                 delay = delay.total_seconds()
@@ -3272,7 +3282,7 @@ class CallbackHandlers:
             if delay <= _MAX_INLINE_SLEEP:
                 try: await asyncio.sleep(delay)
                 except Exception: await asyncio.sleep(5)
-            if claim_attempted and not delivery_confirmed:
+            if claim_attempted:
                 try:
                     released = await DB.release_post_publish_claim(
                         post_id, ch_db_id)
@@ -3282,13 +3292,6 @@ class CallbackHandlers:
                     logger.critical(
                         "PUBLISH-CLAIM-RELEASE-FAILED post=%s channel=%s: %s",
                         post_id, ch_db_id, release_error, exc_info=True)
-            elif delivery_confirmed:
-                logger.critical(
-                    "PUBLISH-PARTIAL-DELIVERY post=%s channel=%s; "
-                    "RetryAfter occurred after at least one Telegram "
-                    "message was accepted; claim retained",
-                    post_id, ch_db_id,
-                )
             circuit.release_half_open()
             _metrics_inc('publishes_rate_limited')
             return False
@@ -3345,7 +3348,7 @@ class CallbackHandlers:
                 _task.add_done_callback(ACTIVE_TASKS.discard)
             except Exception:
                 pass
-            return False
+            return "db_pending" if delivery_confirmed else False
         except Exception as e:
             logger.critical(
                 "PUBLISH-DELIVERY-AMBIGUOUS manual post=%s channel=%s "
