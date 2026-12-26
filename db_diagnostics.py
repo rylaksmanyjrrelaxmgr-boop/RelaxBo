@@ -3165,6 +3165,10 @@ async def preview_maintenance() -> Dict[str, Any]:
     result: Dict[str, Any] = {
         'plan': [], 'total_deletions': 0, 'has_errors': False,
         'vacuum_tables': [], 'db_type': _get_db_type(),
+        'vacuum_scope': (
+            "database" if str(_get_db_type()).upper() == "SQLITE" else "tables"
+        ),
+        'size_error': None,
         'protected_tables': [k for k, v in _CLEANUP_POLICY.items()
                               if v.get("protected")],
     }
@@ -3218,9 +3222,10 @@ async def preview_maintenance() -> Dict[str, Any]:
             if isinstance(r, dict) and r.get("table_name"):
                 sizes_map[r["table_name"]] = int(r.get("total_bytes") or 0)
     except Exception as e:
-        logger.debug(f"preview_maintenance sizes: {e}")
+        result["size_error"] = str(e)[:100]
+        logger.warning("preview_maintenance sizes query failed: %s", e)
     total = 0
-    has_errors = False
+    has_errors = bool(result.get("size_error"))
     db_type = _get_db_type()
     for tbl in deletable:
         policy = _CLEANUP_POLICY[tbl]
@@ -3262,6 +3267,7 @@ async def run_maintenance(
     allowed_tables: Optional[List[str]] = None,
     expected_counts: Optional[Dict[str, int]] = None,
     allowed_vacuum_tables: Optional[List[str]] = None,
+    allow_sqlite_database_vacuum: bool = False,
 ) -> Dict[str, Any]:
     db = _get_db()
     start = time.monotonic()
@@ -3374,9 +3380,16 @@ async def run_maintenance(
             result['deletions'][tbl] = 0
             result['deletion_errors'][tbl] = str(e)[:100]
     if db_type == "SQLITE":
-        if allowed_vacuum_tables is not None and not allowed_vacuum_tables:
+        if allowed_vacuum_tables is not None and (
+            not allowed_vacuum_tables or not allow_sqlite_database_vacuum
+        ):
+            reason = (
+                "no confirmed vacuum scope"
+                if not allowed_vacuum_tables
+                else "database-wide VACUUM was not explicitly confirmed"
+            )
             result["vacuum"]["details"].append(
-                ("__sqlite_full__", True, "no confirmed vacuum scope; skipped")
+                ("__sqlite_full__", True, reason + "; skipped")
             )
         else:
             try:
@@ -3475,13 +3488,28 @@ def format_maintenance_preview(preview: Dict[str, Any]) -> str:
         lines.append("")
     total = (preview.get('total_deletions', 0) if isinstance(preview, dict) else 0)
     if has_errors or preview.get('has_errors'):
-        lines.append(f"📊 <b>الإجمالي:</b> {total} صف سيُحذف <i>(بعض العدّ فشل)</i>")
+        lines.append(
+            f"📊 <b>الإجمالي:</b> {total} صف <i>(المعاينة غير مكتملة؛ التنفيذ محظور)</i>"
+        )
+        if preview.get("size_error"):
+            lines.append(
+                "❌ <i>تعذر قراءة أحجام الجداول: "
+                f"{_esc(preview.get('size_error'))[:100]}</i>"
+            )
     else:
         lines.append(f"📊 <b>الإجمالي:</b> {total} صف سيُحذف")
     lines.append("")
     tables = (preview.get('vacuum_tables', []) if isinstance(preview, dict) else [])
     if tables:
-        lines.append(f"🧹 <b>VACUUM على ({len(tables)} جدول/MV)</b>")
+        if str(preview.get("db_type") or "").upper() == "SQLITE":
+            lines.append(
+                "🧹 <b>VACUUM شامل لقاعدة SQLite بالكامل</b>"
+            )
+            lines.append(
+                "⚠️ <i>هذه العملية ليست مقتصرة على جدول واحد وقد تقفل قاعدة البيانات مؤقتاً.</i>"
+            )
+        else:
+            lines.append(f"🧹 <b>VACUUM على ({len(tables)} جدول/MV)</b>")
         lines.append("")
     lines.append("━━━━━━━━━━━━━━━━━━━━━━")
     lines.append("لتنفيذ الصيانة:")
