@@ -89,24 +89,64 @@ def _is_token_conflict(token: str) -> bool:
     return False
 
 
-async def _safe_cleanup(app: Optional[Application]) -> None:
+async def _safe_cleanup(app: Optional[Application]) -> bool:
+    """Best-effort cleanup; report incomplete shutdown so callers retain the handle."""
     if app is None:
-        return
-    try:
-        updater = getattr(app, "updater", None)
-        if updater is not None and getattr(updater, "running", False):
+        return True
+
+    failures = []
+    updater = getattr(app, "updater", None)
+    if updater is not None and getattr(updater, "running", False):
+        try:
             await updater.stop()
-    except Exception as _e:
-        logger.debug("cleanup updater: %s", _e)
-    try:
-        if getattr(app, "running", False):
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            failures.append(("updater.stop", error))
+
+    if getattr(app, "running", False):
+        try:
             await app.stop()
-    except Exception as _e:
-        logger.debug("cleanup app.stop: %s", _e)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            failures.append(("app.stop", error))
+
     try:
         await app.shutdown()
-    except Exception as _e:
-        logger.debug("cleanup app.shutdown: %s", _e)
+    except asyncio.CancelledError:
+        raise
+    except Exception as error:
+        failures.append(("app.shutdown", error))
+
+    updater_running = bool(
+        updater is not None and getattr(updater, "running", False)
+    )
+    app_running = bool(getattr(app, "running", False))
+    if failures or updater_running or app_running:
+        for stage, error in failures:
+            logger.error("managed app cleanup %s failed: %s", stage, error)
+        logger.error(
+            "managed app cleanup incomplete (updater_running=%s app_running=%s); "
+            "application handle must be retained",
+            updater_running, app_running,
+        )
+        return False
+    return True
+
+
+async def _retain_after_failed_cleanup(bid: int, app: Optional[Application]) -> bool:
+    """Keep a partially started application reachable for the normal stop path."""
+    if app is None:
+        return True
+    if await _safe_cleanup(app):
+        return True
+    RUNNING[bid] = app
+    logger.error(
+        "managed_bot #%s: partial application retained after failed cleanup",
+        bid,
+    )
+    return False
 
 
 async def _error_handler(update: Any, context: Any) -> None:
@@ -274,12 +314,14 @@ async def start_one(
 
         except InvalidToken as _e:
             logger.error("❌ managed_bot #%s: توكن غير صالح — %s", bid, _e)
-            await _safe_cleanup(app)
+            if not await _retain_after_failed_cleanup(bid, app):
+                return False
             return False
 
         except Forbidden as _e:
             logger.error("❌ managed_bot #%s: محظور — %s", bid, _e)
-            await _safe_cleanup(app)
+            if not await _retain_after_failed_cleanup(bid, app):
+                return False
             return False
 
         except Conflict as _e:
@@ -292,7 +334,8 @@ async def start_one(
                 else _RETRY_DELAYS[-1],
                 attempt, max_retries,
             )
-            await _safe_cleanup(app)
+            if not await _retain_after_failed_cleanup(bid, app):
+                return False
             if attempt < max_retries:
                 delay = (
                     _RETRY_DELAYS[attempt - 1]
@@ -308,7 +351,8 @@ async def start_one(
                 "📡 managed_bot #%s: خطأ شبكة (%d/%d)",
                 bid, attempt, max_retries,
             )
-            await _safe_cleanup(app)
+            if not await _retain_after_failed_cleanup(bid, app):
+                return False
             if attempt < max_retries:
                 delay = (
                     _RETRY_DELAYS[attempt - 1]
@@ -319,7 +363,8 @@ async def start_one(
                 continue
 
         except asyncio.CancelledError:
-            await _safe_cleanup(app)
+            if not await _retain_after_failed_cleanup(bid, app):
+                return False
             raise
 
         except Exception as _e:
@@ -327,7 +372,8 @@ async def start_one(
                 "❌ managed_bot #%s: %s: %s",
                 bid, type(_e).__name__, _e, exc_info=True,
             )
-            await _safe_cleanup(app)
+            if not await _retain_after_failed_cleanup(bid, app):
+                return False
             return False
 
     logger.error(
