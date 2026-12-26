@@ -287,7 +287,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result, "db_pending")
-        db.mark_post_published.assert_awaited_once_with(905)
+        db.mark_post_published.assert_awaited_once_with(905, 22)
         db.update_next_publish.assert_not_awaited()
         db.increment_post_fail.assert_not_awaited()
         circuit.record_success.assert_not_called()
