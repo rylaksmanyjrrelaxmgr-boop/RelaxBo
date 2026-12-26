@@ -49,6 +49,30 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(args[3:], (901, 22))
         self.assertEqual(db._execute_with_conn.await_count, 1)
 
+    async def test_manual_mark_rejects_post_owned_by_another_channel(self):
+        code = _extract_method(
+            "database_channels_posts.py",
+            "ChannelsPostsMixin", "mark_post_published"
+        )
+        db = SimpleNamespace(
+            execute=AsyncMock(return_value=0),
+            fetchval=AsyncMock(return_value=None),
+            _invalidate_post_cache=AsyncMock(),
+        )
+        namespace = {"logger": logging.getLogger(__name__)}
+        exec(code, namespace)
+        result = await namespace["mark_post_published"](db, 903, 22)
+
+        self.assertIs(result, False)
+        sql, params = db.execute.await_args.args
+        self.assertIn("WHERE id = ? AND published = 0 AND channel_db_id = ?", sql)
+        self.assertEqual(params[1:], (903, 22))
+        db.fetchval.assert_awaited_once_with(
+            "SELECT 1 FROM posts WHERE id = ? AND channel_db_id = ?",
+            (903, 22),
+        )
+        db._invalidate_post_cache.assert_not_awaited()
+
     async def test_automatic_publish_false_db_result_is_not_success(self):
         code = _extract_method(
             "utils.py", "BackgroundTasks", "_publish_single_channel"
@@ -166,7 +190,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result, "db_pending")
-        db.mark_post_published.assert_awaited_once_with(903)
+        db.mark_post_published.assert_awaited_once_with(903, 22)
         db.update_last_publish.assert_not_awaited()
         db.update_next_publish.assert_not_awaited()
         circuit.record_success.assert_not_called()
