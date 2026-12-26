@@ -728,7 +728,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
              "media_type": "photo", "media_file_id": "file-id"},
         )
 
-        self.assertFalse(result)
+        self.assertEqual(result, "db_pending")
         bot.send_photo.assert_awaited_once()
         bot.send_message.assert_awaited_once()
         db.release_post_publish_claim.assert_not_awaited()
