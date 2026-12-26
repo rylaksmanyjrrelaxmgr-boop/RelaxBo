@@ -951,10 +951,12 @@ class GroupLog:
         """Drain queued logs, then confirm the worker has actually stopped."""
         remaining = await self.drain(timeout=drain_timeout)
         if remaining:
-            logger.warning(
-                "GroupLog shutdown will stop worker with %d queued item(s)",
+            logger.error(
+                "GroupLog shutdown could not drain %d queued item(s); "
+                "leaving worker active and refusing DB shutdown",
                 remaining,
             )
+            return False
         self.stop()
         task = self._worker_task
         if task is None or task.done():
