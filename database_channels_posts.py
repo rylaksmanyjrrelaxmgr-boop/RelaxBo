@@ -1977,7 +1977,8 @@ class ChannelsPostsMixin:
                 await self._execute_with_conn(
                     conn,
                     "UPDATE posts SET published = 0, fail_count = 0 "
-                    "WHERE channel_db_id = ? AND published IN (0, 1)",
+                    "WHERE channel_db_id = ? "
+                    "AND COALESCE(published, 0) IN (0, 1)",
                     channel_db_id,
                 )
 
