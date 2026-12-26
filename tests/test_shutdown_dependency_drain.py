@@ -1,7 +1,10 @@
 import ast
 import asyncio
 import logging
+import sys
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 from pathlib import Path
 from typing import Optional
 
@@ -670,6 +673,77 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         ]
         self.assertEqual(len(db_close_gate_calls), 1)
 
+
+
+    async def test_diagnostics_are_drained_before_group_log_shutdown(self):
+        events = []
+
+        async def drain_diagnostics(timeout=3.0):
+            events.append(("diagnostics", timeout))
+            return True
+
+        async def shutdown_group_log():
+            events.append(("group_log", None))
+            return True
+
+        class App:
+            running = False
+            updater = None
+
+            async def shutdown(self):
+                events.append(("app_shutdown", None))
+
+        ns = _extract_functions(
+            "bot.py",
+            {"_shutdown_main_application_and_group_log"},
+            {"logger": logging.getLogger(__name__)},
+        )
+        fake_runner = SimpleNamespace(shutdown_diagnostics=drain_diagnostics)
+        with patch.dict(sys.modules, {"diagnostic_runner": fake_runner}):
+            stopped = await ns["_shutdown_main_application_and_group_log"](
+                App(), shutdown_group_log
+            )
+
+        self.assertTrue(stopped)
+        self.assertEqual(
+            [item[0] for item in events],
+            ["diagnostics", "group_log", "app_shutdown"],
+        )
+
+    async def test_incomplete_diagnostic_drain_blocks_group_log_shutdown(self):
+        events = []
+
+        async def drain_diagnostics(timeout=3.0):
+            events.append("diagnostics")
+            return False
+
+        async def shutdown_group_log():
+            events.append("group_log")
+            return True
+
+        class App:
+            running = False
+            updater = None
+            shutdown_calls = 0
+
+            async def shutdown(self):
+                self.shutdown_calls += 1
+
+        app = App()
+        ns = _extract_functions(
+            "bot.py",
+            {"_shutdown_main_application_and_group_log"},
+            {"logger": logging.getLogger(__name__)},
+        )
+        fake_runner = SimpleNamespace(shutdown_diagnostics=drain_diagnostics)
+        with patch.dict(sys.modules, {"diagnostic_runner": fake_runner}):
+            stopped = await ns["_shutdown_main_application_and_group_log"](
+                app, shutdown_group_log
+            )
+
+        self.assertFalse(stopped)
+        self.assertEqual(events, ["diagnostics"])
+        self.assertEqual(app.shutdown_calls, 0)
 
 if __name__ == "__main__":
     unittest.main()
