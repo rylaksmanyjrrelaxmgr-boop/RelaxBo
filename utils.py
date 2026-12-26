@@ -3872,7 +3872,7 @@ class BackgroundTasks:
 
             claim_attempted = True
             claimed = await DB.claim_post_for_publish(
-                post['id'], ch['id'])
+                post['id'], ch['id'], require_due_schedule=True)
             if not claimed:
                 return False
 
