@@ -660,6 +660,60 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         bot.send_photo.assert_awaited_once()
         bot.send_message.assert_awaited_once()
 
+    async def test_auto_sender_forbidden_before_delivery_is_distinct(self):
+        code = _extract_method(
+            "utils.py", "BackgroundTasks", "_publish_post"
+        )
+        class ForbiddenError(Exception):
+            pass
+
+        bot = SimpleNamespace(
+            send_message=AsyncMock(side_effect=ForbiddenError("not an admin"))
+        )
+        namespace = {
+            "_CAPTION_MEDIA_TYPES": {"photo", "video", "document", "audio", "animation"},
+            "asyncio": asyncio,
+            "RetryAfter": type("RetryAfter", (Exception,), {}),
+            "Forbidden": ForbiddenError,
+            "logger": logging.getLogger(__name__),
+        }
+        exec(code, namespace)
+        result = await namespace["_publish_post"](
+            bot, -10022, {"id": 916, "text": "hello"}
+        )
+
+        self.assertEqual(result, "forbidden")
+        bot.send_message.assert_awaited_once()
+
+    async def test_auto_sender_forbidden_after_media_keeps_partial_claim(self):
+        code = _extract_method(
+            "utils.py", "BackgroundTasks", "_publish_post"
+        )
+        class ForbiddenError(Exception):
+            pass
+
+        bot = SimpleNamespace(
+            send_photo=AsyncMock(return_value=object()),
+            send_message=AsyncMock(side_effect=ForbiddenError("permission changed")),
+        )
+        namespace = {
+            "_CAPTION_MEDIA_TYPES": {"photo", "video", "document", "audio", "animation"},
+            "asyncio": asyncio,
+            "RetryAfter": type("RetryAfter", (Exception,), {}),
+            "Forbidden": ForbiddenError,
+            "logger": logging.getLogger(__name__),
+        }
+        exec(code, namespace)
+        result = await namespace["_publish_post"](
+            bot, -10022,
+            {"id": 917, "text": "x" * 1100,
+             "media_type": "photo", "media_file_id": "file-id"},
+        )
+
+        self.assertEqual(result, "forbidden_partial")
+        bot.send_photo.assert_awaited_once()
+        bot.send_message.assert_awaited_once()
+
     async def test_auto_sender_rate_limit_before_any_delivery_is_retryable(self):
         code = _extract_method(
             "utils.py", "BackgroundTasks", "_publish_post"
