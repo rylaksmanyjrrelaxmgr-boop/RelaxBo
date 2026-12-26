@@ -31,6 +31,21 @@ def _load_function(path, function_name, namespace):
     return namespace[function_name]
 
 
+def _load_sync_function(path, function_name, namespace):
+    source = (ROOT / path).read_text(encoding="utf-8")
+    module = ast.parse(source)
+    function = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == function_name
+    )
+    function.decorator_list = []
+    isolated = ast.Module(body=[function], type_ignores=[])
+    ast.fix_missing_locations(isolated)
+    exec(compile(isolated, path, "exec"), namespace)
+    return namespace[function_name]
+
+
 def _load_fingerprint():
     source = (ROOT / "db_maintenance_commands.py").read_text(
         encoding="utf-8"
@@ -197,7 +212,7 @@ class PostgresSizePreviewFailureTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("size metadata unavailable", result["size_error"])
         self.assertEqual(result["plan"][0]["skip_reason"], "within_limit")
 
-        preview_has_errors = _load_function(
+        preview_has_errors = _load_sync_function(
             "db_maintenance_commands.py", "_preview_has_errors", {}
         )
         self.assertTrue(preview_has_errors(result))
