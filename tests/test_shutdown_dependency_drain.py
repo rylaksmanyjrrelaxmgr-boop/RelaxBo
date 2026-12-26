@@ -147,17 +147,23 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(app.running)
         self.assertEqual(app.shutdown_calls, 0)
 
-        # The startup-failure cleanup path must follow the same safety rule.
-        cleaned = await ns["_safe_cleanup"](app)
-        self.assertTrue(cleaned)
-        self.assertFalse(app.running)
-        self.assertEqual(app.shutdown_calls, 1)
-
-        # A second normal stop is safe and removes the retained handle.
+        # A second normal stop retries the application stop and then shuts down.
         stopped = await ns["stop_one"](93, timeout=1.0)
         self.assertTrue(stopped)
         self.assertNotIn(93, ns["RUNNING"])
-        self.assertEqual(app.shutdown_calls, 2)
+        self.assertEqual(app.shutdown_calls, 1)
+
+        # The startup-failure cleanup helper must also preserve a live app.
+        partial = App()
+        partial.stop_attempts = 0
+        cleaned = await ns["_safe_cleanup"](partial)
+        self.assertFalse(cleaned)
+        self.assertTrue(partial.running)
+        self.assertEqual(partial.shutdown_calls, 0)
+        cleaned = await ns["_safe_cleanup"](partial)
+        self.assertTrue(cleaned)
+        self.assertFalse(partial.running)
+        self.assertEqual(partial.shutdown_calls, 1)
 
     async def test_cancelled_partial_cleanup_keeps_application_registered(self):
         ns = self._managed_namespace()
