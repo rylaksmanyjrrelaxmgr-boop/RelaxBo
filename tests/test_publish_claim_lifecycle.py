@@ -221,6 +221,42 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
         bot.send_photo.assert_awaited_once()
         bot.send_message.assert_awaited_once()
 
+    async def test_channel_delete_handler_uses_guarded_database_method(self):
+        source = Path("handlers/handlers_channels_delete.py").read_text(
+            encoding="utf-8")
+        module = ast.parse(source)
+        function = next(
+            node for node in module.body
+            if isinstance(node, ast.AsyncFunctionDef)
+            and node.name == "_execute_delete"
+        )
+        isolated = ast.Module(body=[function], type_ignores=[])
+        ast.fix_missing_locations(isolated)
+        namespace = {
+            "logger": logging.getLogger(__name__),
+            "_verify_ownership": AsyncMock(return_value={
+                "channel_name": "test", "channel_id": -10022,
+            }),
+        }
+        exec(compile(isolated, "handlers/handlers_channels_delete.py", "exec"),
+             namespace)
+
+        db = type("DB", (), {})()
+        db.fetchval = AsyncMock(side_effect=[1, 1])
+        db.delete_channel = AsyncMock(return_value=False)
+        db.add_admin_log = AsyncMock()
+        namespace["DB"] = db
+
+        result = await namespace["_execute_delete"](22, 7)
+
+        self.assertIs(result, False)
+        db.delete_channel.assert_awaited_once_with(7, 22)
+        db.add_admin_log.assert_not_awaited()
+        self.assertFalse(any(
+            "DELETE FROM user_channels" in str(call)
+            for call in db.fetchval.await_args_list
+        ))
+
     async def test_claimed_rows_are_protected_from_reset_and_delete_paths(self):
         source = Path("database_channels_posts.py").read_text(encoding="utf-8")
         callback = Path("handlers/handlers_callback.py").read_text(
