@@ -1081,7 +1081,8 @@
     "ban_duration_set": "✅ Ban duration: {duration} min",
     "restrict_duration_set": "✅ Restrict duration: {duration} min",
     "replies_work": "📚 Auto-replies working!",
-    "no_channels_for_publish_short_alt": "❌ No channels"
+    "no_channels_for_publish_short_alt": "❌ No channels",
+    "sec_penalty_hub": "⚖️ 제재 관리"
   },
   "menus": {
     "main_menu": {
@@ -1418,21 +1419,7 @@
           "sec_warn"
         ],
         [
-          "sec_warn_count"
-        ],
-        [
-          "sec_warn_penalty",
-          "sec_warn_penalty_duration"
-        ],
-        [
-          "sec_violation_penalties"
-        ],
-        [
-          "sec_penalty",
-          "sec_del_pen"
-        ],
-        [
-          "sec_penalty_durations"
+          "sec_penalty_hub"
         ],
         [
           "sec_adv_act",
@@ -1443,10 +1430,6 @@
         ],
         [
           "log_channel_btn"
-        ],
-        [
-          "sec_antiflood_settings",
-          "sec_night_settings"
         ],
         [
           "sec_enable_all",
