@@ -3147,6 +3147,20 @@ class CallbackHandlers:
             text = post.get('text', '') or ''
             media_type = post.get('media_type')
             media_file_id = post.get('media_file_id')
+            supported_media_types = {
+                "photo", "video", "document", "audio", "animation",
+                "voice", "sticker", "video_note",
+            }
+            if media_type and (
+                media_type not in supported_media_types or not media_file_id
+            ):
+                logger.error(
+                    "MANUAL-PUBLISH-INVALID-MEDIA post=%s type=%s "
+                    "has_file_id=%s; refusing to send",
+                    post_id, media_type, bool(media_file_id),
+                )
+                circuit.release_half_open()
+                return False
             if not text and not media_type and not media_file_id:
                 circuit.release_half_open()
                 return False
