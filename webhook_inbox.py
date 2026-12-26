@@ -543,9 +543,12 @@ class WebhookInboxWorker:
                 if pending:
                     logger.error(
                         "Webhook update handler %s remains active after lease loss; "
-                        "task reference retained",
+                        "worker will not claim another update until it exits",
                         update_id,
                     )
+                    # Do not let this worker process another update while the
+                    # previous handler may still be applying side effects.
+                    await processing_task
                 return
 
             await processing_task
