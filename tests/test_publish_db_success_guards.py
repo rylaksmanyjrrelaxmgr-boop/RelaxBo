@@ -965,7 +965,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             has_active_subscription=AsyncMock(return_value=True),
             get_next_post=AsyncMock(return_value={"id": 919}),
             claim_post_for_publish=AsyncMock(return_value=True),
-            release_post_publish_claim=AsyncMock(return_value=True),
+            ban_channel_after_publish_forbidden=AsyncMock(return_value=True),
             execute=AsyncMock(return_value=1),
             increment_post_fail=AsyncMock(),
         )
