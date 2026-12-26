@@ -90,6 +90,7 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         namespace = {
             "asyncio": asyncio,
             "logger": logging.getLogger(__name__),
+            "Optional": Optional,
             "_weekly_task": None,
             "_auto_vacuum_task": None,
             "_startup_tune_task": None,
