@@ -1840,6 +1840,42 @@ async def _shutdown_group_log() -> bool:
         logger.exception("GroupLog shutdown failed")
         return False
 
+async def _shutdown_main_application_and_group_log(
+    app, shutdown_group_log, *, app_shutdown_done: bool = False
+) -> bool:
+    """Stop Telegram update processing before draining its shared log worker.
+
+    In webhook mode the inbox worker is drained by the caller first. In polling
+    mode the updater is stopped here as a final guard. Application.stop() then
+    waits for PTB's update processor and application-created tasks, so no
+    handler can enqueue another GroupLog item after its queue has been drained.
+    """
+    if not app_shutdown_done:
+        updater = getattr(app, "updater", None)
+        if updater is not None and getattr(updater, "running", False):
+            await updater.stop()
+        if updater is not None and getattr(updater, "running", False):
+            logger.error(
+                "Telegram updater remains active; GroupLog shutdown is blocked"
+            )
+            return False
+
+        if getattr(app, "running", False):
+            await app.stop()
+        if getattr(app, "running", False):
+            logger.error(
+                "Telegram Application remains active; GroupLog shutdown is blocked"
+            )
+            return False
+
+    if not await shutdown_group_log():
+        return False
+
+    if not app_shutdown_done:
+        await app.shutdown()
+    return True
+
+
 async def cleanup_admin_logs_periodically() -> None:
     if not _ADMIN_LOGS_CLEANUP_AVAILABLE:
         return
@@ -3935,13 +3971,6 @@ async def main():
         except Exception:
             _shutdown_dependencies_stopped = False
             logger.exception("Webhook inbox worker shutdown failed")
-        try:
-            if not await _shutdown_group_log():
-                _shutdown_dependencies_stopped = False
-        except Exception:
-            _shutdown_dependencies_stopped = False
-            logger.exception("GroupLog shutdown failed")
-
         if _NOTIFY_TASKS:
             try:
                 done, pending = await asyncio.wait(
@@ -4056,21 +4085,29 @@ async def main():
             _shutdown_dependencies_stopped = False
             logger.exception("Managed bots shutdown failed: %s", _mb_e)
 
-        if not app_shutdown_done and _shutdown_dependencies_stopped:
+        if _shutdown_dependencies_stopped:
             try:
-                if getattr(app, "running", False):
-                    await app.stop()
-                await app.shutdown()
-                app_shutdown_done = True
+                app_stopped = await _shutdown_main_application_and_group_log(
+                    app, _shutdown_group_log, app_shutdown_done=app_shutdown_done
+                )
+                if app_stopped:
+                    app_shutdown_done = True
+                else:
+                    _shutdown_dependencies_stopped = False
+                    logger.error(
+                        "Telegram/GroupLog shutdown incomplete; DB close is blocked"
+                    )
             except asyncio.CancelledError:
                 raise
             except Exception:
                 _shutdown_dependencies_stopped = False
-                logger.exception("Main Telegram application shutdown failed")
-        elif not _shutdown_dependencies_stopped:
+                logger.exception(
+                    "Telegram application / GroupLog shutdown failed"
+                )
+        else:
             logger.error(
-                "Skipping Application.stop/shutdown because DB-dependent "
-                "tasks may still be active"
+                "Skipping Application and GroupLog shutdown because "
+                "DB-dependent tasks may still be active"
             )
 
         try:
