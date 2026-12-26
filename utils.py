@@ -3692,6 +3692,18 @@ class BackgroundTasks:
         text = post.get('text', '') or ''
         media_type = post.get('media_type')
         media_file_id = post.get('media_file_id')
+        supported_media_types = _CAPTION_MEDIA_TYPES | {
+            "voice", "sticker", "video_note",
+        }
+        if media_type and (
+            media_type not in supported_media_types or not media_file_id
+        ):
+            logger.error(
+                "PUBLISH-INVALID-MEDIA post=%s type=%s has_file_id=%s; "
+                "refusing to mark as published",
+                post.get("id"), media_type, bool(media_file_id),
+            )
+            return False
         if not text and not media_type and not media_file_id:
             return False
         caption = text[:1024] if text else None
