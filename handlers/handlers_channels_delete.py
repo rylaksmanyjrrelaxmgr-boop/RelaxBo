@@ -562,70 +562,69 @@ async def _execute_delete(
     user_id: int,
 ) -> bool:
     """
-    تنفيذ حذف القناة فعلياً (CASCADE يحذف المنشورات).
+    Execute channel deletion through the database's guarded transaction.
 
-    🆕 v1.1.0: يتحقق فعلياً من نجاح الحذف (وليس فقط من عدم رفع exception).
+    The DB method serializes against publish-claim acquisition and refuses
+    deletion while any post is in-flight or has an ambiguous delivery result.
     """
-    # ── 1) التحقق من الملكية ──
     ch_row = await _verify_ownership(channel_db_id, user_id)
     if not ch_row:
         logger.warning(
-            "⚠️ _execute_delete: ملكية مرفوضة أو القناة "
-            f"مفقودة ({channel_db_id})"
+            "⚠️ _execute_delete: ownership denied or channel missing (%s)",
+            channel_db_id,
         )
         return False
 
-    channel_name = ch_row.get('channel_name') or ''
-    channel_id = ch_row.get('channel_id')
-
-    # ── 2) الحذف (CASCADE) ──
+    channel_name = ch_row.get("channel_name") or ""
+    channel_id = ch_row.get("channel_id")
     try:
-        result = await DB.execute(
-            "DELETE FROM user_channels WHERE id = {}".format(_ph(1)),
+        posts_before = await DB.fetchval(
+            "SELECT COUNT(*) FROM posts WHERE channel_db_id = ?",
             (channel_db_id,),
+            default=0,
         )
+        posts_before = int(posts_before or 0)
+    except Exception:
+        posts_before = 0
+
+    try:
+        deleted = await DB.delete_channel(user_id, channel_db_id)
     except Exception as e:
         logger.error(
-            f"❌ _execute_delete({channel_db_id}) DELETE failed: "
-            f"{type(e).__name__}: {e}",
-            exc_info=True,
+            "❌ _execute_delete(%s) guarded delete failed: %s: %s",
+            channel_db_id, type(e).__name__, e, exc_info=True,
         )
         return False
 
-    # ── 3) 🆕 v1.1.0: تحليل نتيجة DELETE ──
-    deleted_count = _parse_delete_count(result)
-    if deleted_count == 0:
-        logger.warning(
-            "⚠️ _execute_delete: DELETE أثر 0 صفوف "
-            f"(channel_db_id={channel_db_id})"
-        )
-        return False
-
-    # ── 4) 🆕 v1.1.0: التحقق الفعلي من الحذف ──
-    if deleted_count < 0:
-        # لم نستطع قراءة العدد — نتحقق يدوياً
+    if deleted is not True:
         try:
-            check = await DB.fetchone(
-                "SELECT 1 FROM user_channels WHERE id = {}".format(_ph(1)),
+            active_claims = await DB.fetchval(
+                "SELECT COUNT(*) FROM posts "
+                "WHERE channel_db_id = ? AND published = 2",
                 (channel_db_id,),
+                default=0,
             )
-            if check:
-                logger.warning(
-                    "⚠️ _execute_delete: القناة لا تزال موجودة "
-                    f"بعد DELETE — channel_db_id={channel_db_id}"
-                )
-                return False
-        except Exception as e:
-            logger.debug(f"verify deletion: {e}")
-            # لا نستطيع التحقق — نفترض النجاح
+        except Exception:
+            active_claims = 0
+        if int(active_claims or 0) > 0:
+            logger.warning(
+                "CHANNEL-DELETE-REFUSED channel=%s active_publish_claims=%s",
+                channel_db_id, active_claims,
+            )
+        else:
+            logger.warning(
+                "⚠️ _execute_delete: guarded DB deletion refused "
+                "(channel_db_id=%s)",
+                channel_db_id,
+            )
+        return False
 
-    # ── 5) تسجيل في admin_logs ──
     try:
-        if hasattr(DB, 'add_admin_log'):
+        if hasattr(DB, "add_admin_log"):
             await DB.add_admin_log(
                 chat_id=channel_id or 0,
                 admin_id=user_id,
-                action='channel_deleted',
+                action="channel_deleted",
                 target_id=channel_db_id,
                 reason=(
                     'user manually deleted channel '
@@ -633,19 +632,13 @@ async def _execute_delete(
                 ),
             )
     except Exception as e:
-        logger.debug(f"add_admin_log: {e}")
+        logger.debug("add_admin_log: %s", e)
 
-    # ── 6) log ──
     logger.info(
-        f"🗑️ حُذفت القناة {channel_db_id} "
-        f"({channel_name}) بواسطة المستخدم {user_id} — "
-        f"CASCADE محى كل المنشورات"
-        + (
-            f" [deleted={deleted_count}]"
-            if deleted_count > 0 else ""
-        )
+        "🗑️ Deleted channel %s (%s) by user %s — guarded delete; "
+        "posts_before=%s",
+        channel_db_id, channel_name, user_id, posts_before,
     )
-
     return True
 
 
@@ -719,12 +712,29 @@ async def _on_confirm_delete(
                 ]),
             )
         else:
-            await query.edit_message_text(
-                text=(
+            try:
+                active_claims = await DB.fetchval(
+                    "SELECT COUNT(*) FROM posts "
+                    "WHERE channel_db_id = ? AND published = 2",
+                    (channel_db_id,),
+                    default=0,
+                )
+            except Exception:
+                active_claims = 0
+            failure_text = (
+                "⚠️ <b>تعذر حذف القناة الآن</b>\n\n"
+                "يوجد منشور قيد الإرسال أو بنتيجة إرسال غير محسومة. "
+                "حافظنا على القناة والمنشور لمنع فقدانه أو تكرار نشره. "
+                "أعد المحاولة بعد مراجعة حالة النشر."
+                if int(active_claims or 0) > 0
+                else (
                     "❌ <b>فشل الحذف</b>\n\n"
                     "حدث خطأ أثناء الحذف. حاول لاحقاً أو "
                     "تواصل مع الدعم الفني."
-                ),
+                )
+            )
+            await query.edit_message_text(
+                text=failure_text,
                 parse_mode='HTML',
                 reply_markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton(
