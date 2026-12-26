@@ -1947,8 +1947,7 @@ class SecurityCallbacks:
                     await _trans('invalid_penalty_type', lang, "❌"),
                     bot=context.bot)
                 return True
-            await SecurityCallbacks._invalidate_security_settings_cache(
-                chat_id)
+            # The save helper already invalidated the settings cache.
             # v5.7.77: toast + return to penalty hub
             try:
                 await _safe_answer(query, "✅ تم التحديث")
