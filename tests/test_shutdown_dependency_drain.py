@@ -1,0 +1,160 @@
+import ast
+import asyncio
+import logging
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _extract_functions(path, names, namespace):
+    tree = ast.parse((ROOT / path).read_text(encoding="utf-8"))
+    selected = [
+        node for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name in names
+    ]
+    found = {node.name for node in selected}
+    if found != set(names):
+        raise AssertionError(f"missing functions in {path}: {set(names) - found}")
+    module = ast.Module(body=selected, type_ignores=[])
+    ast.fix_missing_locations(module)
+    exec(compile(module, path, "exec"), namespace)
+    return namespace
+
+
+class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
+    def _managed_namespace(self):
+        namespace = {
+            "asyncio": asyncio,
+            "logger": logging.getLogger(__name__),
+            "RUNNING": {},
+            "_STOPPING_TASKS": {},
+        }
+        return _extract_functions(
+            "managed_bots_runner.py", {"stop_one", "stop_all_managed_bots"},
+            namespace,
+        )
+
+    async def test_managed_bot_handle_is_retained_until_stop_finishes(self):
+        ns = self._managed_namespace()
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        class Updater:
+            running = True
+
+            async def stop(self):
+                self.running = False
+
+        class App:
+            running = True
+            updater = Updater()
+
+            async def stop(self):
+                started.set()
+                await release.wait()
+                self.running = False
+
+            async def shutdown(self):
+                return None
+
+        app = App()
+        ns["RUNNING"][71] = app
+
+        first = await ns["stop_one"](71, timeout=0.02)
+        self.assertFalse(first)
+        self.assertIs(ns["RUNNING"][71], app)
+        self.assertIn(71, ns["_STOPPING_TASKS"])
+        self.assertFalse(ns["_STOPPING_TASKS"][71].done())
+
+        release.set()
+        second = await ns["stop_one"](71, timeout=1.0)
+        self.assertTrue(second)
+        self.assertNotIn(71, ns["RUNNING"])
+        self.assertNotIn(71, ns["_STOPPING_TASKS"])
+
+    async def test_stop_all_reports_any_bot_that_did_not_stop(self):
+        ns = self._managed_namespace()
+        ns["RUNNING"][1] = object()
+        async def failed_stop(_bid, timeout=10.0):
+            return False
+        ns["stop_one"] = failed_stop
+        stopped = await ns["stop_all_managed_bots"](timeout=0.01)
+        self.assertFalse(stopped)
+        self.assertIn(1, ns["RUNNING"])
+
+    def _maintenance_namespace(self):
+        namespace = {
+            "asyncio": asyncio,
+            "logger": logging.getLogger(__name__),
+            "_weekly_task": None,
+            "_auto_vacuum_task": None,
+            "_startup_tune_task": None,
+        }
+        return _extract_functions(
+            "db_maintenance_commands.py",
+            {"_cancel_and_drain_task", "stop_weekly_diagnostic_task",
+             "stop_auto_vacuum_task"},
+            namespace,
+        )
+
+    async def test_maintenance_timeout_retains_task_reference(self):
+        ns = self._maintenance_namespace()
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def resistant_task():
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await release.wait()
+                raise
+
+        task = asyncio.create_task(resistant_task())
+        ns["_weekly_task"] = task
+        await started.wait()
+
+        stopped = await ns["stop_weekly_diagnostic_task"](timeout=0.02)
+        self.assertFalse(stopped)
+        self.assertIs(ns["_weekly_task"], task)
+        self.assertFalse(task.done())
+
+        release.set()
+        stopped = await ns["stop_weekly_diagnostic_task"](timeout=1.0)
+        self.assertTrue(stopped)
+        self.assertIsNone(ns["_weekly_task"])
+
+    def test_main_shutdown_requires_all_dependency_results_before_db_close(self):
+        tree = ast.parse((ROOT / "bot.py").read_text(encoding="utf-8"))
+        main = next(
+            node for node in tree.body
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "main"
+        )
+        source = (ROOT / "bot.py").read_text(encoding="utf-8")
+        self.assertIn("_shutdown_dependencies_stopped = True", source)
+        self.assertIn("if _shutdown_dependencies_stopped:", source)
+        self.assertIn("if managed_stopped is False:", source)
+        self.assertIn("if stopped is False:", source)
+        self.assertIn("if not await _shutdown_detector_tasks", source)
+        self.assertIn("Skipping DB pool close", source)
+
+        db_close_guards = [
+            node for node in ast.walk(main)
+            if isinstance(node, ast.If)
+            and isinstance(node.test, ast.Name)
+            and node.test.id == "_shutdown_dependencies_stopped"
+            and any(
+                isinstance(child, ast.Call)
+                and isinstance(child.func, ast.Name)
+                and child.func.id == "_shutdown_db_pool"
+                for child in ast.walk(node)
+            )
+        ]
+        self.assertTrue(db_close_guards)
+
+
+if __name__ == "__main__":
+    unittest.main()
