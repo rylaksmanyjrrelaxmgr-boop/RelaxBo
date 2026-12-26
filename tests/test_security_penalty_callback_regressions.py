@@ -104,7 +104,7 @@ class SecurityPenaltyCallbackRegressionTests(
             "sec_violation_settings", "sec_penalty", "sec_penalty_mute",
             "sec_penalty_ban", "sec_penalty_kick",
             "sec_penalty_restrict", "act_warn", "sec_penalty_none",
-            "duration_permanent", "unit_days", "unit_hours",
+            "duration_permanent", "group_unlocked", "unit_days", "unit_hours",
             "unit_minutes", "unit_seconds",
         }
         for locale_file in sorted((ROOT / "locales").glob("*.json")):
