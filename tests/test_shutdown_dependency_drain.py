@@ -113,6 +113,52 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(app.updater.running)
         self.assertEqual(app.shutdown_calls, 1)
 
+    async def test_managed_app_shutdown_is_not_called_while_app_stop_failed(self):
+        ns = self._managed_namespace()
+        ns.update({"_safe_cleanup": None})
+        _extract_functions("managed_bots_runner.py", {"_safe_cleanup"}, ns)
+
+        class Updater:
+            running = False
+
+        class App:
+            running = True
+
+            def __init__(self):
+                self.updater = Updater()
+                self.stop_attempts = 0
+                self.shutdown_calls = 0
+
+            async def stop(self):
+                self.stop_attempts += 1
+                if self.stop_attempts == 1:
+                    raise RuntimeError("temporary application stop failure")
+                self.running = False
+
+            async def shutdown(self):
+                self.shutdown_calls += 1
+
+        app = App()
+        ns["RUNNING"][93] = app
+
+        stopped = await ns["stop_one"](93, timeout=1.0)
+        self.assertFalse(stopped)
+        self.assertIs(ns["RUNNING"][93], app)
+        self.assertTrue(app.running)
+        self.assertEqual(app.shutdown_calls, 0)
+
+        # The startup-failure cleanup path must follow the same safety rule.
+        cleaned = await ns["_safe_cleanup"](app)
+        self.assertTrue(cleaned)
+        self.assertFalse(app.running)
+        self.assertEqual(app.shutdown_calls, 1)
+
+        # A second normal stop is safe and removes the retained handle.
+        stopped = await ns["stop_one"](93, timeout=1.0)
+        self.assertTrue(stopped)
+        self.assertNotIn(93, ns["RUNNING"])
+        self.assertEqual(app.shutdown_calls, 2)
+
     async def test_cancelled_partial_cleanup_keeps_application_registered(self):
         ns = self._managed_namespace()
         ns.update({"_safe_cleanup": None, "RUNNING": {}})
