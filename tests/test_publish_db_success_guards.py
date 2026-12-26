@@ -473,9 +473,10 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         class FakeDB:
             def __init__(self):
                 self.fetches = []
+                self.updates = []
+
             async def _has_removed_at_column(self):
                 return False
-                self.updates = []
 
             @asynccontextmanager
             async def transaction(self):
@@ -517,9 +518,10 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         class FakeDB:
             def __init__(self):
                 self.updates = []
+                self.fetches = []
+
             async def _has_removed_at_column(self):
                 return False
-                self.fetches = []
 
             @asynccontextmanager
             async def transaction(self):
