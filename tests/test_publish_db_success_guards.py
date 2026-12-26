@@ -914,6 +914,49 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("DELETE FROM posts", db.execute.await_args.args[0])
         safe_send_mock.assert_awaited_once()
 
+    async def test_auto_forbidden_ban_failure_keeps_claim_and_skips_cleanup(self):
+        code = _extract_method(
+            "utils.py", "BackgroundTasks", "_publish_single_channel"
+        )
+        db = SimpleNamespace(
+            has_active_subscription=AsyncMock(return_value=True),
+            get_next_post=AsyncMock(return_value={"id": 922}),
+            claim_post_for_publish=AsyncMock(return_value=True),
+            ban_channel_after_publish_forbidden=AsyncMock(return_value=False),
+            execute=AsyncMock(return_value=1),
+            increment_post_fail=AsyncMock(),
+        )
+
+        class FakeBackgroundTasks:
+            @staticmethod
+            def _unwrap_get_next_post(result):
+                return result, False
+
+            @staticmethod
+            async def _publish_post(*args):
+                return "forbidden"
+
+        safe_send_mock = AsyncMock()
+        namespace = {
+            "DB": db,
+            "BackgroundTasks": FakeBackgroundTasks,
+            "asyncio": asyncio,
+            "logger": logging.getLogger(__name__),
+            "suppress": __import__("contextlib").suppress,
+            "safe_send": safe_send_mock,
+        }
+        exec(code, namespace)
+        result = await namespace["_publish_single_channel"](
+            object(), {"id": 22, "channel_id": -10022, "user_id": 7},
+            published_count=0, has_sub=True,
+        )
+
+        self.assertEqual(result, "db_pending")
+        db.ban_channel_after_publish_forbidden.assert_awaited_once_with(
+            22, 922, release_claim=True)
+        db.execute.assert_not_awaited()
+        safe_send_mock.assert_awaited_once()
+
     async def test_auto_forbidden_after_partial_delivery_keeps_claim(self):
         code = _extract_method(
             "utils.py", "BackgroundTasks", "_publish_single_channel"
