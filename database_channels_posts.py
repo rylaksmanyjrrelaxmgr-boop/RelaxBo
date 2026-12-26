@@ -2024,12 +2024,64 @@ class ChannelsPostsMixin:
     async def release_post_publish_claim(
         self, post_id: int, channel_db_id: int,
     ) -> bool:
-        """Release a claim only after a definitive pre-delivery rejection."""
-        affected = await self.execute(
-            "UPDATE posts SET published = 0 "
-            "WHERE id = ? AND channel_db_id = ? AND published = 2",
-            (post_id, channel_db_id),
-        )
+        """Release a claim only after a definitive pre-delivery rejection.
+
+        Use the parent channel row as the same lifecycle mutex as claim
+        acquisition, completion, recycle and deletion. Without this lock a
+        new claim can race a release on databases with row-level concurrency.
+        """
+        from database import DB_TYPE
+
+        async with self.transaction() as conn:
+            if DB_TYPE == "sqlite":
+                # SQLite transactions are deferred; reserve the writer before
+                # inspecting/updating the claim.
+                await self._execute_with_conn(
+                    conn,
+                    "UPDATE user_channels SET id = id WHERE id = ?",
+                    channel_db_id,
+                )
+                channel_exists = await self._fetchval_with_conn(
+                    conn,
+                    "SELECT 1 FROM user_channels WHERE id = ?",
+                    channel_db_id,
+                )
+            else:
+                channel_exists = await self._fetchval_with_conn(
+                    conn,
+                    "SELECT id FROM user_channels WHERE id = ? FOR UPDATE",
+                    channel_db_id,
+                )
+            if not channel_exists:
+                logger.error(
+                    "PUBLISH-CLAIM-RELEASE-CHANNEL-MISSING "
+                    "post=%s channel=%s",
+                    post_id, channel_db_id,
+                )
+                return False
+
+            claim_exists = await self._fetchval_with_conn(
+                conn,
+                "SELECT 1 FROM posts WHERE id = ? AND channel_db_id = ? "
+                "AND published = 2",
+                post_id, channel_db_id,
+            )
+            if not claim_exists:
+                logger.warning(
+                    "PUBLISH-CLAIM-RELEASE-NOT-APPLIED post=%s channel=%s",
+                    post_id, channel_db_id,
+                )
+                return False
+
+            affected = await self._execute_with_conn(
+                conn,
+                "UPDATE posts SET published = 0 "
+                "WHERE id = ? AND channel_db_id = ? AND published = 2",
+                post_id, channel_db_id,
+            )
+            if affected <= 0:
+                return False
+
         if affected > 0:
             try:
                 await self._invalidate_post_cache(post_id)
