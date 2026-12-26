@@ -7031,6 +7031,20 @@ class MessageHandlers:
             StateManager.clear(user_id)
             return
 
+        if not await is_authorized_in_group(
+                context.bot, chat_id, user_id):
+            StateManager.clear(user_id)
+            context.user_data.pop("auto_chat", None)
+            await safe_send(
+                context.bot, user_id,
+                await _trans(
+                    'no_permission', lang,
+                    "❌ ليس لديك صلاحية إدارة ردود هذه المجموعة."))
+            logger.warning(
+                "AUTO-REPLY-DELETE-DENIED user=%s chat=%s",
+                user_id, chat_id)
+            return
+
         keyword = message.text.strip()
 
         def _clear_state():
@@ -7185,15 +7199,31 @@ class MessageHandlers:
             return
         lang = await _ensure_lang(update, context)
 
-        penalty_type = (context.user_data or {}).get("penalty_type")
-        StateManager.clear(user_id)
-        try:
-            context.user_data.pop('penalty_type', None)
-            context.user_data.pop('pending_action', None)
-        except Exception:
-            pass
+        if not _is_dev_user(user_id):
+            StateManager.clear(user_id)
+            try:
+                context.user_data.pop('penalty_type', None)
+                context.user_data.pop('pending_action', None)
+            except Exception:
+                pass
+            logger.warning(
+                "PENALTY-DURATION-DENIED user=%s", user_id)
+            try:
+                await safe_send(
+                    context.bot, user_id,
+                    await _trans('unauthorized', lang, "❌"))
+            except Exception:
+                pass
+            return
 
+        penalty_type = (context.user_data or {}).get("penalty_type")
         if not penalty_type:
+            StateManager.clear(user_id)
+            try:
+                context.user_data.pop('penalty_type', None)
+                context.user_data.pop('pending_action', None)
+            except Exception:
+                pass
             try:
                 msg = await _trans(
                     'penalty_session_lost', lang,
@@ -7222,6 +7252,13 @@ class MessageHandlers:
                 "(0 = دائم).",
                 parse_mode='HTML')
             return
+
+        StateManager.clear(user_id)
+        try:
+            context.user_data.pop('penalty_type', None)
+            context.user_data.pop('pending_action', None)
+        except Exception:
+            pass
 
         stored = False
         set_error = None
@@ -8040,6 +8077,14 @@ class MessageHandlers:
     ):
         success = False
         try:
+            if not await is_authorized_in_group(
+                    context.bot, chat_id, user_id):
+                await safe_send(
+                    context.bot, user_id,
+                    await _trans(
+                        'no_permission', lang,
+                        "❌ ليس لديك صلاحية إدارة ردود هذه المجموعة."))
+                return
             add_fn = None
             for name in (
                 'add_auto_reply', 'add_reply', 'save_reply'):

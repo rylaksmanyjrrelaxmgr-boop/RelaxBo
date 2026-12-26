@@ -4301,6 +4301,15 @@ class CallbackHandlers:
                 await safe_edit(query,
                     await _trans('invalid_data', lang, "❌"),
                     bot=context.bot); return
+            if not await is_authorized_in_group(
+                    context.bot, chat_id, user_id):
+                context.user_data.pop('auto_chat', None)
+                context.user_data.pop('reply_trigger_pending', None)
+                await safe_edit(
+                    query,
+                    await _trans('no_permission', lang, "❌"),
+                    bot=context.bot)
+                return
             base = data.split(':', 1)[0] if ':' in data else data
             if base in ("auto_reply_menu", "auto_reply"):
                 await _render_auto_reply_menu(
@@ -4511,6 +4520,17 @@ class CallbackHandlers:
         data = (query.data or "")
         try:
             base = data.split(':', 1)[0] if ':' in data else data
+            is_global_legacy_action = (
+                base.startswith("pen_")
+                or base == "act_log"
+                or (base.startswith("ban_") and ":" not in data)
+            )
+            if is_global_legacy_action and not CONFIG.is_developer(user_id):
+                await safe_edit(
+                    query,
+                    await _trans('unauthorized', lang, "❌"),
+                    bot=context.bot)
+                return
             if base == "ban_add":
                 StateManager.set(user_id, UserState.WAIT_KEYWORD)
                 await safe_edit(query,
@@ -4572,7 +4592,16 @@ class CallbackHandlers:
                 await safe_edit(query, text,
                     parse_mode='HTML', bot=context.bot); return
             if base.startswith("pen_"):
-                context.user_data['penalty_type'] = base[4:]
+                penalty_type = base[4:]
+                if penalty_type not in {
+                    "ban", "mute", "kick", "restrict", "warn"
+                }:
+                    await safe_edit(
+                        query,
+                        await _trans('invalid_data', lang, "❌"),
+                        bot=context.bot)
+                    return
+                context.user_data['penalty_type'] = penalty_type
                 StateManager.set(user_id,
                                   UserState.WAIT_PENALTY_DURATION)
                 await safe_edit(query,
@@ -4598,6 +4627,12 @@ class CallbackHandlers:
             declare_sel = getattr(CB, 'DECLARE_WINNER_SEL',
                                    'declare_winner_sel')
             if data.startswith(declare_sel + ":"):
+                if not CONFIG.is_developer(user_id):
+                    await safe_edit(
+                        query,
+                        await _trans('unauthorized', lang, "❌"),
+                        bot=context.bot)
+                    return
                 contest_id = _coerce_int(data.split(":")[-1])
                 if contest_id <= 0:
                     await safe_edit(query,
@@ -4629,10 +4664,10 @@ class CallbackHandlers:
                                      "📭 لا يوجد مشاركون"),
                         bot=context.bot); return
                 ok = False
-                if hasattr(DB, 'declare_contest_winner'):
+                if hasattr(DB, 'declare_winner'):
                     try:
-                        ok = await DB.declare_contest_winner(
-                            contest_id, winner_id, user_id)
+                        ok = await DB.declare_winner(
+                            contest_id, winner_id)
                     except Exception as e:
                         logger.warning(f"declare_winner: {e}")
                 if ok:
