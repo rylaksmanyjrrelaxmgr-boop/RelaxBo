@@ -65,6 +65,14 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
         )
         self._dispatch_log_patch.start()
         self.addCleanup(self._dispatch_log_patch.stop)
+        # Successful-cycle tests do not exercise residual-strike scheduling
+        # unless they explicitly provide a counter snapshot.
+        self._counter_snapshot_patch = patch.object(
+            database.DB, "get_violation_counter_snapshot",
+            new=AsyncMock(return_value=None),
+        )
+        self._counter_snapshot_patch.start()
+        self.addCleanup(self._counter_snapshot_patch.stop)
 
     async def test_no_penalty_configuration_uses_guarded_reset(self):
         reset = AsyncMock(return_value=True)
@@ -256,6 +264,8 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
                          new=AsyncMock(return_value=(4, 4))),
             patch.object(database.DB, "claim_violation_penalty",
                          new=claim),
+            patch.object(database.DB, "get_violation_counter_snapshot",
+                         new=AsyncMock(side_effect=RuntimeError("snapshot unavailable"))),
             patch.object(MessageHandlers, "_resolve_penalty",
                          new=AsyncMock(return_value=("mute", 600))),
             patch.object(MessageHandlers, "_send_user_warning",
@@ -277,6 +287,80 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(claim.await_args.kwargs["threshold"], 3)
         apply.assert_not_awaited()
         self.assertEqual(spawned, [])
+
+    async def test_completion_schedules_late_threshold_without_polling(self):
+        spawned = []
+
+        def capture_task(coro, label=None):
+            spawned.append(coro)
+            return None
+
+        # The first handler captured cycle 0 at three strikes. Three more
+        # strikes arrive while its Telegram action is in flight. Completion
+        # consumes the first three and schedules cycle 3 immediately.
+        snapshots = AsyncMock(side_effect=[(3, 6, 0), (0, 6, 3)])
+        claim = AsyncMock(return_value=True)
+        apply = AsyncMock(return_value=(True, "muted"))
+        complete = AsyncMock(return_value=True)
+        context = _FakeContext()
+        context.bot = SimpleNamespace(id=900)
+
+        with (
+            patch.object(_message_module, "_ensure_lang",
+                         new=AsyncMock(return_value="ar")),
+            patch.object(_message_module, "_check_bot_can_delete",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "_safe_delete_message",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "FEATURE_LOG_DELETIONS", False),
+            patch.object(database.DB, "increment_violation_count",
+                         new=AsyncMock(return_value=(3, 3))),
+            patch.object(database.DB, "claim_violation_penalty",
+                         new=claim),
+            patch.object(database.DB, "get_violation_counter_snapshot",
+                         new=snapshots),
+            patch.object(database.DB, "complete_violation_penalty",
+                         new=complete),
+            patch.object(MessageHandlers, "_resolve_penalty",
+                         new=AsyncMock(return_value=("mute", 3600))),
+            patch.object(MessageHandlers, "_send_user_warning",
+                         new=AsyncMock()),
+            patch.object(_message_module, "_get_mute_expiry_snapshot",
+                         new=AsyncMock(return_value=None)),
+            patch.object(_message_module, "_notify_group_log_penalty",
+                         new=AsyncMock()),
+            patch.object(_message_module, "apply_violation_penalty",
+                         new=apply),
+            patch.object(_message_module, "_trans",
+                         new=AsyncMock(return_value="{msg}")),
+            patch.object(_message_module, "safe_send",
+                         new=AsyncMock(return_value=None)),
+            patch.object(_message_module, "_spawn_tracked_task",
+                         side_effect=capture_task),
+        ):
+            await MessageHandlers._delete_and_warn(
+                _FakeUpdate(), context, -100123, 77,
+                "banned_word", {"violation_strikes": 3},
+            )
+            # Follow-up completion tasks may enqueue another task. Drain the
+            # dynamically growing list to verify both cycles end to end.
+            task_index = 0
+            while task_index < len(spawned):
+                await spawned[task_index]
+                task_index += 1
+
+        self.assertEqual(claim.await_count, 2)
+        self.assertEqual(claim.await_args_list[0].kwargs["expected_count"], 3)
+        self.assertEqual(claim.await_args_list[0].kwargs["expected_generation"], 3)
+        self.assertEqual(claim.await_args_list[1].kwargs["expected_count"], 3)
+        self.assertEqual(claim.await_args_list[1].kwargs["expected_generation"], 6)
+        self.assertEqual(claim.await_args_list[1].kwargs["threshold"], 3)
+        self.assertEqual(apply.await_count, 2)
+        self.assertEqual(complete.await_count, 2)
+        self.assertEqual(
+            [call.kwargs["expected_cycle_id"] for call in complete.await_args_list],
+            [0, 3],
+        )
 
     async def test_concurrent_handlers_apply_only_one_penalty_per_cycle(self):
         spawned = []
@@ -315,6 +399,8 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
                          new=AsyncMock(side_effect=[(3, 3), (4, 4)])),
             patch.object(database.DB, "claim_violation_penalty",
                          new=AsyncMock(side_effect=atomic_claim)) as claim,
+            patch.object(database.DB, "get_violation_counter_snapshot",
+                         new=AsyncMock(side_effect=RuntimeError("snapshot unavailable"))),
             patch.object(MessageHandlers, "_resolve_penalty",
                          new=AsyncMock(return_value=("mute", 600))),
             patch.object(MessageHandlers, "_send_user_warning",

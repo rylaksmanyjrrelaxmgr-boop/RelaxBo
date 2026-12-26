@@ -109,6 +109,22 @@ class AtomicViolationCounterTests(unittest.IsolatedAsyncioTestCase):
         self.db.close()
         self.temp_dir.cleanup()
 
+    async def test_counter_snapshot_includes_claimed_cycle(self):
+        await self.db.increment_violation_count(78, -778)
+        await self.db.increment_violation_count(78, -778)
+        snapshot = await self.db.increment_violation_count(
+            78, -778, return_generation=True
+        )
+        self.assertEqual(snapshot, (3, 3))
+        self.assertTrue(await self.db.claim_violation_penalty(
+            78, -778, expected_count=3, expected_generation=3,
+            threshold=3,
+        ))
+        self.assertEqual(
+            await self.db.get_violation_counter_snapshot(78, -778),
+            (3, 3, 0),
+        )
+
     async def test_increment_awaits_async_penalty_lock_provider(self):
         calls = []
 

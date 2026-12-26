@@ -2645,6 +2645,34 @@ class GroupsMixin:
                 return (current.get("violation_count", 0) or 0) if current else 0
         return violation.get("violation_count", 0) or 0
 
+    async def get_violation_counter_snapshot(
+        self, user_id: int, chat_id: int
+    ):
+        """Return the current strike count, generation, and claimed cycle.
+
+        This read is used only to re-evaluate a threshold after another
+        penalty cycle completes. It never changes or releases a claim.
+        """
+        row = await self.fetchone(
+            self._prepare_query(
+                "SELECT COALESCE(violation_count, 0) AS violation_count, "
+                "COALESCE(counter_version, 0) AS counter_version, "
+                "penalty_cycle_claimed FROM user_violations "
+                "WHERE user_id = ? AND chat_id = ?"
+            ),
+            (user_id, chat_id),
+        )
+        if not row:
+            return None
+        try:
+            count = int(row.get("violation_count", 0) or 0)
+            generation = int(row.get("counter_version", 0) or 0)
+            claimed = row.get("penalty_cycle_claimed")
+            claimed = int(claimed) if claimed is not None else None
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("invalid moderation counter snapshot")
+        return count, generation, claimed
+
     async def increment_violation_count(
         self, user_id: int, chat_id: int, return_generation: bool = False
     ):
