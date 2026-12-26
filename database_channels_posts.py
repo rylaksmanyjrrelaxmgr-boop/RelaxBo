@@ -1822,25 +1822,65 @@ class ChannelsPostsMixin:
             if auto_recycle != 1:
                 return None, False
 
-            active_claims = await self.fetchval(
-                "SELECT COUNT(*) FROM posts "
-                "WHERE channel_db_id = ? AND published = 2",
-                (channel_db_id,), default=0,
-            )
-            if int(active_claims or 0) > 0:
-                logger.info(
-                    "AUTO-RECYCLE-DEFERRED channel=%s active_publish_claims=%s",
-                    channel_db_id, active_claims,
+            from database import DB_TYPE
+            async with self.transaction() as conn:
+                # Serialize recycle against claim and completion on the same
+                # parent channel row, then inspect claims and update posts.
+                if DB_TYPE == "sqlite":
+                    await self._execute_with_conn(
+                        conn,
+                        "UPDATE user_channels SET id = id WHERE id = ?",
+                        channel_db_id,
+                    )
+                    channel_exists = await self._fetchval_with_conn(
+                        conn,
+                        "SELECT 1 FROM user_channels WHERE id = ?",
+                        channel_db_id,
+                    )
+                else:
+                    channel_exists = await self._fetchval_with_conn(
+                        conn,
+                        "SELECT id FROM user_channels WHERE id = ? FOR UPDATE",
+                        channel_db_id,
+                    )
+                if not channel_exists:
+                    return None, False
+                active_claims = await self._fetchval_with_conn(
+                    conn,
+                    "SELECT COUNT(*) FROM posts "
+                    "WHERE channel_db_id = ? AND published = 2",
+                    channel_db_id, default=0,
                 )
-                return None, False
-
-            await self.execute(
-                "UPDATE posts SET published = 0, "
-                "published_at = NULL, fail_count = 0 "
-                "WHERE channel_db_id = ? AND published = 1 "
-                "AND (fail_count IS NULL OR fail_count < 3)",
-                (channel_db_id,),
-            )
+                if int(active_claims or 0) > 0:
+                    logger.info(
+                        "AUTO-RECYCLE-DEFERRED channel=%s "
+                        "active_publish_claims=%s",
+                        channel_db_id, active_claims,
+                    )
+                    return None, False
+                if require_due_schedule:
+                    schedule_due = await self._fetchval_with_conn(
+                        conn,
+                        "SELECT 1 FROM schedule WHERE channel_db_id = ? "
+                        "AND next_publish_date IS NOT NULL "
+                        "AND next_publish_date <= ?",
+                        channel_db_id, TimeUtils.utc_now(), default=0,
+                    )
+                    if not schedule_due:
+                        logger.info(
+                            "AUTO-RECYCLE-DEFERRED channel=%s; "
+                            "schedule advanced before recycle",
+                            channel_db_id,
+                        )
+                        return None, False
+                await self._execute_with_conn(
+                    conn,
+                    "UPDATE posts SET published = 0, "
+                    "published_at = NULL, fail_count = 0 "
+                    "WHERE channel_db_id = ? AND published = 1 "
+                    "AND (fail_count IS NULL OR fail_count < 3)",
+                    channel_db_id,
+                )
             if CACHE_AVAILABLE:
                 try:
                     await posts_cache.invalidate(channel_db_id)
@@ -1861,7 +1901,8 @@ class ChannelsPostsMixin:
             return None, False
 
     async def claim_post_for_publish(
-        self, post_id: int, channel_db_id: int,
+        self, post_id: int, channel_db_id: int, *,
+        require_due_schedule: bool = False,
     ) -> bool:
         """Atomically claim a pending post before any Telegram API call.
 
@@ -1902,6 +1943,22 @@ class ChannelsPostsMixin:
                 )
             if not channel_exists:
                 return False
+            if require_due_schedule:
+                from database import TimeUtils
+                schedule_due = await self._fetchval_with_conn(
+                    conn,
+                    "SELECT 1 FROM schedule WHERE channel_db_id = ? "
+                    "AND next_publish_date IS NOT NULL "
+                    "AND next_publish_date <= ?",
+                    channel_db_id, TimeUtils.utc_now(), default=0,
+                )
+                if not schedule_due:
+                    logger.info(
+                        "PUBLISH-CLAIM-DEFERRED post=%s channel=%s; "
+                        "schedule advanced before claim",
+                        post_id, channel_db_id,
+                    )
+                    return False
             affected = await self._execute_with_conn(
                 conn,
                 "UPDATE posts SET published = 2 "
