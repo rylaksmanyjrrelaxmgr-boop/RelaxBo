@@ -114,6 +114,63 @@ _AUDIT_EXECUTOR_TYPE = "uninitialized"
 # lazy pool replacement. Without these, /audit crashes with NameError.
 _AUDIT_EXECUTOR_MAX_WORKERS = 2
 _AUDIT_SEMAPHORE_LIMIT = 2
+_AUDIT_TOTAL_TIMEOUT_SEC = 45.0
+_AUDIT_RUN_LOCK = asyncio.Lock()
+_AUDIT_ACTIVE_FUTURES = set()
+_AUDIT_RUN_ACTIVE = False
+
+
+class _AuditBusyError(RuntimeError):
+    """Raised when an earlier audit still owns or uses the audit executor."""
+
+
+def _audit_track_future(future) -> None:
+    """Track executor work until it truly finishes, even after caller timeout."""
+    _AUDIT_ACTIVE_FUTURES.add(future)
+
+    def _finished(done):
+        _AUDIT_ACTIVE_FUTURES.discard(done)
+        if (
+            not _AUDIT_RUN_ACTIVE
+            and not _AUDIT_ACTIVE_FUTURES
+            and _AUDIT_RUN_LOCK.locked()
+        ):
+            _AUDIT_RUN_LOCK.release()
+
+    future.add_done_callback(_finished)
+
+
+async def _run_tracked_audit_job(name, func, *args, timeout: float = 60.0):
+    """Run /files work through the same single-flight executor guard as /audit."""
+    global _AUDIT_RUN_ACTIVE
+
+    if _AUDIT_RUN_LOCK.locked() or _AUDIT_ACTIVE_FUTURES:
+        raise _AuditBusyError(
+            "audit executor is still processing an earlier run"
+        )
+
+    await _AUDIT_RUN_LOCK.acquire()
+    _AUDIT_RUN_ACTIVE = True
+    try:
+        loop = asyncio.get_running_loop()
+        future = loop.run_in_executor(
+            _get_audit_executor(), func, *args
+        )
+        _audit_track_future(future)
+        return await asyncio.wait_for(
+            asyncio.shield(future), timeout=timeout
+        )
+    except asyncio.TimeoutError:
+        logger.warning(
+            "AUDIT-EXECUTOR-JOB-TIMEOUT name=%s timeout=%.1fs "
+            "future_retained_until_done=1",
+            name, timeout,
+        )
+        raise
+    finally:
+        _AUDIT_RUN_ACTIVE = False
+        if not _AUDIT_ACTIVE_FUTURES and _AUDIT_RUN_LOCK.locked():
+            _AUDIT_RUN_LOCK.release()
 
 
 def _get_audit_executor() -> concurrent.futures.Executor:
@@ -974,55 +1031,107 @@ def _audit_to_markdown(reports: List[_AuditReport],
 async def _audit_run_reports(
     files: List[Path],
     timeout: float = _AUDIT_TIMEOUT_SEC,
+    overall_timeout: float = _AUDIT_TOTAL_TIMEOUT_SEC,
 ) -> List[_AuditReport]:
     """
-    تشغيل الفحص على قائمة ملفات.
+    Run bounded audit workers.
 
-    🆕 v1.3.8 FIX-AUDIT-EXECUTOR:
-        - يستخدم `_AUDIT_EXECUTOR` المخصص (معزول عن ThreadPool المشترك
-          مع handle_group في handlers_message.py).
-        - `Semaphore(2)` مطابق لـ max_workers=2.
-        - النتيجة: `handle_group` لا ينتظر انتهاء /audit.
+    A timed-out executor future is shielded and remains tracked until its
+    process actually finishes. Its worker stops submitting more files, so
+    timed-out work cannot release a semaphore slot and build an unbounded
+    executor queue. A second audit is rejected while any prior work remains.
     """
-    reports: List[_AuditReport] = []
-    sem = asyncio.Semaphore(_AUDIT_SEMAPHORE_LIMIT)
+    global _AUDIT_RUN_ACTIVE
+
+    if not files:
+        return []
+    if _AUDIT_RUN_LOCK.locked() or _AUDIT_ACTIVE_FUTURES:
+        raise _AuditBusyError("audit executor is still processing an earlier run")
+
+    await _AUDIT_RUN_LOCK.acquire()
+    _AUDIT_RUN_ACTIVE = True
+    reports: List[Optional[_AuditReport]] = [None] * len(files)
     loop = asyncio.get_running_loop()
     audit_executor = _get_audit_executor()
+    next_index = 0
+    next_index_lock = asyncio.Lock()
 
-    async def _one(p: Path) -> Optional[_AuditReport]:
-        async with sem:
+    async def _worker() -> None:
+        nonlocal next_index
+        while True:
+            async with next_index_lock:
+                if next_index >= len(files):
+                    return
+                index = next_index
+                next_index += 1
+            path = files[index]
+            future = loop.run_in_executor(
+                audit_executor, _audit_file_sync, path
+            )
+            _audit_track_future(future)
             try:
-                return await asyncio.wait_for(
-                    loop.run_in_executor(
-                        audit_executor,
-                        _audit_file_sync,
-                        p,
-                    ),
-                    timeout=timeout,
+                reports[index] = await asyncio.wait_for(
+                    asyncio.shield(future), timeout=timeout
                 )
             except asyncio.TimeoutError:
-                return _AuditReport(
-                    file=str(p),
-                    parse_error=f"timeout بعد {timeout}s",
+                reports[index] = _AuditReport(
+                    file=str(path),
+                    parse_error=f"timeout بعد {timeout}s؛ "
+                                "أُوقف إرسال ملفات جديدة لهذا العامل",
                 )
-            except Exception as e:
-                return _AuditReport(
-                    file=str(p),
-                    parse_error=f"{type(e).__name__}: {str(e)[:100]}",
+                return
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                reports[index] = _AuditReport(
+                    file=str(path),
+                    parse_error=(
+                        f"{type(exc).__name__}: {str(exc)[:100]}"
+                    ),
                 )
 
+    tasks = [
+        asyncio.create_task(_worker())
+        for _ in range(min(_AUDIT_SEMAPHORE_LIMIT, len(files)))
+    ]
     try:
-        tasks = [asyncio.create_task(_one(p)) for p in files]
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-        for r in results:
-            if isinstance(r, _AuditReport):
-                reports.append(r)
-            elif isinstance(r, Exception):
-                logger.debug(f"_audit_run_reports: {r}")
-    except Exception as e:
-        logger.error(f"_audit_run_reports: {e}")
+        _done, pending = await asyncio.wait(
+            tasks, timeout=max(0.1, float(overall_timeout))
+        )
+        if pending:
+            logger.warning(
+                "AUDIT-OVERALL-TIMEOUT files=%d workers_pending=%d "
+                "timeout=%.1fs",
+                len(files), len(pending), overall_timeout,
+            )
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+        else:
+            await asyncio.gather(*tasks, return_exceptions=True)
+    except asyncio.CancelledError:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+    except Exception as exc:
+        logger.error("_audit_run_reports: %s", exc, exc_info=True)
+    finally:
+        _AUDIT_RUN_ACTIVE = False
+        if not _AUDIT_ACTIVE_FUTURES and _AUDIT_RUN_LOCK.locked():
+            _AUDIT_RUN_LOCK.release()
 
-    return reports
+    for index, report in enumerate(reports):
+        if report is None:
+            reports[index] = _AuditReport(
+                file=str(files[index]),
+                parse_error=(
+                    "لم يُفحص الملف بسبب انتهاء المهلة الإجمالية "
+                    "أو استنفاد عمال الفحص"
+                ),
+            )
+    return [report for report in reports if report is not None]
 
 
 def _audit_collect_files_sync(root: Path) -> List[Path]:
@@ -1065,28 +1174,32 @@ def _audit_collect_files_sync(root: Path) -> List[Path]:
 
 async def _audit_collect_files(root: Path) -> List[Path]:
     """
-    جمع ملفات .py من الجذر.
-
-    🆕 v1.3.8 FIX-COLLECT-FILES-SYNC:
-        - التنفيذ الفعلي في `_AUDIT_EXECUTOR` (لا يحجب الحلقة).
-        - timeout 15s.
-        - يستثني handlers_analytics.py من self-scan.
+    Collect project files using the same tracked executor lifecycle as reports.
     """
+    if _AUDIT_RUN_LOCK.locked() or _AUDIT_ACTIVE_FUTURES:
+        raise _AuditBusyError("audit executor is still processing an earlier run")
     loop = asyncio.get_running_loop()
+    future = loop.run_in_executor(
+        _get_audit_executor(),
+        _audit_collect_files_sync,
+        root,
+    )
+    _audit_track_future(future)
     try:
         return await asyncio.wait_for(
-            loop.run_in_executor(
-                _get_audit_executor(),
-                _audit_collect_files_sync,
-                root,
-            ),
-            timeout=15.0,
+            asyncio.shield(future), timeout=15.0
         )
     except asyncio.TimeoutError:
-        logger.warning("_audit_collect_files: timeout 15s")
-        return []
-    except Exception as e:
-        logger.warning(f"_audit_collect_files: {e}")
+        logger.warning(
+            "AUDIT-COLLECT-TIMEOUT; executor work remains tracked until done"
+        )
+        raise _AuditBusyError(
+            "file collection timed out; its executor task is still running"
+        )
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.warning("_audit_collect_files: %s", exc)
         return []
 
 
@@ -3014,17 +3127,24 @@ async def cmd_files(update: Update,
     try:
         root = _find_project_root()
 
-        # 🆕 v1.3.8 FIX-CMD-FILES-SYNC: المسح والاستيراد في thread منفصل
-        loop = asyncio.get_running_loop()
+        # Share the audit executor single-flight guard so /files cannot
+        # queue behind timed-out /audit workers (or vice versa).
         try:
-            loaded, no_version, failed, total = await asyncio.wait_for(
-                loop.run_in_executor(
-                    _get_audit_executor(),
-                    _cmd_files_scan_sync,
-                    root,
-                ),
-                timeout=60.0,
+            loaded, no_version, failed, total = await _run_tracked_audit_job(
+                "files", _cmd_files_scan_sync, root, timeout=60.0
             )
+        except _AuditBusyError:
+            await _cleanup_waiting_msg(waiting_msg)
+            busy = (
+                "⏳ يوجد فحص ملفات آخر ما زال يعمل. "
+                "لن يبدأ فحص جديد حتى ينتهي العامل الحالي."
+            )
+            if query:
+                await _safe_edit(
+                    query, busy, _back_keyboard("admin_analytics"))
+            elif chat_id is not None:
+                await safe_send(context.bot, chat_id, busy)
+            return
         except asyncio.TimeoutError:
             logger.warning("cmd_files: timeout 60s")
             await _cleanup_waiting_msg(waiting_msg)
@@ -3300,6 +3420,22 @@ async def cmd_audit(update: Update,
             await _safe_send_long(
                 context.bot, chat_id, summary, reply_markup=kb)
 
+    except _AuditBusyError:
+        busy_text = (
+            "⏳ يوجد فحص سابق ما زال يعمل داخل عامل الفحص. "
+            "لن يبدأ فحص جديد حتى ينتهي العامل الحالي."
+        )
+        if waiting_msg is not None:
+            try:
+                await waiting_msg.delete()
+            except Exception:
+                pass
+        if query:
+            await _safe_edit(
+                query, busy_text, _back_keyboard("admin_analytics"))
+        elif chat_id is not None:
+            await safe_send(context.bot, chat_id, busy_text)
+        return
     except Exception as e:
         logger.error("cmd_audit: %s", e, exc_info=True)
         try:
@@ -3467,6 +3603,78 @@ async def cmd_audit_full(update: Update,
     await cmd_audit(update, context)
 
 
+def _format_critical_audit_result(reports: List[_AuditReport]) -> str:
+    """Never present a clean result when some files were not actually scanned."""
+    incomplete = [report for report in reports if report.parse_error]
+    scanned = len(reports) - len(incomplete)
+    critical_only = []
+    for report in reports:
+        if report.parse_error:
+            continue
+        findings = [
+            finding for finding in report.findings
+            if finding.severity in ("CRITICAL", "HIGH")
+        ]
+        if findings:
+            critical_only.append((Path(report.file).name, findings))
+
+    if not reports:
+        return (
+            "⚠️ <b>لم يتم فحص أي ملف</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━━━\n"
+            "تعذّر جمع ملفات المشروع؛ لا يمكن إصدار نتيجة سلامة."
+        )
+
+    if not critical_only and incomplete:
+        return (
+            "⚠️ <b>الفحص غير مكتمل</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"📂 اكتمل فحص {scanned} من {len(reports)} ملف\n"
+            f"⏳ لم يكتمل فحص {len(incomplete)} ملف\n\n"
+            "لا يمكن اعتبار هذه النتيجة دليلاً على خلو المشروع "
+            "من مشاكل CRITICAL/HIGH."
+        )
+
+    if not critical_only:
+        return (
+            "✅ <b>لا توجد مشاكل CRITICAL/HIGH في الملفات المفحوصة</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━━━\n\n"
+            f"📂 فُحص {scanned} ملف"
+        )
+
+    lines = [
+        "🔴 <b>مشاكل CRITICAL/HIGH فقط</b>",
+        "━━━━━━━━━━━━━━━━━━━━━━",
+        "",
+    ]
+    if incomplete:
+        lines.extend([
+            "⚠️ <b>الفحص غير مكتمل:</b> "
+            f"{scanned}/{len(reports)} ملف اكتمل؛ "
+            f"{len(incomplete)} لم يكتمل.",
+            "لا تعتبر النتائج تغطية كاملة للمشروع.",
+            "",
+        ])
+    total = sum(len(findings) for _, findings in critical_only)
+    lines.append(f"📊 الإجمالي: <b>{total}</b>")
+    lines.append("")
+    for filename, findings in critical_only[:10]:
+        lines.append(
+            f"\n📄 <b>{_html_mod.escape(filename)}</b> "
+            f"({len(findings)})"
+        )
+        for finding in findings[:5]:
+            icon = _SEVERITY_ICONS[finding.severity]
+            lines.append(
+                f"  {icon} L{finding.line} "
+                f"<code>{finding.rule_id}</code>\n"
+                f"     <i>{_html_mod.escape(finding.message[:100])}</i>"
+            )
+        if len(findings) > 5:
+            lines.append(f"  … و{len(findings) - 5} آخر")
+    return "\n".join(lines)
+
+
 async def cmd_audit_critical(update: Update,
                              context: ContextTypes.DEFAULT_TYPE) -> None:
     """🔴 فحص CRITICAL/HIGH فقط."""
@@ -3481,47 +3689,30 @@ async def cmd_audit_critical(update: Update,
         await _reject_non_dev(context.bot, chat_id, query)
         return
 
+    waiting_msg = None
+    waiting_text = (
+        "🔴 <b>جاري فحص CRITICAL/HIGH...</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━━━\n"
+        f"📂 حتى {_MAX_AUDIT_FILES} ملف\n"
+        "⏳ مهلة الفحص الإجمالية 45 ثانية"
+    )
+    if query:
+        await _safe_edit(query, waiting_text, None)
+    elif chat_id is not None:
+        try:
+            waiting_msg = await context.bot.send_message(
+                chat_id, waiting_text, parse_mode="HTML",
+                disable_web_page_preview=True,
+            )
+        except Exception as e:
+            logger.debug("cmd_audit_critical waiting message: %s", e)
+
     try:
         root = _find_project_root()
         files = await _audit_collect_files(root)
         reports = await _audit_run_reports(files)
 
-        critical_only = []
-        for r in reports:
-            if r.parse_error:
-                continue
-            crits = [f for f in r.findings
-                     if f.severity in ("CRITICAL", "HIGH")]
-            if crits:
-                critical_only.append((Path(r.file).name, crits))
-
-        if not critical_only:
-            text = (
-                "✅ <b>لا توجد مشاكل CRITICAL/HIGH</b>\n"
-                "━━━━━━━━━━━━━━━━━━━━━━\n\n"
-                f"📂 فُحص {len(reports)} ملف"
-            )
-        else:
-            lines = [
-                "🔴 <b>مشاكل CRITICAL/HIGH فقط</b>",
-                "━━━━━━━━━━━━━━━━━━━━━━",
-                "",
-            ]
-            total = sum(len(c) for _, c in critical_only)
-            lines.append(f"📊 الإجمالي: <b>{total}</b>")
-            lines.append("")
-            for fname, crits in critical_only[:10]:
-                lines.append(
-                    f"\n📄 <b>{_html_mod.escape(fname)}</b> ({len(crits)})")
-                for c in crits[:5]:
-                    icon = _SEVERITY_ICONS[c.severity]
-                    lines.append(
-                        f"  {icon} L{c.line} <code>{c.rule_id}</code>\n"
-                        f"     <i>{_html_mod.escape(c.message[:100])}</i>"
-                    )
-                if len(crits) > 5:
-                    lines.append(f"  … و{len(crits) - 5} آخر")
-            text = "\n".join(lines)
+        text = _format_critical_audit_result(reports)
 
         kb = InlineKeyboardMarkup([
             [InlineKeyboardButton(
@@ -3542,7 +3733,28 @@ async def cmd_audit_critical(update: Update,
         elif chat_id is not None:
             await _safe_send_long(
                 context.bot, chat_id, text, reply_markup=kb)
+        if waiting_msg is not None:
+            try:
+                await waiting_msg.delete()
+            except Exception:
+                pass
 
+    except _AuditBusyError:
+        busy_text = (
+            "⏳ يوجد فحص سابق ما زال يعمل داخل عامل الفحص. "
+            "لن يبدأ فحص جديد حتى ينتهي العامل الحالي."
+        )
+        if waiting_msg is not None:
+            try:
+                await waiting_msg.delete()
+            except Exception:
+                pass
+        if query:
+            await _safe_edit(
+                query, busy_text, _back_keyboard("admin_analytics"))
+        elif chat_id is not None:
+            await safe_send(context.bot, chat_id, busy_text)
+        return
     except Exception as e:
         logger.error("cmd_audit_critical: %s", e, exc_info=True)
         err_text = (
@@ -3554,6 +3766,11 @@ async def cmd_audit_critical(update: Update,
                 query, err_text, _back_keyboard("admin_analytics"))
         elif chat_id is not None:
             await safe_send(context.bot, chat_id, err_text)
+        if waiting_msg is not None:
+            try:
+                await waiting_msg.delete()
+            except Exception:
+                pass
 
 
 # ═══════════════════════════════════════════════════════════════════════
