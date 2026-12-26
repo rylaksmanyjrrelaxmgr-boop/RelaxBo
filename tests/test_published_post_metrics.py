@@ -44,6 +44,23 @@ class PublishedPostMetricsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await read_posts_count_from_db(db), 8)
         self.assertIn("sent_at", db.queries[2])
 
+    async def test_mysql_and_sqlite_missing_publication_column_use_created_at(self):
+        mysql = _FakeDB("mysql", [
+            RuntimeError("Unknown column 'published_at'"),
+            {"n": 7},
+        ])
+        sqlite = _FakeDB("sqlite", [
+            RuntimeError("no such column: published_at"),
+            {"n": 9},
+        ])
+
+        self.assertEqual(await read_posts_count_from_db(mysql), 7)
+        self.assertEqual(await read_posts_count_from_db(sqlite), 9)
+        self.assertIn("created_at", mysql.queries[1])
+        self.assertIn("created_at", sqlite.queries[1])
+        self.assertNotIn("sent_at", mysql.queries[1])
+        self.assertNotIn("sent_at", sqlite.queries[1])
+
     async def test_transient_error_does_not_fall_back(self):
         db = _FakeDB("postgres", [TimeoutError("database timed out"), {"n": 8}])
         self.assertIsNone(await read_posts_count_from_db(db))
