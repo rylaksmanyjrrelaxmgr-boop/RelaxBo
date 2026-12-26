@@ -413,7 +413,7 @@ def _parse_copy_header(line: str):
     return tbl, cols
 
 
-def _dedupe_rows(rows, colnames, spec_list):
+def _dedupe_rows(rows, colnames, spec_list, table_name="<unknown>"):
     """Remove only identical duplicate rows for each target key.
 
     NULL UNIQUE keys are preserved; NULL PRIMARY KEY values abort restore.
@@ -448,7 +448,8 @@ def _dedupe_rows(rows, colnames, spec_list):
                 if kind == "PRIMARY KEY":
                     raise _RestoreConflictError(
                         "NULL value found in PRIMARY KEY columns "
-                        f"({', '.join(cols)}); refusing to discard data"
+                        f"({', '.join(cols)}) in table {table_name}; "
+                        "refusing to discard data"
                     )
                 out.append(row)
                 continue
@@ -457,7 +458,8 @@ def _dedupe_rows(rows, colnames, spec_list):
                 previous = out[seen[k]]
                 if previous != row:
                     raise _RestoreConflictError(
-                        "conflicting rows share a non-null unique key "
+                        "conflicting rows in table "
+                        f"{table_name} share a non-null unique key "
                         f"({', '.join(cols)}); refusing to discard data"
                     )
                 out[seen[k]] = None
@@ -495,7 +497,7 @@ def _dedupe_plain_sql_file(src: Path, dst: Path) -> int:
             stripped = line.rstrip(_NL)
             if stripped == _ENDMARK:
                 kept, removed = _dedupe_rows(
-                    rows, colnames, spec_list)
+                    rows, colnames, spec_list, table_name=table)
                 removed_total += removed
                 for r in kept:
                     fout.write(_TAB.join(r) + _NL)
@@ -557,7 +559,8 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
         if not _spec_list or not _rows:
             continue
         _kept, _removed = _dedupe_rows(
-            [list(r) for r in _rows], list(_cols_sql), _spec_list)
+            [list(r) for r in _rows], list(_cols_sql), _spec_list,
+            table_name=_t)
         if _removed:
             data[_t] = (_cols_sql, [tuple(r) for r in _kept])
             dedup_removed += _removed
