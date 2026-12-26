@@ -501,6 +501,24 @@ class MaintenanceBoundedExecutionTests(unittest.IsolatedAsyncioTestCase):
             result["vacuum"]["details"][0][2],
         )
 
+    async def test_sqlite_scoped_call_without_vacuum_list_fails_closed(self):
+        executed = []
+        namespace = self._namespace(
+            current_count=5, executed=executed, db_type="SQLITE"
+        )
+        run = _load_function(
+            "db_diagnostics.py", "run_maintenance", namespace
+        )
+
+        result = await run(allowed_tables=[], expected_counts={})
+
+        self.assertNotIn("VACUUM", executed)
+        self.assertEqual(result["vacuum"]["success"], 0)
+        self.assertIn(
+            "not explicitly confirmed",
+            result["vacuum"]["details"][0][2],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
