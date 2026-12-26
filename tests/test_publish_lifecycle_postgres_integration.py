@@ -104,7 +104,7 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     id INTEGER PRIMARY KEY,
                     user_id BIGINT NOT NULL,
                     banned INTEGER NOT NULL DEFAULT 0,
-                    removed_at TIMESTAMP
+                    removed_at TIMESTAMPTZ
                 )
             """)
             await conn.execute("""
@@ -170,6 +170,8 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_atomic_claim_allows_only_one_concurrent_publisher(self):
         await self._seed_channel([(10, 0)])
+        async with self.pool.acquire() as conn:
+            await conn.execute("UPDATE posts SET published = 0 WHERE id = 10")
         second_worker = _PostgresPostsDB(self.pool)
 
         with patch.object(database, "DB_TYPE", "postgres"):
@@ -186,6 +188,9 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_claim_release_and_completion_are_conditional(self):
         await self._seed_channel([(11, 0), (12, 0)])
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE posts SET published = 0 WHERE id IN (11, 12)")
 
         with patch.object(database, "DB_TYPE", "postgres"):
             self.assertTrue(await self.db.claim_post_for_publish(11, 44))
