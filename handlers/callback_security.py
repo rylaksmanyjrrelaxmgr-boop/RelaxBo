@@ -957,11 +957,8 @@ class SecurityCallbacks:
                 f"{penalty_labels.get(flood_penalty, flood_penalty)}",
                 callback_data=f"sec_antiflood_settings:{chat_id}")])
             night_action = settings.get('night_mode_action', 'mute')
-            night_action_label = (
-                await _trans('night_mode', lang, "Night mode")
-                if night_action == 'none'
-                else penalty_labels.get(night_action, night_action)
-            )
+            night_action_label = penalty_labels.get(
+                night_action, night_action)
             kb.append([InlineKeyboardButton(
                 f"{night_label}: {night_action_label}",
                 callback_data=f"sec_night_settings:{chat_id}")])
