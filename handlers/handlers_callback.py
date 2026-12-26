@@ -4953,7 +4953,7 @@ class CallbackHandlers:
             rows = await DB.fetchall(
                 "SELECT p.id AS post_id, p.channel_db_id, p.text, "
                 "p.created_at, uc.channel_name, uc.channel_id "
-                "FROM posts p JOIN user_channels uc "
+                "FROM posts p LEFT JOIN user_channels uc "
                 "ON uc.id = p.channel_db_id "
                 "WHERE p.published = 2 "
                 "ORDER BY p.id ASC LIMIT ? OFFSET ?",
@@ -4969,13 +4969,20 @@ class CallbackHandlers:
                 channel_db_id = _coerce_int(row.get("channel_db_id"), 0)
                 if post_id <= 0 or channel_db_id <= 0:
                     continue
+                channel_missing = row.get("channel_id") is None
                 name = _html.escape(_safe_display_name(
-                    row.get("channel_name"), "قناة", 35, escape=False))
+                    row.get("channel_name"),
+                    "قناة محذوفة" if channel_missing else "قناة",
+                    35, escape=False))
+                channel_label = (
+                    "القناة غير موجودة" if channel_missing
+                    else _html.escape(_safe_str(row.get("channel_id"), "—"))
+                )
                 snippet = _html.escape(_safe_str(
                     row.get("text"), "منشور بلا نص")[:90])
                 lines.append(
                     f"• #{post_id} — <b>{name}</b> "
-                    f"(<code>{row.get('channel_id')}</code>)\n"
+                    f"(<code>{channel_label}</code>)\n"
                     f"  {snippet}")
                 keyboard.append([InlineKeyboardButton(
                     f"مراجعة المنشور #{post_id}",
@@ -5020,7 +5027,7 @@ class CallbackHandlers:
         row = await DB.fetchone(
             "SELECT p.id AS post_id, p.channel_db_id, p.text, "
             "p.media_type, p.created_at, uc.channel_name, uc.channel_id "
-            "FROM posts p JOIN user_channels uc "
+            "FROM posts p LEFT JOIN user_channels uc "
             "ON uc.id = p.channel_db_id "
             "WHERE p.id = ? AND p.channel_db_id = ? AND p.published = 2",
             (post_id, channel_db_id))
@@ -5050,6 +5057,21 @@ class CallbackHandlers:
             f"المحتوى: {snippet or '—'}\n\n"
             "لا يمكن الجزم بحالة التسليم من قاعدة البيانات وحدها."
         )
+
+        if row_d.get("channel_id") is None:
+            details += (
+                "\\n\\n❌ القناة المرتبطة بهذا الحجز لم تعد موجودة. "
+                "لا يمكن تأكيد النشر أو تحرير الحجز بأمان من هذه الشاشة؛ "
+                "يلزم فحص سجل القناة وقاعدة البيانات قبل أي إجراء."
+            )
+            await safe_edit(
+                query, details,
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton(
+                        "↩️ رجوع للقائمة",
+                        callback_data="admin_publish_claims")]]),
+                parse_mode="HTML", bot=context.bot)
+            return True
 
         if expected_action == "admin_pub_claim":
             keyboard = InlineKeyboardMarkup([
