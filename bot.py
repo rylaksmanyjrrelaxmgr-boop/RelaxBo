@@ -1431,18 +1431,21 @@ async def _shutdown_detector_tasks(timeout: float = 3.0) -> bool:
     if _detector_shutdown_task is not None:
         task = _detector_shutdown_task
         done, pending = await asyncio.wait(
-            {task}, timeout=max(0.1, float(timeout))
+            {task}, timeout=max(0.1, float(timeout) + 0.5)
         )
         if pending:
             logger.error("Detector executor shutdown remains active")
             return False
         _detector_shutdown_task = None
         try:
-            task.result()
+            result = task.result()
         except asyncio.CancelledError:
             return False
         except Exception as error:
             logger.error("Detector executor shutdown failed: %s", error)
+            return False
+        if result is False:
+            logger.error("Detector executor shutdown did not confirm completion")
             return False
         return True
 
@@ -1467,11 +1470,11 @@ async def _shutdown_detector_tasks(timeout: float = 3.0) -> bool:
         return False
 
     if not asyncio.iscoroutine(result) and not hasattr(result, "__await__"):
-        return True
+        return result is not False
 
     _detector_shutdown_task = asyncio.ensure_future(result)
     done, pending = await asyncio.wait(
-        {_detector_shutdown_task}, timeout=max(0.1, float(timeout))
+        {_detector_shutdown_task}, timeout=max(0.1, float(timeout) + 0.5)
     )
     if pending:
         logger.error(
@@ -1481,11 +1484,14 @@ async def _shutdown_detector_tasks(timeout: float = 3.0) -> bool:
     task = _detector_shutdown_task
     _detector_shutdown_task = None
     try:
-        task.result()
+        result = task.result()
     except asyncio.CancelledError:
         return False
     except Exception as error:
         logger.error("Detector executor shutdown failed: %s", error)
+        return False
+    if result is False:
+        logger.error("Detector executor shutdown did not confirm completion")
         return False
     return True
 
