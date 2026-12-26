@@ -143,6 +143,59 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(params, (91, 22))
         db._invalidate_post_cache.assert_awaited_once_with(91)
 
+    async def test_forbidden_ban_and_claim_release_share_channel_lock(self):
+        ban = _method(
+            "database_channels_posts.py",
+            "ChannelsPostsMixin",
+            "ban_channel_after_publish_forbidden",
+        )
+        db = type("DB", (), {})()
+
+        @asynccontextmanager
+        async def transaction():
+            yield object()
+
+        db.transaction = transaction
+        db._fetchval_with_conn = AsyncMock(side_effect=[22, 1, 1])
+        db._execute_with_conn = AsyncMock(return_value=1)
+        db._invalidate_post_cache = AsyncMock()
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            result = await ban(db, 91, 22, release_claim=True)
+
+        self.assertTrue(result)
+        self.assertIn(
+            "SELECT id FROM user_channels WHERE id = ? FOR UPDATE",
+            db._fetchval_with_conn.await_args_list[0].args[1],
+        )
+        self.assertIn("SET banned = 1", db._execute_with_conn.await_args_list[0].args[1])
+        self.assertIn("SET published = 0", db._execute_with_conn.await_args_list[1].args[1])
+        self.assertEqual(db._execute_with_conn.await_count, 2)
+
+    async def test_forbidden_ban_failure_does_not_release_claim(self):
+        ban = _method(
+            "database_channels_posts.py",
+            "ChannelsPostsMixin",
+            "ban_channel_after_publish_forbidden",
+        )
+        db = type("DB", (), {})()
+
+        @asynccontextmanager
+        async def transaction():
+            yield object()
+
+        db.transaction = transaction
+        db._fetchval_with_conn = AsyncMock(side_effect=[22, 1, 0])
+        db._execute_with_conn = AsyncMock(return_value=1)
+        db._invalidate_post_cache = AsyncMock()
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            result = await ban(db, 91, 22, release_claim=True)
+
+        self.assertFalse(result)
+        self.assertEqual(db._execute_with_conn.await_count, 1)
+        self.assertIn("SET banned = 1", db._execute_with_conn.await_args.args[1])
+
     async def test_manual_completion_requires_matching_channel_and_claim(self):
         complete = _method(
             "database_channels_posts.py",
