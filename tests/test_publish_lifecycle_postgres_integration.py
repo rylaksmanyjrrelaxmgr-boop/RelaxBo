@@ -194,6 +194,58 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 "SELECT id, published FROM posts ORDER BY id")
         self.assertEqual([tuple(row) for row in rows], [(11, 1), (12, 0)])
 
+    async def test_atomic_claim_allows_only_one_concurrent_publisher(self):
+        await self._seed_channel([(10, 0)])
+        second_worker = _PostgresPostsDB(self.pool)
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            results = await asyncio.gather(
+                self.db.claim_post_for_publish(10, 44),
+                second_worker.claim_post_for_publish(10, 44),
+            )
+
+        self.assertEqual(sorted(results), [False, True])
+        async with self.pool.acquire() as conn:
+            state = await conn.fetchval(
+                "SELECT published FROM posts WHERE id = 10")
+        self.assertEqual(state, 2)
+
+    async def test_claim_release_and_completion_are_conditional(self):
+        await self._seed_channel([(11, 0), (12, 0)])
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            self.assertTrue(await self.db.claim_post_for_publish(11, 44))
+            self.assertFalse(await self.db.claim_post_for_publish(11, 44))
+            self.assertTrue(await self.db.release_post_publish_claim(11, 44))
+            self.assertTrue(await self.db.claim_post_for_publish(11, 44))
+            self.assertTrue(await self.db.mark_post_published(11, 44))
+            self.assertFalse(await self.db.release_post_publish_claim(11, 44))
+
+            self.assertTrue(await self.db.claim_post_for_publish(12, 44))
+            self.assertTrue(await self.db.release_post_publish_claim(12, 44))
+
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT id, published FROM posts ORDER BY id")
+        self.assertEqual([tuple(row) for row in rows], [(11, 1), (12, 0)])
+
+    async def test_claim_fails_closed_when_channel_is_missing(self):
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "INSERT INTO posts "
+                "(id, channel_db_id, text, published, fail_count) "
+                "VALUES (13, 999, 'orphan', 0, 0)"
+            )
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            claimed = await self.db.claim_post_for_publish(13, 999)
+
+        self.assertFalse(claimed)
+        async with self.pool.acquire() as conn:
+            state = await conn.fetchval(
+                "SELECT published FROM posts WHERE id = 13")
+        self.assertEqual(state, 0)
+
     async def test_recycle_returns_none_when_all_posts_reached_failure_limit(self):
         await self._seed_channel([(1, 3), (2, 4)])
 
