@@ -5,7 +5,7 @@ import logging
 import unittest
 from pathlib import Path
 from typing import Dict, Optional, Tuple
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import database
 
@@ -103,7 +103,7 @@ class PublishRecycleRegressionTests(unittest.IsolatedAsyncioTestCase):
                 return fresh_post
 
         class _StalePostsCache:
-            get_next_post = unittest.mock.AsyncMock(return_value={
+            get_next_post = AsyncMock(return_value={
                 "id": 901, "text": "already published elsewhere"
             })
             set_next_post = unittest.mock.AsyncMock()
