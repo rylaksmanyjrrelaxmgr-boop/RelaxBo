@@ -1423,14 +1423,21 @@ async def _shutdown_db_pool(timeout: float = 5.0) -> None:
     if not callable(_fn):
         return
     try:
-        result = _fn()
+        result = (
+            _fn(raise_on_error=True)
+            if _fn_name == "close"
+            else _fn()
+        )
         if asyncio.iscoroutine(result):
             await asyncio.wait_for(result, timeout=timeout)
         logger.info("✅ DB.%s() — pool مغلق", _fn_name)
     except asyncio.TimeoutError:
-        logger.warning("⚠️ DB.%s() timeout", _fn_name)
-    except Exception:
-        pass
+        logger.warning("⚠️ DB.%s() timeout — الإغلاق لم يكتمل", _fn_name)
+    except Exception as e:
+        logger.error(
+            "❌ DB.%s() shutdown failed: %s", _fn_name, e,
+            exc_info=True,
+        )
 
 
 # 🆕 v5.7.22: helper داخلي — يقيس كل استدعاء DB.get_admin_list (أو ما شابه)
@@ -2320,6 +2327,39 @@ async def run_task_with_retry(task_func, *args, task_name=""):
             logger.error("❌ Task %s crashed: %s", task_name, e)
             delay = min(5 * consecutive_failures, 60)
             await asyncio.sleep(delay)
+
+async def _start_staggered_background_tasks(task_specs, tasks, stagger_sec):
+    """Start background tasks gradually and clean partial starts on cancellation."""
+    try:
+        for index, (name, task_func, args) in enumerate(task_specs):
+            if index:
+                await asyncio.sleep(stagger_sec)
+            tasks.append(asyncio.create_task(
+                run_task_with_retry(
+                    task_func, *args, task_name=name
+                )
+            ))
+            logger.debug(
+                "  ✓ BG-TASK %d/%d: %s",
+                index + 1, len(task_specs), name,
+            )
+    except asyncio.CancelledError:
+        pending = [task for task in tasks if not task.done()]
+        for task in pending:
+            task.cancel()
+        if pending:
+            _done_startup, _pending_startup = await asyncio.wait(
+                pending,
+                timeout=max(0.1, float(_BG_TASKS_SHUTDOWN_TIMEOUT)),
+            )
+            if _pending_startup:
+                logger.error(
+                    "Startup cancellation left %d background task(s) pending; "
+                    "references retained for the main shutdown finalizer",
+                    len(_pending_startup),
+                )
+        raise
+
 
 async def cleanup_locks():
     while True:
@@ -3569,74 +3609,64 @@ async def main():
             logger.error("❌ MembershipHandler: %s", _e)
 
     tasks: List[asyncio.Task] = []
-    _bg_task_specs: List[Tuple[str, Any, tuple]] = [
-        ("keep_alive", keep_alive, ()),
-        ("weekly_perf_report", _weekly_perf_report, (app.bot,)),
-        ("auto_publish", BackgroundTasks.auto_publish, (app.bot,)),
-        ("auto_backup", BackgroundTasks.auto_backup, ()),
-        ("reminders", BackgroundTasks.reminders, (app.bot,)),
-        ("heartbeat", BackgroundTasks.heartbeat, (app.bot,)),
-        ("flush_usage", BackgroundTasks.flush_usage_periodically, ()),
-        ("expire_subscriptions", BackgroundTasks.expire_subscriptions, ()),
-        ("sync_admins", BackgroundTasks.sync_admins_periodically, (app.bot,)),
-        ("expire_penalties", BackgroundTasks.expire_penalties_periodically, ()),
-        ("cleanup_old_data", BackgroundTasks.cleanup_old_data, ()),
-        ("cache_cleanup", cache_cleanup_task, ()),
-        ("cleanup_locks", cleanup_locks, ()),
-        ("monitor_pool_alert", BackgroundTasks.monitor_pool_alert, (app.bot,)),
-        ("contest_cleanup", contest_cleanup, (app,)),
-        ("pool_health_monitor", pool_health_monitor, ()),
-        ("admin_logs_cleanup", cleanup_admin_logs_periodically, ()),
-        ("removed_channels_cleanup", cleanup_removed_channels_periodically, ()),
-        # 🆕 v7.9.19: تحديث mv_active_user_limits كل 30 دقيقة (REFRESH CONCURRENTLY)
-        ("mv_refresh", refresh_active_user_limits_mv, ()),
-    ]
-    if _periodic_cleanup_callable is not None:
-        _bg_task_specs.append(("periodic_cleanup", _periodic_cleanup_callable, ()))
-    else:
-        logger.warning("⚠️ periodic_cleanup: skipped (لا callable صالح)")
+    app_shutdown_done = False
+    try:
+        _bg_task_specs: List[Tuple[str, Any, tuple]] = [
+            ("keep_alive", keep_alive, ()),
+            ("weekly_perf_report", _weekly_perf_report, (app.bot,)),
+            ("auto_publish", BackgroundTasks.auto_publish, (app.bot,)),
+            ("auto_backup", BackgroundTasks.auto_backup, ()),
+            ("reminders", BackgroundTasks.reminders, (app.bot,)),
+            ("heartbeat", BackgroundTasks.heartbeat, (app.bot,)),
+            ("flush_usage", BackgroundTasks.flush_usage_periodically, ()),
+            ("expire_subscriptions", BackgroundTasks.expire_subscriptions, ()),
+            ("sync_admins", BackgroundTasks.sync_admins_periodically, (app.bot,)),
+            ("expire_penalties", BackgroundTasks.expire_penalties_periodically, ()),
+            ("cleanup_old_data", BackgroundTasks.cleanup_old_data, ()),
+            ("cache_cleanup", cache_cleanup_task, ()),
+            ("cleanup_locks", cleanup_locks, ()),
+            ("monitor_pool_alert", BackgroundTasks.monitor_pool_alert, (app.bot,)),
+            ("contest_cleanup", contest_cleanup, (app,)),
+            ("pool_health_monitor", pool_health_monitor, ()),
+            ("admin_logs_cleanup", cleanup_admin_logs_periodically, ()),
+            ("removed_channels_cleanup", cleanup_removed_channels_periodically, ()),
+            # 🆕 v7.9.19: تحديث mv_active_user_limits كل 30 دقيقة (REFRESH CONCURRENTLY)
+            ("mv_refresh", refresh_active_user_limits_mv, ()),
+        ]
+        if _periodic_cleanup_callable is not None:
+            _bg_task_specs.append(("periodic_cleanup", _periodic_cleanup_callable, ()))
+        else:
+            logger.warning("⚠️ periodic_cleanup: skipped (لا callable صالح)")
 
-    logger.info(
-        "⏱️ BG-TASKS: إنشاء %d مهمة بتأخير %.1fs بين كل واحدة (%.1fs إجمالي)...",
-        len(_bg_task_specs),
-        _BG_TASK_STAGGER_SEC,
-        len(_bg_task_specs) * _BG_TASK_STAGGER_SEC,
-    )
-    for _idx, (_name, _fn, _args) in enumerate(_bg_task_specs):
-        if _idx > 0:
+        logger.info(
+            "⏱️ BG-TASKS: إنشاء %d مهمة بتأخير %.1fs بين كل واحدة (%.1fs إجمالي)...",
+            len(_bg_task_specs),
+            _BG_TASK_STAGGER_SEC,
+            len(_bg_task_specs) * _BG_TASK_STAGGER_SEC,
+        )
+        await _start_staggered_background_tasks(
+            _bg_task_specs, tasks, _BG_TASK_STAGGER_SEC
+        )
+
+        if _MAINTENANCE_AVAILABLE and callable(_maintenance_loop):
             try:
                 await asyncio.sleep(_BG_TASK_STAGGER_SEC)
             except asyncio.CancelledError:
                 raise
-        tasks.append(asyncio.create_task(
-            run_task_with_retry(_fn, *_args, task_name=_name)
-        ))
-        logger.debug(
-            "  ✓ BG-TASK %d/%d: %s",
-            _idx + 1, len(_bg_task_specs), _name,
+            try:
+                owner_id = int(CONFIG.PRIMARY_OWNER_ID)
+            except (TypeError, ValueError):
+                owner_id = None
+            tasks.append(asyncio.create_task(
+                run_task_with_retry(_maintenance_loop, app.bot, owner_id, task_name="maintenance")
+            ))
+
+        logger.info(
+            "✅ %d مهمة خلفية — اكتمل التوزيع بعد %.1fs",
+            len(tasks),
+            len(tasks) * _BG_TASK_STAGGER_SEC,
         )
 
-    if _MAINTENANCE_AVAILABLE and callable(_maintenance_loop):
-        try:
-            await asyncio.sleep(_BG_TASK_STAGGER_SEC)
-        except asyncio.CancelledError:
-            raise
-        try:
-            owner_id = int(CONFIG.PRIMARY_OWNER_ID)
-        except (TypeError, ValueError):
-            owner_id = None
-        tasks.append(asyncio.create_task(
-            run_task_with_retry(_maintenance_loop, app.bot, owner_id, task_name="maintenance")
-        ))
-
-    logger.info(
-        "✅ %d مهمة خلفية — اكتمل التوزيع بعد %.1fs",
-        len(tasks),
-        len(tasks) * _BG_TASK_STAGGER_SEC,
-    )
-
-    app_shutdown_done = False
-    try:
         if hostname:
             webhook_url = f"https://{hostname}/{bot_token}"
             logger.info("🔗 Webhook: %s", _safe_url(webhook_url))
@@ -3753,11 +3783,21 @@ async def main():
         _set_health_ready(False)
         # Stop accepting new webhook updates before draining the worker.
         _utils_module._telegram_app = None
+        _webhook_inbox_stopped = True
         try:
-            await _utils_module.webhook_inbox.stop_webhook_inbox_worker(
+            _webhook_inbox_stopped = await _utils_module.webhook_inbox.stop_webhook_inbox_worker(
                 timeout=10.0
             )
+            if not _webhook_inbox_stopped:
+                logger.error(
+                    "Webhook inbox worker remains active; app/DB shutdown "
+                    "will be deferred to process exit"
+                )
+        except asyncio.CancelledError:
+            _webhook_inbox_stopped = False
+            logger.warning("Webhook inbox stop was cancelled; preserving resources")
         except Exception:
+            _webhook_inbox_stopped = False
             logger.exception("Webhook inbox worker shutdown failed")
         try:
             await _shutdown_group_log()
@@ -3808,15 +3848,39 @@ async def main():
                 pass
 
         for t in tasks:
-            if not t.done():
+            if not t.done() and not getattr(t, "cancelling", lambda: 0)():
                 t.cancel()
         try:
-            await asyncio.wait_for(
-                asyncio.gather(*tasks, return_exceptions=True),
-                timeout=_BG_TASKS_SHUTDOWN_TIMEOUT,
+            _done_bg, _pending_bg = await asyncio.wait(
+                tasks, timeout=max(0.1, float(_BG_TASKS_SHUTDOWN_TIMEOUT))
             )
-        except (asyncio.TimeoutError, asyncio.CancelledError):
-            pass
+        except asyncio.CancelledError:
+            _pending_bg = {t for t in tasks if not t.done()}
+            logger.warning("Background task wait cancelled during shutdown")
+        _background_tasks_stopped = not _pending_bg
+        if _pending_bg:
+            logger.error(
+                "Background shutdown incomplete: %d task(s) remain active; "
+                "DB/app resources will not be closed underneath them",
+                len(_pending_bg),
+            )
+
+        try:
+            _auto_publish_stopped = await BackgroundTasks.shutdown_auto_publish(
+                timeout=5.0
+            )
+        except asyncio.CancelledError:
+            _auto_publish_stopped = False
+            logger.warning("auto_publish child-task shutdown cancelled")
+        except Exception:
+            _auto_publish_stopped = False
+            logger.exception("auto_publish child-task shutdown failed")
+
+        _shutdown_dependencies_stopped = (
+            _webhook_inbox_stopped
+            and _background_tasks_stopped
+            and _auto_publish_stopped
+        )
 
         if _MAINT_CMDS_AVAILABLE and callable(stop_weekly_diagnostic_task):
             try:
@@ -3851,7 +3915,7 @@ async def main():
             except Exception:
                 pass
 
-        if not app_shutdown_done:
+        if not app_shutdown_done and _shutdown_dependencies_stopped:
             try:
                 if getattr(app, "running", False):
                     try:
@@ -3867,6 +3931,11 @@ async def main():
                 raise
             except Exception:
                 pass
+        elif not _shutdown_dependencies_stopped:
+            logger.error(
+                "Skipping Application.stop/shutdown because dependent tasks "
+                "are still active"
+            )
 
         try:
             from managed_bots_runner import stop_all_managed_bots
@@ -3874,10 +3943,16 @@ async def main():
         except Exception as _mb_e:
             logger.warning("⚠️ managed_bots shutdown: %s", _mb_e)
 
-        try:
-            await _shutdown_db_pool(timeout=5.0)
-        except Exception:
-            pass
+        if _shutdown_dependencies_stopped:
+            try:
+                await _shutdown_db_pool(timeout=5.0)
+            except Exception:
+                pass
+        else:
+            logger.error(
+                "Skipping DB pool close because webhook/background work "
+                "may still be using it"
+            )
 
         if _early_runner is not None:
             try:
@@ -3922,9 +3997,16 @@ if __name__ == "__main__":
                     for _t in pending:
                         _t.cancel()
                     try:
-                        _loop.run_until_complete(
-                            asyncio.gather(*pending, return_exceptions=True)
+                        _done_pending, _still_pending = _loop.run_until_complete(
+                            asyncio.wait(pending, timeout=5.0)
                         )
+                        if _still_pending:
+                            logger.error(
+                                "Event-loop shutdown deadline reached with "
+                                "%d task(s) still pending; closing loop without "
+                                "waiting indefinitely",
+                                len(_still_pending),
+                            )
                     except Exception:
                         pass
                 try:
