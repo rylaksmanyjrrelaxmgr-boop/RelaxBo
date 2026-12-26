@@ -166,6 +166,9 @@ class MaintenanceAllowedTablesTests(unittest.IsolatedAsyncioTestCase):
                     {"table_name": "comments", "total_bytes": 2048 * 1024},
                 ]
 
+            async def fetchone(self, sql):
+                return {"cnt": 4}
+
             async def execute(self, sql):
                 executed.append(sql)
                 return 4
@@ -203,7 +206,7 @@ class MaintenanceAllowedTablesTests(unittest.IsolatedAsyncioTestCase):
             "db_diagnostics.py", "run_maintenance", namespace
         )
 
-        result = await run_maintenance(allowed_tables=["posts"])
+        result = await run_maintenance(allowed_tables=["posts"], expected_counts={"posts": 4})
 
         self.assertEqual(
             executed,
