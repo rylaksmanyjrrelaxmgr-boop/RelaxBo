@@ -5,7 +5,7 @@ import logging
 import unittest
 from pathlib import Path
 from typing import Dict, Optional, Tuple
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import database
 
@@ -88,6 +88,77 @@ class PublishRecycleRegressionTests(unittest.IsolatedAsyncioTestCase):
         )
 
     
+    async def test_stale_next_post_cache_is_never_returned(self):
+        fresh_post = {
+            "id": 902,
+            "text": "current database row",
+            "media_type": None,
+            "media_file_id": None,
+            "fail_count": 0,
+        }
+
+        class _DatabaseWithFreshPost(_RecycleDB):
+            async def fetchone(self, query, params):
+                self.selects.append(query)
+                return fresh_post
+
+        class _StalePostsCache:
+            get_next_post = AsyncMock(return_value={
+                "id": 901, "text": "already published elsewhere"
+            })
+            set_next_post = AsyncMock()
+
+        db = _DatabaseWithFreshPost()
+        cache = _StalePostsCache()
+        get_next_post = _load_get_next_post()
+
+        with (
+            patch.object(database, "CACHE_AVAILABLE", True),
+            patch.object(database, "posts_cache", cache),
+        ):
+            result = await get_next_post(db, 44)
+
+        self.assertEqual(result, (fresh_post, False))
+        self.assertEqual(len(db.selects), 1)
+        cache.get_next_post.assert_not_awaited()
+        cache.set_next_post.assert_not_awaited()
+
+    async def test_stale_cache_is_ignored_after_auto_recycle(self):
+        recycled_post = {
+            "id": 903,
+            "text": "recycled database row",
+            "media_type": None,
+            "media_file_id": None,
+            "fail_count": 0,
+        }
+
+        class _DatabaseWithRecycledPost(_RecycleDB):
+            async def fetchone(self, query, params):
+                self.selects.append(query)
+                return recycled_post if len(self.selects) == 2 else None
+
+        class _StalePostsCache:
+            get_next_post = AsyncMock(return_value={
+                "id": 901, "text": "stale cached row"
+            })
+            set_next_post = AsyncMock()
+
+        db = _DatabaseWithRecycledPost()
+        cache = _StalePostsCache()
+        get_next_post = _load_get_next_post()
+
+        with (
+            patch.object(database, "CACHE_AVAILABLE", True),
+            patch.object(database, "posts_cache", cache),
+        ):
+            result = await get_next_post(db, 44)
+
+        self.assertEqual(result, (recycled_post, True))
+        self.assertEqual(len(db.selects), 2)
+        self.assertEqual(len(db.updates), 1)
+        cache.get_next_post.assert_not_awaited()
+        cache.set_next_post.assert_not_awaited()
+
     async def test_cache_lookup_failure_falls_back_to_global_invalidation(self):
         class _FailingLookupDB:
             async def fetchval(self, query, params):
