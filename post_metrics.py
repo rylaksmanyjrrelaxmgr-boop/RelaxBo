@@ -44,11 +44,11 @@ def _queries(db_type: str, hours: int):
             "WHERE published = 1 AND published_at IS NOT NULL "
             f"AND published_at > {window}",
             "SELECT COUNT(*) AS n FROM posts "
-            "WHERE published = 1 AND sent_at IS NOT NULL "
-            f"AND sent_at > {window}",
-            "SELECT COUNT(*) AS n FROM posts "
             "WHERE published = 1 "
             f"AND created_at > {window}",
+            "SELECT COUNT(*) AS n FROM posts "
+            "WHERE published = 1 AND sent_at IS NOT NULL "
+            f"AND sent_at > {window}",
         )
     if db_type == "mysql":
         window = f"NOW() - INTERVAL {hours} HOUR"
@@ -57,11 +57,11 @@ def _queries(db_type: str, hours: int):
             "WHERE published = 1 AND published_at IS NOT NULL "
             f"AND published_at > {window}",
             "SELECT COUNT(*) AS n FROM posts "
-            "WHERE published = 1 AND sent_at IS NOT NULL "
-            f"AND sent_at > {window}",
-            "SELECT COUNT(*) AS n FROM posts "
             "WHERE published = 1 "
             f"AND created_at > {window}",
+            "SELECT COUNT(*) AS n FROM posts "
+            "WHERE published = 1 AND sent_at IS NOT NULL "
+            f"AND sent_at > {window}",
         )
     window = f"datetime('now', '-{hours} hours')"
     return (
