@@ -3871,8 +3871,14 @@ class BackgroundTasks:
                 return False
 
             claim_attempted = True
+            claim_kwargs = {"require_due_schedule": True}
+            if "publish_schedule_marker" in post:
+                claim_kwargs.update(
+                    expected_schedule_marker=post.get("publish_schedule_marker"),
+                    validate_schedule_marker=True,
+                )
             claimed = await DB.claim_post_for_publish(
-                post['id'], ch['id'], require_due_schedule=True)
+                post['id'], ch['id'], **claim_kwargs)
             if not claimed:
                 return False
 
