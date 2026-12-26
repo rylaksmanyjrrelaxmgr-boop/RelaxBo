@@ -1802,7 +1802,10 @@ class ChannelsPostsMixin:
 
             post_row = await self.fetchone(
                 """SELECT p.id, p.text, p.media_type,
-                          p.media_file_id, p.fail_count
+                          p.media_file_id, p.fail_count,
+                          (SELECT s.next_publish_date FROM schedule s
+                           WHERE s.channel_db_id = p.channel_db_id)
+                              AS publish_schedule_marker
                    FROM posts p
                    WHERE p.channel_db_id = ? AND p.published = 0
                      AND (p.fail_count IS NULL OR p.fail_count < 3)
@@ -1903,6 +1906,8 @@ class ChannelsPostsMixin:
     async def claim_post_for_publish(
         self, post_id: int, channel_db_id: int, *,
         require_due_schedule: bool = False,
+        expected_schedule_marker=None,
+        validate_schedule_marker: bool = False,
     ) -> bool:
         """Atomically claim a pending post before any Telegram API call.
 
@@ -1943,6 +1948,33 @@ class ChannelsPostsMixin:
                 )
             if not channel_exists:
                 return False
+            active_claims = await self._fetchval_with_conn(
+                conn,
+                "SELECT COUNT(*) FROM posts "
+                "WHERE channel_db_id = ? AND published = 2",
+                channel_db_id, default=0,
+            )
+            if int(active_claims or 0) > 0:
+                logger.info(
+                    "PUBLISH-CLAIM-REJECTED post=%s channel=%s; "
+                    "another post is already in-flight",
+                    post_id, channel_db_id,
+                )
+                return False
+            if validate_schedule_marker:
+                current_marker = await self._fetchval_with_conn(
+                    conn,
+                    "SELECT next_publish_date FROM schedule "
+                    "WHERE channel_db_id = ?",
+                    channel_db_id,
+                )
+                if current_marker != expected_schedule_marker:
+                    logger.info(
+                        "PUBLISH-CLAIM-REJECTED post=%s channel=%s; "
+                        "stale selection schedule marker changed",
+                        post_id, channel_db_id,
+                    )
+                    return False
             if require_due_schedule:
                 from database import TimeUtils
                 schedule_due = await self._fetchval_with_conn(
