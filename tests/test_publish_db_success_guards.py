@@ -546,7 +546,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(result)
         self.assertIn(
-            "UPDATE user_channels SET id = id WHERE id = ?",
+            "UPDATE user_channels SET id = id WHERE id = ? AND banned = 0",
             db.updates[0][0],
         )
         self.assertIn("UPDATE posts SET published = 2", db.updates[1][0])
