@@ -192,10 +192,10 @@ class MaintenanceAllowedTablesTests(unittest.IsolatedAsyncioTestCase):
             "time": time,
             "logger": logging.getLogger(__name__),
             "_get_db": lambda: FakeDB(),
-            "_get_db_type": lambda: "POSTGRES",
+            "_get_db_type": lambda: db_type,
             "_CLEANUP_POLICY": policy,
             "_SQL_TABLE_TOTAL_SIZE": "size-query",
-            "_is_postgres": lambda: True,
+            "_is_postgres": lambda: db_type == "POSTGRES",
             "_build_cleanup_where": lambda *args: "created_at < cutoff",
             "_validate_col": lambda name: name,
             "_fmt_bytes": lambda value: str(value),
@@ -318,7 +318,7 @@ class MaintenanceConfirmationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class MaintenanceBoundedExecutionTests(unittest.IsolatedAsyncioTestCase):
-    def _namespace(self, current_count, executed):
+    def _namespace(self, current_count, executed, db_type="POSTGRES"):
         class FakeDB:
             async def fetchall(self, sql, params=()):
                 return [{"table_name": "posts", "total_bytes": 20 * 1024 * 1024}]
@@ -378,6 +378,37 @@ class MaintenanceBoundedExecutionTests(unittest.IsolatedAsyncioTestCase):
             result["skipped"],
         )
         self.assertEqual(executed, ['VACUUM ANALYZE "posts"'])
+
+    async def test_mysql_and_sqlite_deletes_are_bounded(self):
+        for db_type, expected_fragment in (
+            ("MYSQL", "DELETE FROM posts WHERE created_at < cutoff LIMIT 5"),
+            ("SQLITE", "DELETE FROM posts WHERE rowid IN"),
+        ):
+            with self.subTest(db_type=db_type):
+                executed = []
+                namespace = self._namespace(
+                    current_count=5, executed=executed, db_type=db_type
+                )
+                run = _load_function(
+                    "db_diagnostics.py", "run_maintenance", namespace
+                )
+
+                await run(
+                    allowed_tables=["posts"],
+                    expected_counts={"posts": 5},
+                    allowed_vacuum_tables=["posts"],
+                )
+
+                delete_sql = next(
+                    sql for sql in executed if "DELETE FROM" in sql
+                )
+                self.assertIn(expected_fragment, delete_sql)
+                if db_type == "SQLITE":
+                    self.assertIn("LIMIT 5", delete_sql)
+                    self.assertIn("VACUUM", executed)
+                else:
+                    self.assertIn("ANALYZE TABLE `posts`", executed)
+                    self.assertIn("OPTIMIZE TABLE `posts`", executed)
 
     async def test_postgres_delete_is_atomically_bounded_to_confirmed_count(self):
         executed = []
