@@ -3864,7 +3864,8 @@ class BackgroundTasks:
                 logger.info(
                     "⏭️ تخطي القناة %s لانتهاء الاشتراك", ch.get('id'))
                 return False
-            raw_result = await DB.get_next_post(ch['id'])
+            raw_result = await DB.get_next_post(
+                ch['id'], require_due_schedule=True)
             post, recycled = BackgroundTasks._unwrap_get_next_post(raw_result)
             if not post:
                 return False
