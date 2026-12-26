@@ -8,7 +8,7 @@ import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -154,7 +154,7 @@ class GroupSecurityTextStateTests(unittest.IsolatedAsyncioTestCase):
         context = SimpleNamespace(
             bot=object(), user_data={"security_chat_id": -100201}
         )
-        with unittest.mock.patch.dict(
+        with patch.dict(
             sys.modules, {"callback_security": fake_module}
         ):
             result = await helper(
