@@ -3972,10 +3972,16 @@ class CommandHandlers:
             )
 
         try:
-            from db_diagnostics import diagnose_db_split, diagnose_db
+            import db_diagnostics as _db_diagnostics
+            diagnose_db_split = getattr(
+                _db_diagnostics, "diagnose_db_split", None
+            )
+            diagnose_db = getattr(_db_diagnostics, "diagnose_db", None)
             from diagnostic_runner import (
                 DiagnosticBusyError, run_bounded_diagnostic,
             )
+            if not callable(diagnose_db):
+                raise ImportError("diagnose_db is unavailable")
         except ImportError:
             await _safe_send_message(
                 context.bot, target_chat,
@@ -3985,15 +3991,16 @@ class CommandHandlers:
             return
 
         async def _run_split_or_fallback():
-            try:
-                parts = await diagnose_db_split()
-                return ("split", parts)
-            except Exception as split_error:
-                logger.error(
-                    "db_diag split failed; using legacy report: %s",
-                    split_error, exc_info=True,
-                )
-                return ("legacy", await diagnose_db())
+            if callable(diagnose_db_split):
+                try:
+                    parts = await diagnose_db_split()
+                    return ("split", parts)
+                except Exception as split_error:
+                    logger.error(
+                        "db_diag split failed; using legacy report: %s",
+                        split_error, exc_info=True,
+                    )
+            return ("legacy", await diagnose_db())
 
         try:
             report_kind, report = await run_bounded_diagnostic(
