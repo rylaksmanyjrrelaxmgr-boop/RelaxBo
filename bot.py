@@ -1464,6 +1464,19 @@ async def _shutdown_detector_tasks(timeout: float = 3.0) -> bool:
     return True
 
 
+async def _shutdown_db_pool_if_dependencies_stopped(
+    dependencies_stopped: bool, timeout: float = 5.0
+) -> bool:
+    """Close the DB pool only after every DB-dependent task has drained."""
+    if not dependencies_stopped:
+        logger.error(
+            "Skipping DB pool close: one or more dependent tasks "
+            "were not confirmed stopped"
+        )
+        return False
+    return await _shutdown_db_pool(timeout=timeout)
+
+
 async def _shutdown_db_pool(timeout: float = 5.0) -> bool:
     global _db_pool_shutdown_task
     if _db_pool_shutdown_task is not None:
@@ -4034,17 +4047,13 @@ async def main():
                 "tasks may still be active"
             )
 
-        if _shutdown_dependencies_stopped:
-            try:
-                if not await _shutdown_db_pool(timeout=5.0):
-                    logger.error("DB pool close did not complete")
-            except Exception:
-                logger.exception("DB pool close failed")
-        else:
-            logger.error(
-                "Skipping DB pool close: one or more dependent tasks "
-                "were not confirmed stopped"
-            )
+        try:
+            if not await _shutdown_db_pool_if_dependencies_stopped(
+                _shutdown_dependencies_stopped, timeout=5.0
+            ) and _shutdown_dependencies_stopped:
+                logger.error("DB pool close did not complete")
+        except Exception:
+            logger.exception("DB pool close failed")
 
         if _early_runner is not None:
             try:
