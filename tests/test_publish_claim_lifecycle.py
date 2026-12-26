@@ -349,5 +349,39 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
                                callback.index("async def _show_admin_channels")])
 
 
+    async def test_claim_release_uses_same_parent_channel_lock_as_claim(self):
+        release = _method(
+            "database_channels_posts.py",
+            "ChannelsPostsMixin",
+            "release_post_publish_claim",
+        )
+        db = type("DB", (), {})()
+
+        @asynccontextmanager
+        async def transaction():
+            yield object()
+
+        db.transaction = transaction
+        db._fetchval_with_conn = AsyncMock(side_effect=[22, 1])
+        db._execute_with_conn = AsyncMock(return_value=1)
+        db._invalidate_post_cache = AsyncMock()
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            result = await release(db, 91, 22)
+
+        self.assertIs(result, True)
+        lock_sql = db._fetchval_with_conn.await_args_list[0].args[1]
+        claim_sql = db._fetchval_with_conn.await_args_list[1].args[1]
+        update_sql = db._execute_with_conn.await_args.args[1]
+        self.assertIn("FOR UPDATE", lock_sql)
+        self.assertIn("published = 2", claim_sql)
+        self.assertIn("id = ? AND channel_db_id = ? AND published = 2",
+                      update_sql)
+        self.assertEqual(db._execute_with_conn.await_args.args[2:],
+                         (91, 22))
+        db._invalidate_post_cache.assert_awaited_once_with(91)
+
+
+
 if __name__ == "__main__":
     unittest.main()
