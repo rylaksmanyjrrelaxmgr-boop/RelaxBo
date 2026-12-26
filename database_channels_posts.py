@@ -1920,7 +1920,7 @@ class ChannelsPostsMixin:
 
         result = await self.execute(
             "DELETE FROM posts "
-            "WHERE id = ? AND channel_db_id = ? AND published <> 2",
+            "WHERE id = ? AND channel_db_id = ? AND COALESCE(published, 0) <> 2",
             (post_id, channel_db_id),
         ) > 0
 
