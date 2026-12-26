@@ -587,7 +587,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
 
             async def _fetchval_with_conn(self, connection, query, *params, default=None):
                 self.fetches.append((query, params))
-                return 22
+                return 0 if "COUNT(*)" in query else 22
 
             async def _execute_with_conn(self, connection, query, *params):
                 self.updates.append((query, params))
