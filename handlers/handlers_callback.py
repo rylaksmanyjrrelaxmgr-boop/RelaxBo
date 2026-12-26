@@ -4955,7 +4955,7 @@ class CallbackHandlers:
                 if post_id <= 0 or channel_db_id <= 0:
                     continue
                 name = _html.escape(_safe_display_name(
-                    row.get("channel_name"), "قناة", 35))
+                    row.get("channel_name"), "قناة", 35, escape=False))
                 snippet = _html.escape(_safe_str(
                     row.get("text"), "منشور بلا نص")[:90])
                 lines.append(
@@ -5012,7 +5012,7 @@ class CallbackHandlers:
             return True
 
         channel_name = _html.escape(_safe_display_name(
-            row_d.get("channel_name"), "قناة", 50))
+            row_d.get("channel_name"), "قناة", 50, escape=False))
         snippet = _html.escape(_safe_str(
             row_d.get("text"), "منشور بلا نص")[:500])
         details = (
