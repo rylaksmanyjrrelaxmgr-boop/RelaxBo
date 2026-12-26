@@ -1782,7 +1782,7 @@ class ChannelsPostsMixin:
         # The next-post cache is process-local and can be stale when
         # another worker/instance publishes or removes the same row.
         # Always validate eligibility against the database before returning.
-        from database import CACHE_AVAILABLE, posts_cache
+        from database import CACHE_AVAILABLE, posts_cache, TimeUtils
 
         async with await self._get_channel_lock(channel_db_id):
             post_row = await self.fetchone(
@@ -1816,6 +1816,22 @@ class ChannelsPostsMixin:
                 logger.info(
                     "AUTO-RECYCLE-DEFERRED channel=%s active_publish_claims=%s",
                     channel_db_id, active_claims,
+                )
+                return None, False
+
+            # The scheduler may hold a cached due-channel list while a
+            # manual publish advances this channel's schedule. Never recycle
+            # just-published rows from that stale list before the next due time.
+            schedule_due = await self.fetchval(
+                "SELECT 1 FROM schedule WHERE channel_db_id = ? "
+                "AND next_publish_date IS NOT NULL "
+                "AND next_publish_date <= ?",
+                (channel_db_id, TimeUtils.utc_now()), default=0,
+            )
+            if not schedule_due:
+                logger.info(
+                    "AUTO-RECYCLE-DEFERRED channel=%s; next schedule is not due",
+                    channel_db_id,
                 )
                 return None, False
 
