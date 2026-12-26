@@ -24,11 +24,11 @@ class PublishedPostMetricsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("published_at", db.queries[0])
         self.assertNotIn("created_at", db.queries[0])
 
-    async def test_missing_published_at_prefers_sent_at_before_created_at(self):
+    async def test_missing_published_at_prefers_created_at_before_sent_at(self):
         db = _FakeDB("postgres", [
             RuntimeError("column published_at does not exist"),
-            {"n": 5},
             {"n": 8},
+            {"n": 5},
         ])
         self.assertEqual(await read_posts_count_from_db(db), 5)
         self.assertEqual(len(db.queries), 2)
@@ -38,7 +38,7 @@ class PublishedPostMetricsTests(unittest.IsolatedAsyncioTestCase):
     async def test_created_at_is_last_compatibility_fallback(self):
         db = _FakeDB("postgres", [
             RuntimeError("column published_at does not exist"),
-            RuntimeError("column sent_at does not exist"),
+            RuntimeError("column created_at does not exist"),
             {"n": 8},
         ])
         self.assertEqual(await read_posts_count_from_db(db), 8)
