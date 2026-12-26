@@ -329,6 +329,61 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
                 else:
                     db.update_next_publish.assert_awaited_once_with(22)
 
+    async def test_manual_followup_failure_keeps_claim_and_is_not_success(self):
+        code = _extract_method(
+            "handlers/handlers_callback.py",
+            "CallbackHandlers", "_publish_single"
+        )
+        circuit = SimpleNamespace(
+            is_open=lambda: False,
+            record_success=unittest.mock.Mock(),
+            record_failure=unittest.mock.Mock(),
+            release_half_open=unittest.mock.Mock(),
+        )
+        db = SimpleNamespace(
+            claim_post_for_publish=AsyncMock(return_value=True),
+            release_post_publish_claim=AsyncMock(return_value=True),
+            mark_post_published=AsyncMock(return_value=True),
+            update_last_publish=AsyncMock(return_value=True),
+            update_next_publish=AsyncMock(return_value=True),
+            increment_post_fail=AsyncMock(),
+        )
+        bot = SimpleNamespace(
+            send_photo=AsyncMock(return_value=object()),
+            send_message=AsyncMock(
+                side_effect=RuntimeError("follow-up delivery failed")),
+        )
+        namespace = {
+            "CallbackHandlers": SimpleNamespace(
+                _unwrap_get_next_post=lambda value: value
+            ),
+            "DB": db,
+            "_get_publish_circuit": lambda channel_id: circuit,
+            "_metrics_inc": unittest.mock.Mock(),
+            "MAX_CAPTION_LENGTH": 1024,
+            "MAX_MESSAGE_LENGTH": 4096,
+            "RetryAfter": type("RetryAfter", (Exception,), {}),
+            "Forbidden": type("Forbidden", (Exception,), {}),
+            "timedelta": timedelta,
+            "asyncio": asyncio,
+            "logger": logging.getLogger(__name__),
+            "_row_to_dict": lambda value: value,
+        }
+        exec(code, namespace)
+        result = await namespace["_publish_single"](
+            None, bot, 22, -10022,
+            {"id": 910, "text": "x" * 1100, "media_type": "photo",
+             "media_file_id": "file-id"},
+        )
+
+        self.assertEqual(result, "db_pending")
+        db.claim_post_for_publish.assert_awaited_once_with(910, 22)
+        db.mark_post_published.assert_not_awaited()
+        db.release_post_publish_claim.assert_not_awaited()
+        db.increment_post_fail.assert_not_awaited()
+        circuit.record_success.assert_not_called()
+        circuit.release_half_open.assert_called_once()
+
     async def test_manual_publish_without_post_id_is_rejected_before_send(self):
         code = _extract_method(
             "handlers/handlers_callback.py",
