@@ -561,6 +561,86 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(pending)
         self.assertIn(task, done)
 
+    async def test_main_application_handlers_finish_before_group_log_drain(self):
+        ns = _extract_functions(
+            "bot.py", {"_shutdown_main_application_and_group_log"},
+            {"asyncio": asyncio, "logger": logging.getLogger(__name__)},
+        )
+        app_stop_started = asyncio.Event()
+        release_handler = asyncio.Event()
+        order = []
+
+        class Updater:
+            running = False
+
+        class FakeApplication:
+            running = True
+            updater = Updater()
+
+            async def stop(self):
+                order.append("application.stop.started")
+                app_stop_started.set()
+                await release_handler.wait()
+                self.running = False
+                order.append("application.stop.finished")
+
+            async def shutdown(self):
+                order.append("application.shutdown")
+
+        async def shutdown_group_log():
+            order.append("group_log.shutdown")
+            return True
+
+        app = FakeApplication()
+        shutdown = asyncio.create_task(
+            ns["_shutdown_main_application_and_group_log"](
+                app, shutdown_group_log
+            )
+        )
+        await app_stop_started.wait()
+        self.assertNotIn("group_log.shutdown", order)
+
+        release_handler.set()
+        self.assertTrue(await shutdown)
+        self.assertLess(
+            order.index("application.stop.finished"),
+            order.index("group_log.shutdown"),
+        )
+        self.assertLess(
+            order.index("group_log.shutdown"),
+            order.index("application.shutdown"),
+        )
+
+    async def test_group_log_is_not_drained_if_application_stop_fails(self):
+        ns = _extract_functions(
+            "bot.py", {"_shutdown_main_application_and_group_log"},
+            {"asyncio": asyncio, "logger": logging.getLogger(__name__)},
+        )
+        group_log_calls = []
+
+        class Updater:
+            running = False
+
+        class FakeApplication:
+            running = True
+            updater = Updater()
+
+            async def stop(self):
+                raise RuntimeError("handler drain failed")
+
+            async def shutdown(self):
+                raise AssertionError("shutdown must not run")
+
+        async def shutdown_group_log():
+            group_log_calls.append(True)
+            return True
+
+        with self.assertRaisesRegex(RuntimeError, "handler drain failed"):
+            await ns["_shutdown_main_application_and_group_log"](
+                FakeApplication(), shutdown_group_log
+            )
+        self.assertEqual(group_log_calls, [])
+
     def test_main_shutdown_requires_all_dependency_results_before_db_close(self):
         tree = ast.parse((ROOT / "bot.py").read_text(encoding="utf-8"))
         main = next(
