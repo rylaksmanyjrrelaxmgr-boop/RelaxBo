@@ -3,6 +3,7 @@ import asyncio
 import json
 import unittest
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 import webhook_inbox
 from test_webhook_inbox_storage import _SQLiteDatabase
@@ -42,6 +43,139 @@ class WebhookInboxWorkerTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(claim["update_id"], update_id)
         return claim
+
+    async def test_stop_retains_worker_reference_until_task_finishes(self):
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def slow_shutdown():
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                while not release.is_set():
+                    try:
+                        await release.wait()
+                    except asyncio.CancelledError:
+                        continue
+                raise
+
+        worker = webhook_inbox.WebhookInboxWorker(
+            _PTBLikeApplication(), self.db, "sqlite"
+        )
+        task = asyncio.create_task(slow_shutdown())
+        worker._task = task
+        await started.wait()
+
+        stopped = await worker.stop(timeout=0.02)
+        self.assertFalse(stopped)
+        self.assertIs(worker._task, task)
+        self.assertFalse(task.done())
+
+        release.set()
+        done, pending = await asyncio.wait({task}, timeout=1.0)
+        self.assertFalse(pending)
+        self.assertIn(task, done)
+
+        stopped = await worker.stop(timeout=1.0)
+        self.assertTrue(stopped)
+        self.assertIsNone(worker._task)
+
+    async def test_start_refuses_while_prior_processing_task_is_active(self):
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def slow_processing():
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                while not release.is_set():
+                    try:
+                        await release.wait()
+                    except asyncio.CancelledError:
+                        continue
+                raise
+
+        worker = webhook_inbox.WebhookInboxWorker(
+            _PTBLikeApplication(), self.db, "sqlite"
+        )
+        task = asyncio.create_task(slow_processing())
+        worker._track_inflight(task)
+        await started.wait()
+
+        stopped = await worker.stop(timeout=0.02)
+        self.assertFalse(stopped)
+        with self.assertRaisesRegex(
+            RuntimeError, "previous update tasks remain active"
+        ):
+            await worker.start()
+
+        release.set()
+        done, pending = await asyncio.wait({task}, timeout=1.0)
+        self.assertFalse(pending)
+        self.assertIn(task, done)
+        self.assertTrue(await worker.stop(timeout=1.0))
+
+    async def test_global_start_refuses_duplicate_worker_after_stop_timeout(self):
+        old_worker = SimpleNamespace(stop=AsyncMock(return_value=False))
+        previous = webhook_inbox._WEBHOOK_INBOX_WORKER
+        webhook_inbox._WEBHOOK_INBOX_WORKER = old_worker
+        try:
+            with patch.object(
+                webhook_inbox, "WebhookInboxWorker"
+            ) as worker_factory:
+                with self.assertRaisesRegex(
+                    RuntimeError, "refusing duplicate start"
+                ):
+                    await webhook_inbox.start_webhook_inbox_worker(
+                        _PTBLikeApplication(), self.db, "sqlite"
+                    )
+                worker_factory.assert_not_called()
+            self.assertIs(webhook_inbox._WEBHOOK_INBOX_WORKER, old_worker)
+        finally:
+            webhook_inbox._WEBHOOK_INBOX_WORKER = previous
+
+    async def test_global_stop_keeps_worker_registered_after_timeout(self):
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def slow_shutdown():
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                while not release.is_set():
+                    try:
+                        await release.wait()
+                    except asyncio.CancelledError:
+                        continue
+                raise
+
+        worker = webhook_inbox.WebhookInboxWorker(
+            _PTBLikeApplication(), self.db, "sqlite"
+        )
+        task = asyncio.create_task(slow_shutdown())
+        worker._task = task
+        await started.wait()
+        previous = webhook_inbox._WEBHOOK_INBOX_WORKER
+        webhook_inbox._WEBHOOK_INBOX_WORKER = worker
+        try:
+            stopped = await webhook_inbox.stop_webhook_inbox_worker(timeout=0.02)
+            self.assertFalse(stopped)
+            self.assertIs(webhook_inbox._WEBHOOK_INBOX_WORKER, worker)
+
+            release.set()
+            done, pending = await asyncio.wait({task}, timeout=1.0)
+            self.assertFalse(pending)
+            self.assertIn(task, done)
+
+            stopped = await webhook_inbox.stop_webhook_inbox_worker(timeout=1.0)
+            self.assertTrue(stopped)
+            self.assertIsNone(webhook_inbox._WEBHOOK_INBOX_WORKER)
+        finally:
+            release.set()
+            webhook_inbox._WEBHOOK_INBOX_WORKER = previous
 
     async def test_ptb_error_handler_failure_is_retried_not_completed(self):
         claim = await self._claim(7001)
