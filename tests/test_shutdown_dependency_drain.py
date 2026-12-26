@@ -464,6 +464,64 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(stopped)
         self.assertFalse(group_log.stop_called)
 
+    async def test_uninitialized_managed_application_skips_ptb_shutdown(self):
+        ns = self._managed_namespace()
+        ns.update({"_safe_cleanup": None})
+        _extract_functions(
+            "managed_bots_runner.py", {"_safe_cleanup"}, ns
+        )
+
+        class Updater:
+            running = False
+
+        class App:
+            running = False
+            _initialized = False
+
+            def __init__(self):
+                self.updater = Updater()
+                self.shutdown_calls = 0
+
+            async def shutdown(self):
+                self.shutdown_calls += 1
+                raise RuntimeError("This Application was not initialized")
+
+        app = App()
+        self.assertTrue(await ns["_safe_cleanup"](app))
+        self.assertEqual(app.shutdown_calls, 0)
+
+        ns["RUNNING"][94] = app
+        self.assertTrue(await ns["stop_one"](94, timeout=1.0))
+        self.assertNotIn(94, ns["RUNNING"])
+        self.assertEqual(app.shutdown_calls, 0)
+
+    async def test_db_pool_close_gate_is_behavioral(self):
+        calls = []
+
+        async def close_pool(timeout=5.0):
+            calls.append(timeout)
+            return True
+
+        ns = _extract_functions(
+            "bot.py", {"_shutdown_db_pool_if_dependencies_stopped"},
+            {"logger": logging.getLogger(__name__),
+             "_shutdown_db_pool": close_pool},
+        )
+
+        self.assertFalse(
+            await ns["_shutdown_db_pool_if_dependencies_stopped"](
+                False, timeout=0.25
+            )
+        )
+        self.assertEqual(calls, [])
+
+        self.assertTrue(
+            await ns["_shutdown_db_pool_if_dependencies_stopped"](
+                True, timeout=0.5
+            )
+        )
+        self.assertEqual(calls, [0.5])
+
     def test_managed_bot_controls_abort_when_stop_is_not_confirmed(self):
         source = (ROOT / "handlers/handlers_managed_bots.py").read_text(encoding="utf-8")
         self.assertIn("if not await stop_one(bid):", source)
