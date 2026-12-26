@@ -1639,21 +1639,42 @@ async def _dispatch_log(
     task.add_done_callback(_cleanup)
 
 
-async def shutdown_log_dispatcher(timeout: float = 5.0):
+async def _drain_tracked_tasks(
+    tracked_tasks: set, timeout: float, label: str
+) -> bool:
+    """Cancel tracked work and retain references until every task is done."""
+    tasks = set(tracked_tasks)
+    if not tasks:
+        return True
+    for task in tasks:
+        if not task.done():
+            task.cancel()
+    done, pending = await asyncio.wait(
+        tasks, timeout=max(0.1, float(timeout))
+    )
+    tracked_tasks.difference_update(done)
+    for task in done:
+        try:
+            error = task.exception()
+        except asyncio.CancelledError:
+            error = None
+        if error is not None:
+            logger.warning("%s task ended with error: %s", label, error)
+    if pending:
+        logger.error(
+            "%s shutdown incomplete: %d task(s) remain active; "
+            "references retained",
+            label, len(pending),
+        )
+        return False
+    return not tracked_tasks
+
+
+async def shutdown_log_dispatcher(timeout: float = 5.0) -> bool:
     _mark_shutdown_started()
-    if not _running_log_tasks:
-        return
-    tasks = list(_running_log_tasks)
-    for t in tasks:
-        if not t.done():
-            t.cancel()
-    try:
-        await asyncio.wait_for(
-            asyncio.gather(*tasks, return_exceptions=True),
-            timeout=timeout)
-    except Exception:
-        pass
-    _running_log_tasks.clear()
+    return await _drain_tracked_tasks(
+        _running_log_tasks, timeout, "log dispatcher"
+    )
 
 
 _running_bg_tasks: set = set()
@@ -1684,21 +1705,11 @@ def _spawn_tracked_task(coro, *, label: str = "bg-task"):
     return task
 
 
-async def shutdown_bg_tasks(timeout: float = 3.0):
+async def shutdown_bg_tasks(timeout: float = 3.0) -> bool:
     _mark_shutdown_started()
-    if not _running_bg_tasks:
-        return
-    tasks = list(_running_bg_tasks)
-    for t in tasks:
-        if not t.done():
-            t.cancel()
-    try:
-        await asyncio.wait_for(
-            asyncio.gather(*tasks, return_exceptions=True),
-            timeout=timeout)
-    except Exception:
-        pass
-    _running_bg_tasks.clear()
+    return await _drain_tracked_tasks(
+        _running_bg_tasks, timeout, "message background"
+    )
 
 
 _running_delete_tasks: set = set()
@@ -1743,21 +1754,11 @@ def _spawn_delete_after_delay(bot, chat_id, message_id, delay=10, context=None):
     task.add_done_callback(_cleanup)
 
 
-async def shutdown_delete_tasks(timeout: float = 3.0):
+async def shutdown_delete_tasks(timeout: float = 3.0) -> bool:
     _mark_shutdown_started()
-    if not _running_delete_tasks:
-        return
-    tasks = list(_running_delete_tasks)
-    for t in tasks:
-        if not t.done():
-            t.cancel()
-    try:
-        await asyncio.wait_for(
-            asyncio.gather(*tasks, return_exceptions=True),
-            timeout=timeout)
-    except Exception:
-        pass
-    _running_delete_tasks.clear()
+    return await _drain_tracked_tasks(
+        _running_delete_tasks, timeout, "delayed delete"
+    )
 
 
 def register_shutdown_handlers(application):
