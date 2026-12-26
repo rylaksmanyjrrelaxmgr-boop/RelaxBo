@@ -69,6 +69,26 @@ class _RecycleDB:
 
 
 class PublishRecycleRegressionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_automatic_selection_rechecks_schedule_before_pending_post(self):
+        class _StaleDueListDB(_RecycleDB):
+            async def fetchval(self, query, params, default=0):
+                self.fetchvals.append(query)
+                if "FROM schedule" in query:
+                    return 0
+                return 1
+
+        db = _StaleDueListDB()
+        get_next_post = _load_get_next_post()
+
+        with patch.object(database, "CACHE_AVAILABLE", False):
+            result = await get_next_post(
+                db, 44, require_due_schedule=True)
+
+        self.assertEqual(result, (None, False))
+        self.assertEqual(db.selects, [])
+        self.assertEqual(db.updates, [])
+        self.assertIn("next_publish_date <= ?", db.fetchvals[0])
+
     async def test_recycle_does_not_reselect_posts_at_failure_limit(self):
         db = _RecycleDB()
         get_next_post = _load_get_next_post()
