@@ -77,6 +77,7 @@ class PublishClaimAdminReconciliationTests(unittest.IsolatedAsyncioTestCase):
         self.query = SimpleNamespace(data="", message=None)
         self.context = SimpleNamespace(bot=object())
         self.db = self.ns["DB"]
+        self.db.fetchval = AsyncMock(return_value=0)
 
     async def invoke(self, data, user_id=7):
         self.query.data = data
@@ -168,7 +169,28 @@ class PublishClaimAdminReconciliationTests(unittest.IsolatedAsyncioTestCase):
         sql = self.db.fetchall.await_args.args[0]
         self.assertIn("p.published = 2", sql)
         self.assertIn("JOIN user_channels", sql)
-        self.assertIn("LIMIT 15", sql)
+        self.assertIn("LIMIT ? OFFSET ?", sql)
+        self.assertEqual(self.db.fetchall.await_args.args[1], (15, 0))
+
+    async def test_claim_list_paginates_beyond_first_fifteen(self):
+        self.db.fetchval = AsyncMock(return_value=31)
+        self.db.fetchall = AsyncMock(return_value=[{
+            "post_id": 16, "channel_db_id": 22, "text": "sample",
+            "channel_name": "Channel", "channel_id": -10022,
+        }])
+
+        handled = await self.invoke("admin_publish_claims:15")
+
+        self.assertTrue(handled)
+        self.assertEqual(self.db.fetchall.await_args.args[1], (15, 15))
+        markup = self.ns["safe_edit"].await_args.kwargs["reply_markup"]
+        callbacks = [
+            button.callback_data
+            for row in markup.inline_keyboard
+            for button in row
+        ]
+        self.assertIn("admin_publish_claims:0", callbacks)
+        self.assertIn("admin_publish_claims:30", callbacks)
 
 
 if __name__ == "__main__":
