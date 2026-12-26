@@ -3972,66 +3972,84 @@ class CommandHandlers:
             )
 
         try:
-            from db_diagnostics import diagnose_db_split
-            _has_split = True
-        except (ImportError, AttributeError):
-            diagnose_db_split = None
-            _has_split = False
-
-        if _has_split:
-            try:
-                parts = await diagnose_db_split()
-                if not parts:
-                    await _safe_send_message(
-                        context.bot, target_chat,
-                        "⚠️ التقرير فارغ.",
-                    )
-                    return
-
-                merged = "\n\n".join(parts)
-                sent = await _send_long_report(
-                    context, target_chat, merged,
-                    parse_mode='HTML',
-                    limit=TELEGRAM_MESSAGE_LIMIT,
-                    split_delay=DB_DIAG_SPLIT_DELAY,
-                )
-                if sent == 0:
-                    await _safe_send_message(
-                        context.bot, target_chat,
-                        "⚠️ فشل إرسال التقرير.",
-                    )
-                logger.info(f"✅ db_diag split: أُرسِلت {sent} جزء")
-                return
-            except Exception as e:
-                logger.error(
-                    f"db_diag split فشل، fallback: {e}",
-                    exc_info=True,
-                )
-
-        try:
-            from db_diagnostics import diagnose_db
+            import db_diagnostics as _db_diagnostics
+            diagnose_db_split = getattr(
+                _db_diagnostics, "diagnose_db_split", None
+            )
+            diagnose_db = getattr(_db_diagnostics, "diagnose_db", None)
+            from diagnostic_runner import (
+                DiagnosticBusyError, run_bounded_diagnostic,
+            )
+            if not callable(diagnose_db):
+                raise ImportError("diagnose_db is unavailable")
         except ImportError:
             await _safe_send_message(
                 context.bot, target_chat,
-                "❌ ملف <code>db_diagnostics.py</code> غير موجود في المشروع",
+                "❌ ملف التشخيص أو مشغّل التشخيص غير متاح.",
                 parse_mode='HTML',
             )
             return
 
+        async def _run_split_or_fallback():
+            if callable(diagnose_db_split):
+                try:
+                    parts = await diagnose_db_split()
+                    return ("split", parts)
+                except Exception as split_error:
+                    logger.error(
+                        "db_diag split failed; using legacy report: %s",
+                        split_error, exc_info=True,
+                    )
+            return ("legacy", await diagnose_db())
+
         try:
-            result = await diagnose_db()
-        except Exception as e:
-            logger.error(f"db_diag: {e}", exc_info=True)
+            report_kind, report = await run_bounded_diagnostic(
+                "db-diag", _run_split_or_fallback, timeout=25.0,
+            )
+        except (DiagnosticBusyError, asyncio.TimeoutError) as exc:
+            logger.warning("db_diag rejected or timed out: %s", exc)
             await _safe_send_message(
                 context.bot, target_chat,
-                f"❌ فشل التشخيص: <code>{escape(str(e)[:200])}</code>",
+                "⏳ يوجد فحص قاعدة بيانات آخر قيد التنفيذ، أو تجاوز الفحص المهلة. "
+                "لم يبدأ فحص متزامن جديد؛ حاول لاحقاً.",
+            )
+            return
+        except Exception as exc:
+            logger.error("db_diag: %s", exc, exc_info=True)
+            await _safe_send_message(
+                context.bot, target_chat,
+                f"❌ فشل التشخيص: <code>{escape(str(exc)[:200])}</code>",
                 parse_mode='HTML',
             )
             return
+
+        if report_kind == "split":
+            if not report:
+                await _safe_send_message(
+                    context.bot, target_chat,
+                    "⚠️ التقرير فارغ.",
+                )
+                return
+
+            merged = "\n\n".join(report)
+            sent = await _send_long_report(
+                context, target_chat, merged,
+                parse_mode='HTML',
+                limit=TELEGRAM_MESSAGE_LIMIT,
+                split_delay=DB_DIAG_SPLIT_DELAY,
+            )
+            if sent == 0:
+                await _safe_send_message(
+                    context.bot, target_chat,
+                    "⚠️ فشل إرسال التقرير.",
+                )
+            logger.info("✅ db_diag split: أُرسِلت %s أجزاء", sent)
+            return
+
 
         try:
             sent = await _send_long_report(
-                context, target_chat, result,
+                context, target_chat, report,
                 parse_mode='HTML',
                 limit=TELEGRAM_MESSAGE_LIMIT,
                 split_delay=DB_DIAG_SPLIT_DELAY,

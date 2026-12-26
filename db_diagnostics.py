@@ -38,6 +38,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 from typing import Dict, List, Any, Optional, Tuple
 
+from diagnostic_runner import run_diagnostic_thread
+
 # v5.7.32 SQL_INJECTION_FIX: column/table name validation
 import re as _re_sql_fix
 _COL_SQL_FIX_RE = _re_sql_fix.compile(r'^[a-zA-Z_][a-zA-Z0-9_]*$')
@@ -1629,7 +1631,7 @@ async def _probe_db_latency(*, force: bool = False, socket_timeout: float = 5.0)
             def _connect():
                 s = socket.create_connection((host, port), timeout=socket_timeout)
                 s.close()
-            await asyncio.wait_for(asyncio.to_thread(_connect), timeout=socket_timeout + 1.0)
+            await run_diagnostic_thread(_connect, timeout=socket_timeout + 1.0, name="db-latency-tcp")
             tcp_ms = (time.monotonic() - t0) * 1000
             result["tcp_connect_ms"] = round(tcp_ms, 2)
         except asyncio.TimeoutError:
@@ -2064,8 +2066,7 @@ async def _probe_network_to(host: str, port: int, *, with_tls: bool = False,
         return result
     try:
         t0 = time.perf_counter()
-        ip = await asyncio.wait_for(asyncio.to_thread(socket.gethostbyname, host),
-                                     timeout=timeout)
+        ip = await run_diagnostic_thread(socket.gethostbyname, host, timeout=timeout, name="db-diagnostic-dns")
         result["dns_ms"] = round((time.perf_counter() - t0) * 1000, 2)
         result["resolved_ip"] = ip
     except Exception as e:
@@ -2079,8 +2080,7 @@ async def _probe_network_to(host: str, port: int, *, with_tls: bool = False,
         return s, ms
     raw_sock = None
     try:
-        raw_sock, tcp_ms = await asyncio.wait_for(asyncio.to_thread(_do_tcp),
-                                                   timeout=timeout + 1.0)
+        raw_sock, tcp_ms = await run_diagnostic_thread(_do_tcp, timeout=timeout + 1.0, name="db-diagnostic-tcp")
         result["tcp_ms"] = round(tcp_ms, 2)
     except Exception as e:
         result["tcp_ms"] = -1.0
@@ -2191,7 +2191,7 @@ async def _probe_filesystem() -> Dict[str, Any]:
                     _ = test_file.read_bytes()
                     read_ms = (time.perf_counter() - t0) * 1000
                     return write_ms, fsync_ms, read_ms
-                write_ms, fsync_ms, read_ms = await asyncio.to_thread(_write_sync_read)
+                write_ms, fsync_ms, read_ms = await run_diagnostic_thread(_write_sync_read, name="db-diagnostic-disk-io")
                 result["write_1mb_ms"] = round(write_ms, 2)
                 result["fsync_ms"] = round(fsync_ms, 2)
                 result["read_1mb_ms"] = round(read_ms, 2)
@@ -3165,14 +3165,55 @@ async def preview_maintenance() -> Dict[str, Any]:
     result: Dict[str, Any] = {
         'plan': [], 'total_deletions': 0, 'has_errors': False,
         'vacuum_tables': [], 'db_type': _get_db_type(),
+        'vacuum_scope': (
+            "database" if str(_get_db_type()).upper() == "SQLITE" else "tables"
+        ),
+        'size_error': None,
         'protected_tables': [k for k, v in _CLEANUP_POLICY.items()
                               if v.get("protected")],
     }
     if db is None:
         return result
     deletable = [k for k, v in _CLEANUP_POLICY.items() if not v.get("protected")]
+    db_type = _get_db_type()
     if not _is_postgres():
-        result['vacuum_tables'] = await _get_all_table_names()
+        total = 0
+        has_errors = False
+        for tbl in deletable:
+            policy = _CLEANUP_POLICY[tbl]
+            col = policy["date_column"]
+            days = policy["retention"]
+            entry = {
+                "name": tbl, "column": col, "days": days,
+                "max_mb": policy["max_mb"], "threshold_str": f">{days}d",
+                "size_display": "غير متاح لهذا المحرك",
+                "over_limit": False, "count": 0, "error": None,
+            }
+            try:
+                where_sql = _build_cleanup_where(
+                    db_type, col, days, policy.get("extra_where")
+                )
+                row = await db.fetchone(
+                    "SELECT COUNT(*) AS cnt FROM {} WHERE {}".format(
+                        _validate_col(tbl), where_sql
+                    )
+                )
+                count = int((row or {}).get("cnt") or 0)
+                entry["count"] = count
+                entry["over_limit"] = count > 0
+                if count:
+                    total += count
+                else:
+                    entry["skip_reason"] = "no_expired_rows"
+            except Exception as exc:
+                logger.warning("preview_maintenance(%s): %s", tbl, exc)
+                entry["count"] = -1
+                entry["error"] = str(exc)[:100]
+                has_errors = True
+            result["plan"].append(entry)
+        result["total_deletions"] = total
+        result["has_errors"] = has_errors
+        result["vacuum_tables"] = await _get_all_table_names()
         return result
     sizes_map: Dict[str, int] = {}
     try:
@@ -3181,9 +3222,10 @@ async def preview_maintenance() -> Dict[str, Any]:
             if isinstance(r, dict) and r.get("table_name"):
                 sizes_map[r["table_name"]] = int(r.get("total_bytes") or 0)
     except Exception as e:
-        logger.debug(f"preview_maintenance sizes: {e}")
+        result["size_error"] = str(e)[:100]
+        logger.warning("preview_maintenance sizes query failed: %s", e)
     total = 0
-    has_errors = False
+    has_errors = bool(result.get("size_error"))
     db_type = _get_db_type()
     for tbl in deletable:
         policy = _CLEANUP_POLICY[tbl]
@@ -3221,7 +3263,12 @@ async def preview_maintenance() -> Dict[str, Any]:
     return result
 
 
-async def run_maintenance() -> Dict[str, Any]:
+async def run_maintenance(
+    allowed_tables: Optional[List[str]] = None,
+    expected_counts: Optional[Dict[str, int]] = None,
+    allowed_vacuum_tables: Optional[List[str]] = None,
+    allow_sqlite_database_vacuum: bool = False,
+) -> Dict[str, Any]:
     db = _get_db()
     start = time.monotonic()
     result: Dict[str, Any] = {
@@ -3244,7 +3291,25 @@ async def run_maintenance() -> Dict[str, Any]:
                     sizes_map[r["table_name"]] = int(r.get("total_bytes") or 0)
         except Exception as e:
             logger.debug(f"run_maintenance sizes: {e}")
+    allowed_set = (
+        {str(name) for name in allowed_tables if str(name) in deletable}
+        if allowed_tables is not None else None
+    )
+    expected_map = (
+        {str(name): int(count) for name, count in expected_counts.items()}
+        if isinstance(expected_counts, dict) else None
+    )
     for tbl in deletable:
+        if allowed_set is not None and tbl not in allowed_set:
+            result["skipped"].append({"name": tbl, "reason": "not_in_confirmed_plan"})
+            continue
+        if allowed_set is not None and (
+            expected_map is None or tbl not in expected_map
+        ):
+            result["skipped"].append({
+                "name": tbl, "reason": "missing_confirmed_count"
+            })
+            continue
         policy = _CLEANUP_POLICY[tbl]
         col = policy["date_column"]
         days = policy["retention"]
@@ -3260,28 +3325,100 @@ async def run_maintenance() -> Dict[str, Any]:
                 continue
         try:
             where_sql = _build_cleanup_where(db_type, col, days, extra_where)
-            r = await db.execute("DELETE FROM {} WHERE {}".format(_validate_col(tbl), where_sql))
+            delete_table = _validate_col(tbl)
+            if expected_map is not None and tbl in expected_map:
+                expected = expected_map[tbl]
+                if expected < 0:
+                    result["skipped"].append({"name": tbl, "reason": "invalid_confirmed_count"})
+                    continue
+                if expected == 0:
+                    result["skipped"].append({"name": tbl, "reason": "zero_confirmed_count"})
+                    continue
+                count_row = await db.fetchone(
+                    "SELECT COUNT(*) AS cnt FROM {} WHERE {}".format(
+                        delete_table, where_sql
+                    )
+                )
+                current_count = int((count_row or {}).get("cnt") or 0)
+                if current_count != expected:
+                    result["skipped"].append({
+                        "name": tbl, "reason": "plan_count_changed",
+                        "expected": expected, "actual": current_count,
+                    })
+                    logger.warning(
+                        "MAINTENANCE-PLAN-COUNT-CHANGED table=%s expected=%d actual=%d",
+                        tbl, expected, current_count,
+                    )
+                    continue
+                # Enforce an upper bound atomically so concurrent inserts cannot
+                # make this confirmation delete more rows than were previewed.
+                if db_type == "POSTGRES":
+                    sql = (
+                        "WITH candidates AS (SELECT ctid FROM {} WHERE {} LIMIT {}) "
+                        "DELETE FROM {} AS target USING candidates "
+                        "WHERE target.ctid = candidates.ctid"
+                    ).format(delete_table, where_sql, expected, delete_table)
+                elif db_type == "MYSQL":
+                    sql = "DELETE FROM {} WHERE {} LIMIT {}".format(
+                        delete_table, where_sql, expected
+                    )
+                elif db_type == "SQLITE":
+                    sql = (
+                        "DELETE FROM {} WHERE rowid IN "
+                        "(SELECT rowid FROM {} WHERE {} LIMIT {})"
+                    ).format(delete_table, delete_table, where_sql, expected)
+                else:
+                    raise ValueError("Unsupported DB type for bounded maintenance delete")
+                r = await db.execute(sql)
+            else:
+                r = await db.execute(
+                    "DELETE FROM {} WHERE {}".format(delete_table, where_sql)
+                )
             result['deletions'][tbl] = int(r or 0)
         except Exception as e:
             logger.warning(f"run_maintenance delete({tbl}): {e}")
             result['deletions'][tbl] = 0
             result['deletion_errors'][tbl] = str(e)[:100]
     if db_type == "SQLITE":
-        try:
-            await db.execute("VACUUM")
+        has_explicit_scope = (
+            allowed_tables is not None or allowed_vacuum_tables is not None
+        )
+        if has_explicit_scope and (
+            not allow_sqlite_database_vacuum
+            or (
+                allowed_vacuum_tables is not None
+                and not allowed_vacuum_tables
+            )
+        ):
+            reason = (
+                "no confirmed vacuum scope"
+                if allowed_vacuum_tables is not None and not allowed_vacuum_tables
+                else "database-wide VACUUM was not explicitly confirmed"
+            )
+            result["vacuum"]["details"].append(
+                ("__sqlite_full__", True, reason + "; skipped")
+            )
+        else:
             try:
-                await db.execute("ANALYZE")
-            except Exception:
-                pass
-            result['vacuum']['success'] = 1
-            result['vacuum']['details'].append(("__sqlite_full__", True, None))
-        except Exception as e:
-            result['vacuum']['failed'] = 1
-            result['vacuum']['details'].append(("__sqlite_full__", False, str(e)[:80]))
+                await db.execute("VACUUM")
+                try:
+                    await db.execute("ANALYZE")
+                except Exception:
+                    pass
+                result['vacuum']['success'] = 1
+                result['vacuum']['details'].append(("__sqlite_full__", True, None))
+            except Exception as e:
+                result['vacuum']['failed'] = 1
+                result['vacuum']['details'].append(("__sqlite_full__", False, str(e)[:80]))
     else:
-        tables = await _get_all_table_names()
+        tables = (
+            [str(t) for t in allowed_vacuum_tables]
+            if allowed_vacuum_tables is not None
+            else await _get_all_table_names()
+        )
         for t in tables:
             try:
+                t = _validate_col(t)
                 if db_type == "MYSQL":
                     await db.execute(f"ANALYZE TABLE `{t}`")
                     await db.execute(f"OPTIMIZE TABLE `{t}`")
@@ -3358,13 +3495,28 @@ def format_maintenance_preview(preview: Dict[str, Any]) -> str:
         lines.append("")
     total = (preview.get('total_deletions', 0) if isinstance(preview, dict) else 0)
     if has_errors or preview.get('has_errors'):
-        lines.append(f"📊 <b>الإجمالي:</b> {total} صف سيُحذف <i>(بعض العدّ فشل)</i>")
+        lines.append(
+            f"📊 <b>الإجمالي:</b> {total} صف <i>(المعاينة غير مكتملة؛ التنفيذ محظور)</i>"
+        )
+        if preview.get("size_error"):
+            lines.append(
+                "❌ <i>تعذر قراءة أحجام الجداول: "
+                f"{_esc(preview.get('size_error'))[:100]}</i>"
+            )
     else:
         lines.append(f"📊 <b>الإجمالي:</b> {total} صف سيُحذف")
     lines.append("")
     tables = (preview.get('vacuum_tables', []) if isinstance(preview, dict) else [])
     if tables:
-        lines.append(f"🧹 <b>VACUUM على ({len(tables)} جدول/MV)</b>")
+        if str(preview.get("db_type") or "").upper() == "SQLITE":
+            lines.append(
+                "🧹 <b>VACUUM شامل لقاعدة SQLite بالكامل</b>"
+            )
+            lines.append(
+                "⚠️ <i>هذه العملية ليست مقتصرة على جدول واحد وقد تقفل قاعدة البيانات مؤقتاً.</i>"
+            )
+        else:
+            lines.append(f"🧹 <b>VACUUM على ({len(tables)} جدول/MV)</b>")
         lines.append("")
     lines.append("━━━━━━━━━━━━━━━━━━━━━━")
     lines.append("لتنفيذ الصيانة:")
@@ -4603,7 +4755,7 @@ async def _fetch_json_readonly(url: str, headers: Dict[str, str], timeout: float
             if response.status != 200:
                 raise RuntimeError(f"HTTP {response.status}")
             return response.read(1024 * 1024)
-    raw = await asyncio.to_thread(_request)
+    raw = await run_diagnostic_thread(_request, name="db-diagnostic-render-api")
     import json
     data = json.loads(raw.decode("utf-8"))
     return data if isinstance(data, dict) else {}
