@@ -1173,11 +1173,13 @@ async def _audit_collect_files(root: Path) -> List[Path]:
         return await _run_tracked_audit_job(
             "collect-files", _audit_collect_files_sync, root, timeout=15.0
         )
-    except asyncio.TimeoutError:
+    except asyncio.TimeoutError as exc:
         logger.warning(
             "AUDIT-COLLECT-TIMEOUT; executor work remains tracked until done"
         )
-        return []
+        raise _AuditBusyError(
+            "file collection timed out; its executor worker is still running"
+        ) from exc
     except _AuditBusyError:
         raise
     except Exception as exc:
