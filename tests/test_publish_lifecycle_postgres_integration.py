@@ -216,6 +216,26 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 "SELECT published FROM posts WHERE id = 10")
         self.assertEqual(state, 2)
 
+    async def test_automatic_claim_rechecks_schedule_under_channel_lock(self):
+        await self._seed_channel([(23, 0)])
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE posts SET published = 0 WHERE id = 23")
+            await conn.execute(
+                "UPDATE schedule SET next_publish_date = "
+                "(NOW() AT TIME ZONE 'UTC') + INTERVAL '10 minutes' "
+                "WHERE channel_db_id = 44")
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            claimed = await self.db.claim_post_for_publish(
+                23, 44, require_due_schedule=True)
+
+        self.assertFalse(claimed)
+        async with self.pool.acquire() as conn:
+            state = await conn.fetchval(
+                "SELECT published FROM posts WHERE id = 23")
+        self.assertEqual(state, 0)
+
     async def test_claim_release_and_completion_are_conditional(self):
         await self._seed_channel([(11, 0), (12, 0)])
         async with self.pool.acquire() as conn:
