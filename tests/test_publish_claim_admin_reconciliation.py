@@ -54,8 +54,9 @@ def _load_handler():
             int(value) if value is not None else default
         ),
         "_html": html,
-        "_safe_display_name": lambda value, fallback, limit: (
-            str(value or fallback)[:limit]
+        "_safe_display_name": lambda value, fallback, limit, escape=True: (
+            html.escape(str(value or fallback)[:limit])
+            if escape else str(value or fallback)[:limit]
         ),
         "_safe_str": lambda value, fallback="": str(value or fallback),
         "InlineKeyboardButton": Button,
