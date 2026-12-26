@@ -319,6 +319,56 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         circuit.record_failure.assert_not_called()
         circuit.release_half_open.assert_called_once()
 
+    async def test_manual_sender_rejects_media_without_file_id_before_claim(self):
+        code = _extract_method(
+            "handlers/handlers_callback.py",
+            "CallbackHandlers", "_publish_single"
+        )
+        circuit = SimpleNamespace(
+            is_open=lambda: False,
+            record_success=unittest.mock.Mock(),
+            record_failure=unittest.mock.Mock(),
+            release_half_open=unittest.mock.Mock(),
+            record_permanent_failure=unittest.mock.Mock(),
+        )
+        db = SimpleNamespace(
+            claim_post_for_publish=AsyncMock(return_value=True),
+            mark_published_and_advance=AsyncMock(return_value=True),
+            release_post_publish_claim=AsyncMock(),
+            increment_post_fail=AsyncMock(),
+        )
+        bot = SimpleNamespace(
+            send_photo=AsyncMock(),
+            send_message=AsyncMock(),
+        )
+        namespace = {
+            "CallbackHandlers": SimpleNamespace(
+                _unwrap_get_next_post=lambda value: value
+            ),
+            "DB": db,
+            "_get_publish_circuit": lambda channel_id: circuit,
+            "_metrics_inc": unittest.mock.Mock(),
+            "MAX_CAPTION_LENGTH": 1024,
+            "MAX_MESSAGE_LENGTH": 4096,
+            "RetryAfter": type("RetryAfter", (Exception,), {}),
+            "Forbidden": type("Forbidden", (Exception,), {}),
+            "timedelta": timedelta,
+            "asyncio": asyncio,
+            "logger": logging.getLogger(__name__),
+            "_row_to_dict": lambda value: value,
+        }
+        exec(code, namespace)
+        result = await namespace["_publish_single"](
+            None, bot, 22, -10022,
+            {"id": 921, "text": "caption", "media_type": "photo",
+             "media_file_id": None},
+        )
+
+        self.assertIs(result, False)
+        db.claim_post_for_publish.assert_not_awaited()
+        bot.send_photo.assert_not_awaited()
+        bot.send_message.assert_not_awaited()
+
     async def test_manual_publish_uses_atomic_post_and_schedule_confirmation(self):
         code = _extract_method(
             "handlers/handlers_callback.py",
@@ -660,6 +710,32 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, "ambiguous")
         bot.send_photo.assert_awaited_once()
         bot.send_message.assert_awaited_once()
+
+    async def test_auto_sender_rejects_media_without_file_id(self):
+        code = _extract_method(
+            "utils.py", "BackgroundTasks", "_publish_post"
+        )
+        bot = SimpleNamespace(
+            send_message=AsyncMock(),
+            send_photo=AsyncMock(),
+        )
+        namespace = {
+            "_CAPTION_MEDIA_TYPES": {"photo", "video", "document", "audio", "animation"},
+            "asyncio": asyncio,
+            "RetryAfter": type("RetryAfter", (Exception,), {}),
+            "Forbidden": type("Forbidden", (Exception,), {}),
+            "logger": logging.getLogger(__name__),
+        }
+        exec(code, namespace)
+        result = await namespace["_publish_post"](
+            bot, -10022,
+            {"id": 920, "text": "caption", "media_type": "photo",
+             "media_file_id": None},
+        )
+
+        self.assertIs(result, False)
+        bot.send_photo.assert_not_awaited()
+        bot.send_message.assert_not_awaited()
 
     async def test_auto_sender_forbidden_before_delivery_is_distinct(self):
         code = _extract_method(
