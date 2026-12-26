@@ -505,6 +505,47 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(db.updates[0][1], (920, 22))
 
+    async def test_sqlite_claim_reserves_writer_before_claim_update(self):
+        code = _extract_method(
+            "database_channels_posts.py",
+            "ChannelsPostsMixin", "claim_post_for_publish"
+        )
+        conn = object()
+
+        class FakeDB:
+            def __init__(self):
+                self.updates = []
+                self.fetches = []
+
+            @asynccontextmanager
+            async def transaction(self):
+                yield conn
+
+            async def _execute_with_conn(self, connection, query, *params):
+                self.updates.append((query, params))
+                return 1
+
+            async def _fetchval_with_conn(self, connection, query, *params, default=None):
+                self.fetches.append((query, params))
+                return 22
+
+            async def _invalidate_post_cache(self, post_id):
+                return None
+
+        db = FakeDB()
+        namespace = {"logger": logging.getLogger(__name__)}
+        exec(code, namespace)
+        with unittest.mock.patch.object(database, "DB_TYPE", "sqlite"):
+            result = await namespace["claim_post_for_publish"](db, 922, 22)
+
+        self.assertTrue(result)
+        self.assertIn(
+            "UPDATE user_channels SET id = id WHERE id = ?",
+            db.updates[0][0],
+        )
+        self.assertIn("UPDATE posts SET published = 2", db.updates[1][0])
+        self.assertIn("published = 0", db.updates[1][0])
+
     async def test_claim_fails_closed_when_channel_was_deleted(self):
         code = _extract_method(
             "database_channels_posts.py",
