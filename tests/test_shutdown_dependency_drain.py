@@ -34,7 +34,7 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
             "_STOPPING_TASKS": {},
         }
         return _extract_functions(
-            "managed_bots_runner.py", {"stop_one", "stop_all_managed_bots"},
+            "managed_bots_runner.py", {"_managed_application_is_running", "stop_one", "stop_all_managed_bots"},
             namespace,
         )
 
