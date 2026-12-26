@@ -38,6 +38,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 from typing import Dict, List, Any, Optional, Tuple
 
+from diagnostic_runner import run_diagnostic_thread
+
 # v5.7.32 SQL_INJECTION_FIX: column/table name validation
 import re as _re_sql_fix
 _COL_SQL_FIX_RE = _re_sql_fix.compile(r'^[a-zA-Z_][a-zA-Z0-9_]*$')
@@ -1629,7 +1631,7 @@ async def _probe_db_latency(*, force: bool = False, socket_timeout: float = 5.0)
             def _connect():
                 s = socket.create_connection((host, port), timeout=socket_timeout)
                 s.close()
-            await asyncio.wait_for(asyncio.to_thread(_connect), timeout=socket_timeout + 1.0)
+            await run_diagnostic_thread(_connect, timeout=socket_timeout + 1.0, name="db-latency-tcp")
             tcp_ms = (time.monotonic() - t0) * 1000
             result["tcp_connect_ms"] = round(tcp_ms, 2)
         except asyncio.TimeoutError:
@@ -2064,8 +2066,7 @@ async def _probe_network_to(host: str, port: int, *, with_tls: bool = False,
         return result
     try:
         t0 = time.perf_counter()
-        ip = await asyncio.wait_for(asyncio.to_thread(socket.gethostbyname, host),
-                                     timeout=timeout)
+        ip = await run_diagnostic_thread(socket.gethostbyname, host, timeout=timeout, name="db-diagnostic-dns")
         result["dns_ms"] = round((time.perf_counter() - t0) * 1000, 2)
         result["resolved_ip"] = ip
     except Exception as e:
@@ -2079,8 +2080,7 @@ async def _probe_network_to(host: str, port: int, *, with_tls: bool = False,
         return s, ms
     raw_sock = None
     try:
-        raw_sock, tcp_ms = await asyncio.wait_for(asyncio.to_thread(_do_tcp),
-                                                   timeout=timeout + 1.0)
+        raw_sock, tcp_ms = await run_diagnostic_thread(_do_tcp, timeout=timeout + 1.0, name="db-diagnostic-tcp")
         result["tcp_ms"] = round(tcp_ms, 2)
     except Exception as e:
         result["tcp_ms"] = -1.0
@@ -2191,7 +2191,7 @@ async def _probe_filesystem() -> Dict[str, Any]:
                     _ = test_file.read_bytes()
                     read_ms = (time.perf_counter() - t0) * 1000
                     return write_ms, fsync_ms, read_ms
-                write_ms, fsync_ms, read_ms = await asyncio.to_thread(_write_sync_read)
+                write_ms, fsync_ms, read_ms = await run_diagnostic_thread(_write_sync_read, name="db-diagnostic-disk-io")
                 result["write_1mb_ms"] = round(write_ms, 2)
                 result["fsync_ms"] = round(fsync_ms, 2)
                 result["read_1mb_ms"] = round(read_ms, 2)
@@ -4603,7 +4603,7 @@ async def _fetch_json_readonly(url: str, headers: Dict[str, str], timeout: float
             if response.status != 200:
                 raise RuntimeError(f"HTTP {response.status}")
             return response.read(1024 * 1024)
-    raw = await asyncio.to_thread(_request)
+    raw = await run_diagnostic_thread(_request, name="db-diagnostic-render-api")
     import json
     data = json.loads(raw.decode("utf-8"))
     return data if isinstance(data, dict) else {}
