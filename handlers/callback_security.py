@@ -866,9 +866,9 @@ class SecurityCallbacks:
             callback = f"sec_set_{setting_key}:{chat_id}:{ptype}"
             kb.append([InlineKeyboardButton(label, callback_data=callback)])
         _back_map = {
-            'antiflood_penalty': f"sec_antiflood_settings:{chat_id}",
-            'night_action': f"sec_night_settings:{chat_id}",
-            'violation_penalty': f"sec_violation_settings:{chat_id}"}
+            'antiflood_penalty': f"sec_penalty_hub:{chat_id}",
+            'night_action': f"sec_penalty_hub:{chat_id}",
+            'violation_penalty': f"sec_penalty_hub:{chat_id}"}
         back_cb = _back_map.get(setting_key, f"{CB.GRP_SET}:{chat_id}")
         kb.append([InlineKeyboardButton(
             KeyboardFactory.get_text("back", lang), callback_data=back_cb)])
@@ -945,7 +945,7 @@ class SecurityCallbacks:
                 lang, "⏱️"),
                 callback_data=f"sec_set_del_penalty_duration:{chat_id}")],
             [InlineKeyboardButton(KeyboardFactory.get_text("back", lang),
-                callback_data=f"{CB.GRP_SET}:{chat_id}")]])
+                callback_data=f"sec_penalty_hub:{chat_id}")]])
         await _safe_edit(query,
             await _trans('penalty_durations_title', lang, "⏱️"),
             reply_markup=kb, bot=context.bot)
@@ -956,7 +956,7 @@ class SecurityCallbacks:
         if penalty_type == 'kick':
             kb = InlineKeyboardMarkup([[InlineKeyboardButton(
                 KeyboardFactory.get_text("back", lang),
-                callback_data=f"{CB.GRP_SET}:{chat_id}")]])
+                callback_data=f"sec_penalty_hub:{chat_id}")]])
             await _safe_edit(query,
                 await _trans('kick_no_duration', lang, "✅"),
                 reply_markup=kb, bot=context.bot)
@@ -982,10 +982,10 @@ class SecurityCallbacks:
             kb.append(row)
         _back_map = {
             'warn_penalty': f"sec_warn:{chat_id}",
-            'delete_penalty': f"sec_del_pen:{chat_id}",
-            'antiflood': f"sec_antiflood_settings:{chat_id}",
-            'night': f"sec_night_settings:{chat_id}",
-            'violation': f"sec_violation_settings:{chat_id}"}
+            'delete_penalty': f"sec_penalty_hub:{chat_id}",
+            'antiflood': f"sec_penalty_hub:{chat_id}",
+            'night': f"sec_penalty_hub:{chat_id}",
+            'violation': f"sec_penalty_hub:{chat_id}"}
         back_cb = _back_map.get(penalty_type, f"{CB.GRP_SET}:{chat_id}")
         kb.append([InlineKeyboardButton(
             KeyboardFactory.get_text("back", lang), callback_data=back_cb)])
@@ -1006,7 +1006,7 @@ class SecurityCallbacks:
             [InlineKeyboardButton(await _trans('violation_penalty_btn', lang,
                 "⚖️"), callback_data=f"sec_violation_penalty:{chat_id}")],
             [InlineKeyboardButton(KeyboardFactory.get_text("back", lang),
-                callback_data=f"{CB.GRP_SET}:{chat_id}")]])
+                callback_data=f"sec_penalty_hub:{chat_id}")]])
         await _safe_edit(query,
             await _trans('violation_settings_title', lang, "🚨"),
             reply_markup=kb, bot=context.bot)
@@ -1024,7 +1024,7 @@ class SecurityCallbacks:
              InlineKeyboardButton(await _trans('penalty_duration_btn', lang,
                 "⏱️"), callback_data=f"sec_antiflood_duration:{chat_id}")],
             [InlineKeyboardButton(KeyboardFactory.get_text("back", lang),
-                callback_data=f"{CB.GRP_SET}:{chat_id}")]])
+                callback_data=f"sec_penalty_hub:{chat_id}")]])
         await _safe_edit(query,
             await _trans('antiflood_settings_title', lang, "🌊"),
             reply_markup=kb, bot=context.bot)
@@ -1041,7 +1041,7 @@ class SecurityCallbacks:
              InlineKeyboardButton(await _trans('action_duration_btn', lang,
                 "⏱️"), callback_data=f"sec_night_duration:{chat_id}")],
             [InlineKeyboardButton(KeyboardFactory.get_text("back", lang),
-                callback_data=f"{CB.GRP_SET}:{chat_id}")]])
+                callback_data=f"sec_penalty_hub:{chat_id}")]])
         await _safe_edit(query,
             await _trans('night_mode_settings', lang, "🌙"),
             reply_markup=kb, bot=context.bot)
@@ -1111,7 +1111,7 @@ class SecurityCallbacks:
             [InlineKeyboardButton(await _trans('no_penalty_btn', lang, "🚫"),
                 callback_data=f"sec_penalty_none:{chat_id}")],
             [InlineKeyboardButton(KeyboardFactory.get_text("back", lang),
-                callback_data=f"{CB.GRP_SET}:{chat_id}")]])
+                callback_data=f"sec_penalty_hub:{chat_id}")]])
         await _safe_edit(query,
             await _trans('choose_penalty_type', lang, "🚫"),
             reply_markup=kb, bot=context.bot)
