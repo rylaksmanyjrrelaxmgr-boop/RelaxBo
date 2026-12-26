@@ -33,6 +33,13 @@ class _PostgresPostsDB(ChannelsPostsMixin):
     async def _has_removed_at_column(self):
         return True
 
+    def _compute_publish_interval(self, row):
+        return database.Database._compute_publish_interval(self, row)
+
+    async def mark_published_and_advance(self, channel_db_id, post_id):
+        return await database.Database.mark_published_and_advance(
+            self, channel_db_id, post_id)
+
     @staticmethod
     def _prepare(query):
         index = 0
@@ -115,6 +122,12 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     interval_hours INTEGER DEFAULT 0,
                     interval_days INTEGER DEFAULT 0,
                     next_publish_date TIMESTAMP
+                )
+            """)
+            await conn.execute("""
+                CREATE TABLE last_publish (
+                    channel_db_id INTEGER PRIMARY KEY,
+                    last_publish_time TIMESTAMP
                 )
             """)
             await conn.execute("""
@@ -211,7 +224,7 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(await self.db.claim_post_for_publish(11, 44))
             self.assertTrue(await self.db.release_post_publish_claim(11, 44))
             self.assertTrue(await self.db.claim_post_for_publish(11, 44))
-            self.assertTrue(await self.db.mark_post_published(11, 44))
+            self.assertTrue(await self.db.mark_published_and_advance(44, 11))
             self.assertFalse(await self.db.release_post_publish_claim(11, 44))
 
             self.assertTrue(await self.db.claim_post_for_publish(12, 44))
@@ -221,6 +234,15 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
             rows = await conn.fetch(
                 "SELECT id, published FROM posts ORDER BY id")
         self.assertEqual([tuple(row) for row in rows], [(11, 1), (12, 0)])
+        async with self.pool.acquire() as conn:
+            last_publish = await conn.fetchval(
+                "SELECT last_publish_time FROM last_publish "
+                "WHERE channel_db_id = 44")
+            next_publish = await conn.fetchval(
+                "SELECT next_publish_date FROM schedule "
+                "WHERE channel_db_id = 44")
+        self.assertIsNotNone(last_publish)
+        self.assertIsNotNone(next_publish)
 
     async def test_claim_fails_closed_when_channel_is_missing(self):
         async with self.pool.acquire() as conn:
