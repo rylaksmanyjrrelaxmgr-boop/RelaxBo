@@ -236,6 +236,42 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 "SELECT published FROM posts WHERE id = 23")
         self.assertEqual(state, 0)
 
+    async def test_only_one_active_publish_claim_per_channel(self):
+        await self._seed_channel([(24, 0), (25, 0)])
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE posts SET published = 0 WHERE id IN (24, 25)")
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            self.assertTrue(await self.db.claim_post_for_publish(24, 44))
+            self.assertFalse(await self.db.claim_post_for_publish(25, 44))
+
+        async with self.pool.acquire() as conn:
+            states = await conn.fetch(
+                "SELECT id, published FROM posts WHERE id IN (24,25) "
+                "ORDER BY id")
+        self.assertEqual([tuple(row) for row in states], [(24, 2), (25, 0)])
+
+    async def test_stale_selected_post_is_rejected_after_schedule_advances(self):
+        await self._seed_channel([(26, 0)])
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE posts SET published = 0 WHERE id = 26")
+            old_marker = await conn.fetchval(
+                "SELECT next_publish_date FROM schedule WHERE channel_db_id = 44")
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            self.assertTrue(await self.db.claim_post_for_publish(26, 44))
+            self.assertTrue(await self.db.mark_published_and_advance(44, 26))
+            # Simulate a stale queued selection surviving until after recycle.
+            await self.db.execute(
+                "UPDATE posts SET published = 0 WHERE id = 26")
+            claimed = await self.db.claim_post_for_publish(
+                26, 44, expected_schedule_marker=old_marker,
+                validate_schedule_marker=True)
+
+        self.assertFalse(claimed)
+
     async def test_claim_release_and_completion_are_conditional(self):
         await self._seed_channel([(11, 0), (12, 0)])
         async with self.pool.acquire() as conn:
