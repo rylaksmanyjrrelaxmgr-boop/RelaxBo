@@ -463,6 +463,76 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         bot.send_message.assert_not_awaited()
 
 
+    async def test_claim_is_atomic_and_locks_channel_parent(self):
+        code = _extract_method(
+            "database_channels_posts.py",
+            "ChannelsPostsMixin", "claim_post_for_publish"
+        )
+        conn = object()
+
+        class FakeDB:
+            def __init__(self):
+                self.fetches = []
+                self.updates = []
+
+            @asynccontextmanager
+            async def transaction(self):
+                yield conn
+
+            async def _fetchval_with_conn(self, connection, query, *params, default=None):
+                self.fetches.append((query, params))
+                return 22
+
+            async def _execute_with_conn(self, connection, query, *params):
+                self.updates.append((query, params))
+                return 1
+
+            async def _invalidate_post_cache(self, post_id):
+                return None
+
+        db = FakeDB()
+        namespace = {"logger": logging.getLogger(__name__)}
+        exec(code, namespace)
+        with unittest.mock.patch.object(database, "DB_TYPE", "postgres"):
+            result = await namespace["claim_post_for_publish"](db, 920, 22)
+
+        self.assertTrue(result)
+        self.assertIn("FOR UPDATE", db.fetches[0][0])
+        self.assertEqual(db.fetches[0][1], (22,))
+        self.assertIn(
+            "WHERE id = ? AND channel_db_id = ? AND published = 0",
+            db.updates[0][0],
+        )
+        self.assertEqual(db.updates[0][1], (920, 22))
+
+    async def test_claim_fails_closed_when_channel_was_deleted(self):
+        code = _extract_method(
+            "database_channels_posts.py",
+            "ChannelsPostsMixin", "claim_post_for_publish"
+        )
+        conn = object()
+
+        class FakeDB:
+            @asynccontextmanager
+            async def transaction(self):
+                yield conn
+
+            async def _fetchval_with_conn(self, connection, query, *params, default=None):
+                return None
+
+            _execute_with_conn = AsyncMock()
+            _invalidate_post_cache = AsyncMock()
+
+        db = FakeDB()
+        namespace = {"logger": logging.getLogger(__name__)}
+        exec(code, namespace)
+        with unittest.mock.patch.object(database, "DB_TYPE", "postgres"):
+            result = await namespace["claim_post_for_publish"](db, 921, 22)
+
+        self.assertFalse(result)
+        db._execute_with_conn.assert_not_awaited()
+        db._invalidate_post_cache.assert_not_awaited()
+
     async def test_auto_sender_never_retries_after_partial_delivery(self):
         code = _extract_method(
             "utils.py", "BackgroundTasks", "_publish_post"
