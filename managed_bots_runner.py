@@ -117,6 +117,12 @@ async def _safe_cleanup(app: Optional[Application]) -> bool:
             raise
         except Exception as error:
             failures.append(("app.stop", error))
+        if getattr(app, "running", False):
+            logger.error(
+                "managed app cleanup incomplete: application is still running; "
+                "preserving application resources for a later stop attempt"
+            )
+            return False
 
     try:
         await app.shutdown()
@@ -448,6 +454,13 @@ async def stop_one(bid: int, timeout: float = 10.0) -> bool:
                     raise
                 except Exception as error:
                     failures.append(("app.stop", error))
+                if getattr(app, "running", False):
+                    logger.error(
+                        "managed_bot #%s application remains active; "
+                        "preserving application resources",
+                        bid,
+                    )
+                    return False
             try:
                 await app.shutdown()
             except asyncio.CancelledError:
