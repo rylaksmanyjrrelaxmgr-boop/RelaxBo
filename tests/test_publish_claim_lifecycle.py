@@ -131,16 +131,29 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
             "release_post_publish_claim",
         )
         db = type("DB", (), {})()
-        db.execute = AsyncMock(return_value=1)
+
+        @asynccontextmanager
+        async def transaction():
+            yield object()
+
+        db.transaction = transaction
+        db._fetchval_with_conn = AsyncMock(side_effect=[22, 1])
+        db._execute_with_conn = AsyncMock(return_value=1)
         db._invalidate_post_cache = AsyncMock(side_effect=RuntimeError("cache unavailable"))
 
-        result = await release(db, 91, 22)
+        with patch.object(database, "DB_TYPE", "postgres"):
+            result = await release(db, 91, 22)
 
         self.assertIs(result, True)
-        sql, params = db.execute.await_args.args
-        self.assertIn("SET published = 0", sql)
-        self.assertIn("id = ? AND channel_db_id = ? AND published = 2", sql)
-        self.assertEqual(params, (91, 22))
+        lock_sql = db._fetchval_with_conn.await_args_list[0].args[1]
+        claim_sql = db._fetchval_with_conn.await_args_list[1].args[1]
+        update_sql = db._execute_with_conn.await_args.args[1]
+        self.assertIn("FOR UPDATE", lock_sql)
+        self.assertIn("published = 2", claim_sql)
+        self.assertIn("SET published = 0", update_sql)
+        self.assertIn("id = ? AND channel_db_id = ? AND published = 2",
+                      update_sql)
+        self.assertEqual(db._execute_with_conn.await_args.args[2:], (91, 22))
         db._invalidate_post_cache.assert_awaited_once_with(91)
 
     async def test_forbidden_ban_and_claim_release_share_channel_lock(self):
