@@ -3705,7 +3705,9 @@ class CallbackHandlers:
                                  "📡 إدارة القنوات")
             text = (f"{title} — ({page + 1}/{total_pages})\n"
                     f"📊 إجمالي: {total}\n\n")
-            kb = []
+            kb = [[InlineKeyboardButton(
+                "⚠️ تسوية النشر المعلّق",
+                callback_data="admin_publish_claims")]]
             for r in rows:
                 rd = _row_to_dict(r) or {}
                 ch_id = rd.get('id')
@@ -4912,6 +4914,209 @@ class CallbackHandlers:
             except Exception: pass
 
     @staticmethod
+    async def _handle_publish_claim_admin_action(
+        update, context, query, user_id, lang, data,
+    ):
+        """Developer-only reconciliation for ambiguous durable publish claims."""
+        prefixes = (
+            "admin_pub_claim:",
+            "admin_pub_done:",
+            "admin_pub_release:",
+            "admin_pub_release_confirm:",
+        )
+        if data != "admin_publish_claims" and not data.startswith(prefixes):
+            return False
+
+        # Recheck authorization at the action boundary; callback payloads are
+        # untrusted and may outlive the screen that created them.
+        if not CONFIG.is_developer(user_id):
+            await safe_edit(
+                query, await _trans('unauthorized', lang or 'ar', "❌"),
+                bot=context.bot)
+            return True
+        lang = lang or await DB.get_user_language(user_id) or 'ar'
+
+        if data == "admin_publish_claims":
+            rows = await DB.fetchall(
+                "SELECT p.id AS post_id, p.channel_db_id, p.text, "
+                "p.created_at, uc.channel_name, uc.channel_id "
+                "FROM posts p JOIN user_channels uc "
+                "ON uc.id = p.channel_db_id "
+                "WHERE p.published = 2 "
+                "ORDER BY p.id ASC LIMIT 15")
+            lines = ["⚠️ <b>منشورات تحتاج تسوية</b>",
+                     "لا تختَر تحرير الحجز إلا بعد التحقق أن تيليجرام لم يستلم المنشور.",
+                     ""]
+            keyboard = []
+            for item in rows or []:
+                row = _row_to_dict(item) or {}
+                post_id = _coerce_int(row.get("post_id"), 0)
+                channel_db_id = _coerce_int(row.get("channel_db_id"), 0)
+                if post_id <= 0 or channel_db_id <= 0:
+                    continue
+                name = _html.escape(_safe_display_name(
+                    row.get("channel_name"), "قناة", 35))
+                snippet = _html.escape(_safe_str(
+                    row.get("text"), "منشور بلا نص")[:90])
+                lines.append(
+                    f"• #{post_id} — <b>{name}</b> "
+                    f"(<code>{row.get('channel_id')}</code>)\n"
+                    f"  {snippet}")
+                keyboard.append([InlineKeyboardButton(
+                    f"مراجعة المنشور #{post_id}",
+                    callback_data=f"admin_pub_claim:{post_id}:{channel_db_id}")])
+            if not keyboard:
+                lines.append("✅ لا توجد حجوزات عالقة حالياً.")
+            keyboard.append([InlineKeyboardButton(
+                "↻ تحديث", callback_data="admin_publish_claims")])
+            keyboard.append([InlineKeyboardButton(
+                KeyboardFactory.get_text("back", lang),
+                callback_data=CB.ADMIN_CHANNELS)])
+            await safe_edit(
+                query, "\n".join(lines),
+                reply_markup=InlineKeyboardMarkup(keyboard),
+                parse_mode="HTML", bot=context.bot)
+            return True
+
+        parts = data.split(":")
+        expected_action = parts[0]
+        if len(parts) != 3:
+            await safe_edit(query, "❌ بيانات التسوية غير صالحة.",
+                            bot=context.bot)
+            return True
+        post_id = _coerce_int(parts[1], 0)
+        channel_db_id = _coerce_int(parts[2], 0)
+        if post_id <= 0 or channel_db_id <= 0:
+            await safe_edit(query, "❌ معرّفات المنشور أو القناة غير صالحة.",
+                            bot=context.bot)
+            return True
+
+        row = await DB.fetchone(
+            "SELECT p.id AS post_id, p.channel_db_id, p.text, "
+            "p.media_type, p.created_at, uc.channel_name, uc.channel_id "
+            "FROM posts p JOIN user_channels uc "
+            "ON uc.id = p.channel_db_id "
+            "WHERE p.id = ? AND p.channel_db_id = ? AND p.published = 2",
+            (post_id, channel_db_id))
+        row_d = _row_to_dict(row) or {}
+        if not row_d:
+            await safe_edit(
+                query,
+                "⚠️ لم يعد هذا الحجز عالقاً أو أن المنشور لا يتبع القناة المحددة. "
+                "حدّث القائمة للتحقق من الحالة الحالية.",
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton(
+                        "↻ تحديث الحجوزات",
+                        callback_data="admin_publish_claims")]]),
+                bot=context.bot)
+            return True
+
+        channel_name = _html.escape(_safe_display_name(
+            row_d.get("channel_name"), "قناة", 50))
+        snippet = _html.escape(_safe_str(
+            row_d.get("text"), "منشور بلا نص")[:500])
+        details = (
+            "⚠️ <b>تسوية نتيجة نشر غير محسومة</b>\n\n"
+            f"المنشور: <code>{post_id}</code>\n"
+            f"القناة: <b>{channel_name}</b> "
+            f"(<code>{row_d.get('channel_id')}</code>)\n"
+            f"النوع: <code>{_html.escape(_safe_str(row_d.get('media_type'), 'text'))}</code>\n"
+            f"المحتوى: {snippet or '—'}\n\n"
+            "لا يمكن الجزم بحالة التسليم من قاعدة البيانات وحدها."
+        )
+
+        if expected_action == "admin_pub_claim":
+            keyboard = InlineKeyboardMarkup([
+                [InlineKeyboardButton(
+                    "✅ تأكيد أن تيليجرام استلم المنشور",
+                    callback_data=f"admin_pub_done:{post_id}:{channel_db_id}")],
+                [InlineKeyboardButton(
+                    "⚠️ لم يُرسل — مراجعة تحرير الحجز",
+                    callback_data=f"admin_pub_release:{post_id}:{channel_db_id}")],
+                [InlineKeyboardButton(
+                    "↩️ رجوع للقائمة",
+                    callback_data="admin_publish_claims")],
+            ])
+            await safe_edit(query, details, reply_markup=keyboard,
+                            parse_mode="HTML", bot=context.bot)
+            return True
+
+        if expected_action == "admin_pub_done":
+            try:
+                completed = await DB.mark_published_and_advance(
+                    channel_db_id, post_id)
+            except Exception:
+                completed = False
+                logger.error(
+                    "PUBLISH-CLAIM-ADMIN-COMPLETE-ERROR post=%s channel=%s",
+                    post_id, channel_db_id, exc_info=True)
+            if completed:
+                logger.warning(
+                    "PUBLISH-CLAIM-ADMIN-RECONCILED-DELIVERED "
+                    "post=%s channel=%s by=%s",
+                    post_id, channel_db_id, user_id)
+                message = "✅ تم تثبيت النشر وتحديث الجدولة بنجاح."
+            else:
+                message = (
+                    "❌ لم يتم تغيير الحالة. قد يكون الحجز قد سُوّي بالفعل "
+                    "أو تعذّر تأكيد المعاملة؛ افحص القائمة مجدداً.")
+            await safe_edit(
+                query, message,
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton(
+                        "العودة إلى الحجوزات",
+                        callback_data="admin_publish_claims")]]),
+                bot=context.bot)
+            return True
+
+        if expected_action == "admin_pub_release":
+            keyboard = InlineKeyboardMarkup([
+                [InlineKeyboardButton(
+                    "تأكيد: تيليجرام لم يستلم المنشور",
+                    callback_data=f"admin_pub_release_confirm:{post_id}:{channel_db_id}")],
+                [InlineKeyboardButton(
+                    "إلغاء والاحتفاظ بالحجز",
+                    callback_data=f"admin_pub_claim:{post_id}:{channel_db_id}")],
+            ])
+            await safe_edit(
+                query,
+                details + "\n\n<b>تنبيه:</b> تحرير الحجز يسمح بإعادة نشره. "
+                "لا تؤكد إلا بعد التحقق من سجل القناة أن الرسالة لم تصل.",
+                reply_markup=keyboard, parse_mode="HTML", bot=context.bot)
+            return True
+
+        if expected_action == "admin_pub_release_confirm":
+            try:
+                released = await DB.release_post_publish_claim(
+                    post_id, channel_db_id)
+            except Exception:
+                released = False
+                logger.error(
+                    "PUBLISH-CLAIM-ADMIN-RELEASE-ERROR post=%s channel=%s",
+                    post_id, channel_db_id, exc_info=True)
+            if released:
+                logger.warning(
+                    "PUBLISH-CLAIM-ADMIN-RECONCILED-NOT-DELIVERED "
+                    "post=%s channel=%s by=%s",
+                    post_id, channel_db_id, user_id)
+                message = (
+                    "⚠️ تم تحرير الحجز. أصبح المنشور مؤهلاً لمحاولة نشر جديدة.")
+            else:
+                message = (
+                    "❌ لم يُحرر الحجز؛ ربما تغيرت حالته أو تعذّر تأكيد العملية. "
+                    "تحقق من القائمة.")
+            await safe_edit(
+                query, message,
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton(
+                        "العودة إلى الحجوزات",
+                        callback_data="admin_publish_claims")]]),
+                bot=context.bot)
+            return True
+
+        return True
+
+    @staticmethod
     async def _handle_admin(update, context, query, user_id, lang=None):
         if not CONFIG.is_developer(user_id):
             await safe_edit(query,
@@ -4919,6 +5124,9 @@ class CallbackHandlers:
                 bot=context.bot); return
         if not lang: lang = await DB.get_user_language(user_id) or 'ar'
         data = query.data
+        if await CallbackHandlers._handle_publish_claim_admin_action(
+                update, context, query, user_id, lang, data):
+            return
         try:
             if data == "admin_health":
                 try:
