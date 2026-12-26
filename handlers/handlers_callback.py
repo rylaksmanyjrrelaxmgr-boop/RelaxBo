@@ -1752,27 +1752,30 @@ class CallbackHandlers:
             if base_data == CB.POST_CLEAR:
                 active = await DB.get_active_channel(user_id)
                 if active:
-                    active_claims = await DB.fetchval(
-                        "SELECT COUNT(*) FROM posts "
-                        "WHERE channel_db_id = ? AND published = 2",
-                        (active,), default=0)
-                    if int(active_claims or 0) > 0:
-                        await safe_send(
-                            context.bot, user_id,
-                            "⚠️ لا يمكن مسح المنشورات الآن؛ توجد عملية نشر "
-                            "قيد التنفيذ أو نتيجة إرسال غير مؤكدة. "
-                            "لن نحذفها حتى لا نفقد منشوراً جارياً أو نكرر إرساله.")
-                        return
+                    # The DELETE predicate is the atomic guard: if a claim
+                    # wins first, its row is preserved; if DELETE wins first,
+                    # the publisher's conditional claim affects zero rows.
                     await DB.execute(
                         "DELETE FROM posts WHERE channel_db_id=? "
                         "AND published <> 2",
                         (active,))
+                    active_claims = await DB.fetchval(
+                        "SELECT COUNT(*) FROM posts "
+                        "WHERE channel_db_id = ? AND published = 2",
+                        (active,), default=0)
                     await _invalidate_after_channel_change(
                         user_id, active)
                     await _invalidate_post_count_cache(active)
                     context.user_data['post_page'] = 0
-                    await safe_send(context.bot, user_id,
-                        await _trans('posts_cleared', lang, "🧹"))
+                    if int(active_claims or 0) > 0:
+                        await safe_send(
+                            context.bot, user_id,
+                            "⚠️ تم حذف المنشورات غير المحجوزة. بقي منشور "
+                            "قيد الإرسال أو بنتيجة غير مؤكدة، وحافظنا عليه "
+                            "لمنع التكرار أو فقدانه.")
+                    else:
+                        await safe_send(context.bot, user_id,
+                            await _trans('posts_cleared', lang, "🧹"))
                     await CallbackHandlers._show_post_list(
                         update, context, query, user_id, lang)
                 else:
@@ -3139,6 +3142,7 @@ class CallbackHandlers:
                 "(channel_db_id=%s)", ch_db_id)
             return False
         claim_attempted = False
+        delivery_confirmed = False
         try:
             text = post.get('text', '') or ''
             media_type = post.get('media_type')
@@ -3167,39 +3171,48 @@ class CallbackHandlers:
                 for i in range(0, len(remaining), MAX_MESSAGE_LENGTH):
                     chunk = remaining[i:i + MAX_MESSAGE_LENGTH]
                     await bot.send_message(ch_tele, chunk)
+                    delivery_confirmed = True
                     if i + MAX_MESSAGE_LENGTH < len(remaining):
                         await asyncio.sleep(0.3)
 
             if media_type == 'photo' and media_file_id:
                 await bot.send_photo(ch_tele, media_file_id, caption=caption)
+                delivery_confirmed = True
                 if text and len(text) > MAX_CAPTION_LENGTH:
                     await _send_followup_text(MAX_CAPTION_LENGTH)
             elif media_type == 'video' and media_file_id:
                 await bot.send_video(ch_tele, media_file_id, caption=caption)
+                delivery_confirmed = True
                 if text and len(text) > MAX_CAPTION_LENGTH:
                     await _send_followup_text(MAX_CAPTION_LENGTH)
             elif media_type == 'document' and media_file_id:
                 await bot.send_document(ch_tele, media_file_id, caption=caption)
+                delivery_confirmed = True
                 if text and len(text) > MAX_CAPTION_LENGTH:
                     await _send_followup_text(MAX_CAPTION_LENGTH)
             elif media_type == 'audio' and media_file_id:
                 await bot.send_audio(ch_tele, media_file_id, caption=caption)
+                delivery_confirmed = True
                 if text and len(text) > MAX_CAPTION_LENGTH:
                     await _send_followup_text(MAX_CAPTION_LENGTH)
             elif media_type == 'voice' and media_file_id:
                 await bot.send_voice(ch_tele, media_file_id)
+                delivery_confirmed = True
                 if text:
                     await _send_followup_text(0)
             elif media_type == 'animation' and media_file_id:
                 await bot.send_animation(ch_tele, media_file_id, caption=caption)
+                delivery_confirmed = True
                 if text and len(text) > MAX_CAPTION_LENGTH:
                     await _send_followup_text(MAX_CAPTION_LENGTH)
             elif media_type == 'sticker' and media_file_id:
                 await bot.send_sticker(ch_tele, media_file_id)
+                delivery_confirmed = True
                 if text:
                     await _send_followup_text(0)
             elif media_type == 'video_note' and media_file_id:
                 await bot.send_video_note(ch_tele, media_file_id)
+                delivery_confirmed = True
                 if text:
                     await _send_followup_text(0)
             else:
@@ -3207,10 +3220,12 @@ class CallbackHandlers:
                     for i in range(0, len(text), MAX_MESSAGE_LENGTH):
                         await bot.send_message(
                             ch_tele, text[i:i + MAX_MESSAGE_LENGTH])
+                delivery_confirmed = True
                         if i + MAX_MESSAGE_LENGTH < len(text):
                             await asyncio.sleep(0.3)
                 else:
                     await bot.send_message(ch_tele, text if text else ".")
+                delivery_confirmed = True
 
             try:
                 marked = await DB.mark_post_published(post_id, ch_db_id)
@@ -3256,7 +3271,7 @@ class CallbackHandlers:
             if delay <= _MAX_INLINE_SLEEP:
                 try: await asyncio.sleep(delay)
                 except Exception: await asyncio.sleep(5)
-            if claim_attempted:
+            if claim_attempted and not delivery_confirmed:
                 try:
                     released = await DB.release_post_publish_claim(
                         post_id, ch_db_id)
@@ -3266,17 +3281,31 @@ class CallbackHandlers:
                     logger.critical(
                         "PUBLISH-CLAIM-RELEASE-FAILED post=%s channel=%s: %s",
                         post_id, ch_db_id, release_error, exc_info=True)
+            elif delivery_confirmed:
+                logger.critical(
+                    "PUBLISH-PARTIAL-DELIVERY post=%s channel=%s; "
+                    "RetryAfter occurred after at least one Telegram "
+                    "message was accepted; claim retained",
+                    post_id, ch_db_id,
+                )
             circuit.release_half_open()
             _metrics_inc('publishes_rate_limited')
             return False
         except Forbidden:
-            if claim_attempted:
+            if claim_attempted and not delivery_confirmed:
                 try:
                     await DB.release_post_publish_claim(post_id, ch_db_id)
                 except Exception as release_error:
                     logger.critical(
                         "PUBLISH-CLAIM-RELEASE-FAILED post=%s channel=%s: %s",
                         post_id, ch_db_id, release_error, exc_info=True)
+            elif delivery_confirmed:
+                logger.critical(
+                    "PUBLISH-PARTIAL-DELIVERY post=%s channel=%s; "
+                    "Forbidden occurred after an earlier message was "
+                    "accepted; claim retained",
+                    post_id, ch_db_id,
+                )
             try:
                 await DB.execute(
                     "UPDATE user_channels SET banned=1 WHERE id=?",
