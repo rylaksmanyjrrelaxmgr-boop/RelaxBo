@@ -878,7 +878,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             has_active_subscription=AsyncMock(return_value=True),
             get_next_post=AsyncMock(return_value={"id": 918}),
             claim_post_for_publish=AsyncMock(return_value=True),
-            release_post_publish_claim=AsyncMock(return_value=True),
+            ban_channel_after_publish_forbidden=AsyncMock(return_value=True),
             execute=AsyncMock(return_value=1),
             increment_post_fail=AsyncMock(),
         )
@@ -908,10 +908,10 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertIs(result, False)
-        db.release_post_publish_claim.assert_awaited_once_with(918, 22)
-        self.assertEqual(db.execute.await_count, 2)
-        self.assertIn("SET banned = 1", db.execute.await_args_list[0].args[0])
-        self.assertIn("DELETE FROM posts", db.execute.await_args_list[1].args[0])
+        db.ban_channel_after_publish_forbidden.assert_awaited_once_with(
+            22, 918, release_claim=True)
+        self.assertEqual(db.execute.await_count, 1)
+        self.assertIn("DELETE FROM posts", db.execute.await_args.args[0])
         safe_send_mock.assert_awaited_once()
 
     async def test_auto_forbidden_after_partial_delivery_keeps_claim(self):
@@ -952,8 +952,9 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result, "db_pending")
-        db.release_post_publish_claim.assert_not_awaited()
-        self.assertEqual(db.execute.await_count, 2)
+        db.ban_channel_after_publish_forbidden.assert_awaited_once_with(
+            22, 919, release_claim=False)
+        self.assertEqual(db.execute.await_count, 1)
         safe_send_mock.assert_awaited_once()
 
     async def test_manual_retry_after_after_media_delivery_retains_claim(self):
