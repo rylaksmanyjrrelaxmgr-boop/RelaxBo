@@ -56,7 +56,7 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
         db._has_removed_at_column = AsyncMock(return_value=False)
         db._fetchval_with_conn = AsyncMock(side_effect=[22, 0])
         db._execute_with_conn = AsyncMock(side_effect=[1, 1])
-        db._invalidate_post_cache = AsyncMock()
+        db._invalidate_post_cache = AsyncMock(side_effect=RuntimeError("cache unavailable"))
 
         with patch.object(database, "DB_TYPE", "sqlite"):
             result = await claim(db, 91, 22)
@@ -86,7 +86,7 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
         db.transaction = transaction
         db._has_removed_at_column = AsyncMock(return_value=False)
-        db._fetchval_with_conn = AsyncMock(return_value=22)
+        db._fetchval_with_conn = AsyncMock(side_effect=[22, 0])
         db._execute_with_conn = AsyncMock(side_effect=[1, 0])
         db._invalidate_post_cache = AsyncMock()
 
@@ -111,7 +111,7 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
         db.transaction = transaction
         db._has_removed_at_column = AsyncMock(return_value=False)
-        db._fetchval_with_conn = AsyncMock(return_value=22)
+        db._fetchval_with_conn = AsyncMock(side_effect=[22, 0])
         db._execute_with_conn = AsyncMock(return_value=1)
         db._invalidate_post_cache = AsyncMock()
 
@@ -132,7 +132,7 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
         )
         db = type("DB", (), {})()
         db.execute = AsyncMock(return_value=1)
-        db._invalidate_post_cache = AsyncMock()
+        db._invalidate_post_cache = AsyncMock(side_effect=RuntimeError("cache unavailable"))
 
         result = await release(db, 91, 22)
 
