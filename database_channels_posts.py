@@ -843,6 +843,20 @@ class ChannelsPostsMixin:
 
         try:
             async with self.transaction() as conn:
+                active_claims = await self._fetchval_with_conn(
+                    conn,
+                    "SELECT COUNT(*) FROM posts "
+                    "WHERE channel_db_id = ? AND published = 2",
+                    channel_db_id,
+                    default=0,
+                )
+                if int(active_claims or 0) > 0:
+                    logger.warning(
+                        "CHANNEL-DELETE-BLOCKED channel=%s active_publish_claims=%s",
+                        channel_db_id, active_claims,
+                    )
+                    return False
+
                 current_active = await self._fetchval_with_conn(
                     conn,
                     "SELECT active_channel FROM users "
@@ -1735,34 +1749,81 @@ class ChannelsPostsMixin:
                 return post_row, True
             return None, False
 
-    async def mark_post_published(self, post_id: int) -> bool:
-        """
-        وسم منشور كمنشور.
+    async def claim_post_for_publish(
+        self, post_id: int, channel_db_id: int,
+    ) -> bool:
+        """Atomically claim a pending post before any Telegram API call.
 
-        ✅ v7.5.26 FIX-E: UPDATE شرطي (WHERE published = 0).
-        ✅ v7.5.26 FIX-B: إبطال كاش القناة فقط.
+        published=2 is an in-flight/ambiguous state. It is deliberately not
+        reclaimed automatically: Telegram may have accepted a send whose
+        response was lost, so an automatic lease expiry could duplicate it.
         """
+        affected = await self.execute(
+            "UPDATE posts SET published = 2 "
+            "WHERE id = ? AND channel_db_id = ? AND published = 0 "
+            "AND (fail_count IS NULL OR fail_count < 3)",
+            (post_id, channel_db_id),
+        )
+        if affected <= 0:
+            logger.info(
+                "PUBLISH-CLAIM-REJECTED post=%s channel=%s; "
+                "already claimed, completed, or no longer eligible",
+                post_id, channel_db_id,
+            )
+            return False
+        await self._invalidate_post_cache(post_id)
+        logger.info(
+            "PUBLISH-CLAIM-ACQUIRED post=%s channel=%s",
+            post_id, channel_db_id,
+        )
+        return True
+
+    async def release_post_publish_claim(
+        self, post_id: int, channel_db_id: int,
+    ) -> bool:
+        """Release a claim only after a definitive pre-delivery rejection."""
+        affected = await self.execute(
+            "UPDATE posts SET published = 0 "
+            "WHERE id = ? AND channel_db_id = ? AND published = 2",
+            (post_id, channel_db_id),
+        )
+        if affected > 0:
+            await self._invalidate_post_cache(post_id)
+            logger.info(
+                "PUBLISH-CLAIM-RELEASED post=%s channel=%s",
+                post_id, channel_db_id,
+            )
+            return True
+        logger.warning(
+            "PUBLISH-CLAIM-RELEASE-NOT-APPLIED post=%s channel=%s",
+            post_id, channel_db_id,
+        )
+        return False
+
+    async def mark_post_published(
+        self, post_id: int, channel_db_id: int,
+    ) -> bool:
+        """Complete only the post currently claimed for this channel."""
         from database import TimeUtils
 
         affected = await self.execute(
             "UPDATE posts SET published = 1, published_at = ?, "
-            "fail_count = 0 WHERE id = ? AND published = 0",
-            (TimeUtils.utc_now(), post_id),
+            "fail_count = 0 WHERE id = ? AND channel_db_id = ? "
+            "AND published = 2",
+            (TimeUtils.utc_now(), post_id, channel_db_id),
         )
-
         if affected <= 0:
-            exists = await self.fetchval(
-                "SELECT 1 FROM posts WHERE id = ?",
-                (post_id,),
+            logger.error(
+                "PUBLISH-COMPLETE-REJECTED post=%s channel=%s; "
+                "claim ownership/state not confirmed",
+                post_id, channel_db_id,
             )
-            if not exists:
-                return False
-            logger.debug(
-                f"mark_post_published({post_id}): "
-                f"already published (idempotent)"
-            )
-
+            return False
         await self._invalidate_post_cache(post_id)
+        logger.info(
+            "PUBLISH-COMPLETE-SUCCEEDED post=%s channel=%s",
+            post_id, channel_db_id,
+        )
         return True
 
     async def increment_post_fail(self, post_id: int) -> bool:
@@ -1772,7 +1833,7 @@ class ChannelsPostsMixin:
         """
         result = await self.execute(
             "UPDATE posts SET fail_count = fail_count + 1 "
-            "WHERE id = ?",
+            "WHERE id = ? AND published = 0",
             (post_id,),
         ) > 0
 
@@ -1810,7 +1871,7 @@ class ChannelsPostsMixin:
 
         result = await self.execute(
             "DELETE FROM posts "
-            "WHERE id = ? AND channel_db_id = ?",
+            "WHERE id = ? AND channel_db_id = ? AND published <> 2",
             (post_id, channel_db_id),
         ) > 0
 
@@ -1867,7 +1928,7 @@ class ChannelsPostsMixin:
                 await self._execute_with_conn(
                     conn,
                     "UPDATE posts SET published = 0, fail_count = 0 "
-                    "WHERE channel_db_id = ?",
+                    "WHERE channel_db_id = ? AND published IN (0, 1)",
                     channel_db_id,
                 )
 
