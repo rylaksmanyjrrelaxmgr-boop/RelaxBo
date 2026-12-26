@@ -59,18 +59,12 @@ def _queries(db_type: str, hours: int):
             "SELECT COUNT(*) AS n FROM posts "
             "WHERE published = 1 "
             f"AND created_at > {window}",
-            "SELECT COUNT(*) AS n FROM posts "
-            "WHERE published = 1 AND sent_at IS NOT NULL "
-            f"AND sent_at > {window}",
         )
     window = f"datetime('now', '-{hours} hours')"
     return (
         "SELECT COUNT(*) AS n FROM posts "
         "WHERE published = 1 AND published_at IS NOT NULL "
         f"AND published_at > {window}",
-        "SELECT COUNT(*) AS n FROM posts "
-        "WHERE published = 1 AND sent_at IS NOT NULL "
-        f"AND sent_at > {window}",
         "SELECT COUNT(*) AS n FROM posts "
         "WHERE published = 1 "
         f"AND created_at > {window}",
