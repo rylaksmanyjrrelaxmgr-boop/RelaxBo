@@ -30,19 +30,19 @@ class PublishedPostMetricsTests(unittest.IsolatedAsyncioTestCase):
             {"n": 8},
             {"n": 5},
         ])
-        self.assertEqual(await read_posts_count_from_db(db), 5)
+        self.assertEqual(await read_posts_count_from_db(db), 8)
         self.assertEqual(len(db.queries), 2)
-        self.assertIn("sent_at", db.queries[1])
-        self.assertNotIn("created_at", db.queries[1])
+        self.assertIn("created_at", db.queries[1])
+        self.assertNotIn("sent_at", db.queries[1])
 
-    async def test_created_at_is_last_compatibility_fallback(self):
+    async def test_sent_at_is_last_postgres_compatibility_fallback(self):
         db = _FakeDB("postgres", [
             RuntimeError("column published_at does not exist"),
             RuntimeError("column created_at does not exist"),
             {"n": 8},
         ])
         self.assertEqual(await read_posts_count_from_db(db), 8)
-        self.assertIn("created_at", db.queries[2])
+        self.assertIn("sent_at", db.queries[2])
 
     async def test_transient_error_does_not_fall_back(self):
         db = _FakeDB("postgres", [TimeoutError("database timed out"), {"n": 8}])
