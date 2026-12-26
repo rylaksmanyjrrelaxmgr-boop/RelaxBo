@@ -2005,7 +2005,16 @@ class ChannelsPostsMixin:
                 post_id, channel_db_id,
             )
             return False
-        await self._invalidate_post_cache(post_id)
+        try:
+            await self._invalidate_post_cache(post_id)
+        except Exception as cache_error:
+            # The durable claim has committed. Cache invalidation must not
+            # turn that success into an apparent claim failure (which would
+            # leave the post stuck without ever attempting delivery).
+            logger.warning(
+                "PUBLISH-CLAIM-CACHE-INVALIDATE-FAILED post=%s error=%s",
+                post_id, cache_error, exc_info=True,
+            )
         logger.info(
             "PUBLISH-CLAIM-ACQUIRED post=%s channel=%s",
             post_id, channel_db_id,
@@ -2022,7 +2031,14 @@ class ChannelsPostsMixin:
             (post_id, channel_db_id),
         )
         if affected > 0:
-            await self._invalidate_post_cache(post_id)
+            try:
+                await self._invalidate_post_cache(post_id)
+            except Exception as cache_error:
+                logger.warning(
+                    "PUBLISH-CLAIM-RELEASE-CACHE-INVALIDATE-FAILED "
+                    "post=%s error=%s",
+                    post_id, cache_error, exc_info=True,
+                )
             logger.info(
                 "PUBLISH-CLAIM-RELEASED post=%s channel=%s",
                 post_id, channel_db_id,
