@@ -975,7 +975,7 @@ class SecurityCallbacks:
             ])
             kb.append([InlineKeyboardButton(
                 KeyboardFactory.get_text("back", lang),
-                callback_data=f"sec_close:{chat_id}")])
+                callback_data=f"{CB.GRP_SET}:{chat_id}")])
             await _safe_edit(
                 query, title, reply_markup=InlineKeyboardMarkup(kb),
                 bot=context.bot)
