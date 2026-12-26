@@ -1753,31 +1753,39 @@ class ChannelsPostsMixin:
                 return post_row, True
             return None, False
 
-    async def mark_post_published(self, post_id: int) -> bool:
+    async def mark_post_published(
+        self, post_id: int, channel_db_id: int = None,
+    ) -> bool:
         """
-        وسم منشور كمنشور.
-
-        ✅ v7.5.26 FIX-E: UPDATE شرطي (WHERE published = 0).
-        ✅ v7.5.26 FIX-B: إبطال كاش القناة فقط.
+        Mark a post as published, optionally enforcing channel ownership.
+        Existing one-argument callers retain their original behavior.
         """
         from database import TimeUtils
 
+        where = "id = ? AND published = 0"
+        params = [TimeUtils.utc_now(), post_id]
+        if channel_db_id is not None:
+            where += " AND channel_db_id = ?"
+            params.append(channel_db_id)
+
         affected = await self.execute(
             "UPDATE posts SET published = 1, published_at = ?, "
-            "fail_count = 0 WHERE id = ? AND published = 0",
-            (TimeUtils.utc_now(), post_id),
+            "fail_count = 0 WHERE " + where,
+            tuple(params),
         )
 
         if affected <= 0:
-            exists = await self.fetchval(
-                "SELECT 1 FROM posts WHERE id = ?",
-                (post_id,),
-            )
+            exists_sql = "SELECT 1 FROM posts WHERE id = ?"
+            exists_params = [post_id]
+            if channel_db_id is not None:
+                exists_sql += " AND channel_db_id = ?"
+                exists_params.append(channel_db_id)
+            exists = await self.fetchval(exists_sql, tuple(exists_params))
             if not exists:
                 return False
             logger.debug(
-                f"mark_post_published({post_id}): "
-                f"already published (idempotent)"
+                "mark_post_published(%s): already published (idempotent)",
+                post_id,
             )
 
         await self._invalidate_post_cache(post_id)
