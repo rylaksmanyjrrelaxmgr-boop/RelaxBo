@@ -108,6 +108,16 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 )
             """)
             await conn.execute("""
+                CREATE TABLE schedule (
+                    channel_db_id INTEGER PRIMARY KEY,
+                    schedule_type TEXT DEFAULT 'interval_minutes',
+                    interval_minutes INTEGER DEFAULT 12,
+                    interval_hours INTEGER DEFAULT 0,
+                    interval_days INTEGER DEFAULT 0,
+                    next_publish_date TIMESTAMPTZ
+                )
+            """)
+            await conn.execute("""
                 CREATE TABLE posts (
                     id INTEGER PRIMARY KEY,
                     channel_db_id INTEGER NOT NULL,
@@ -139,6 +149,10 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
             )
             await conn.execute(
                 "INSERT INTO user_channels (id, user_id) VALUES (44, 1)"
+            )
+            await conn.execute(
+                "INSERT INTO schedule (channel_db_id, next_publish_date) "
+                "VALUES (44, NOW() - INTERVAL '1 minute')"
             )
             for post_id, fail_count in posts:
                 await conn.execute(
