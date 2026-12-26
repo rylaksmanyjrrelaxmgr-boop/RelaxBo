@@ -117,6 +117,27 @@ class SecurityPenaltyCallbackRegressionTests(
                 )
                 self.assertFalse(required_keys - locale.keys())
 
+    async def test_penalty_hub_back_returns_to_group_security_settings(self):
+        settings = {}
+        async def translate(key, lang, fallback=None):
+            return fallback or key
+
+        with patch.object(
+            SecurityCallbacks, "_get_security_settings_cached",
+            new=AsyncMock(return_value=settings),
+        ), patch.object(
+            _callback_module, "_trans", side_effect=translate
+        ), patch.object(
+            _callback_module, "_safe_edit", new=AsyncMock()
+        ) as safe_edit:
+            await SecurityCallbacks._show_penalty_hub(
+                object(), SimpleNamespace(bot=object()), -100123, "en"
+            )
+
+        keyboard = safe_edit.await_args.kwargs["reply_markup"].inline_keyboard
+        back_button = keyboard[-1][0]
+        self.assertEqual(back_button.callback_data, "grp_set:-100123")
+
     async def test_penalty_hub_uses_localized_labels_and_preserves_routes(self):
         settings = {
             "auto_penalty": "mute",
