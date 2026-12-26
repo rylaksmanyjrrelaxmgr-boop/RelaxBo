@@ -3885,38 +3885,36 @@ class BackgroundTasks:
             delivery = await BackgroundTasks._publish_post(
                 bot, ch['channel_id'], post)
             if delivery in ("forbidden", "forbidden_partial"):
+                ban_confirmed = False
                 try:
-                    await DB.execute(
-                        "UPDATE user_channels SET banned = 1 WHERE id = ?",
-                        (ch["id"],),
+                    ban_confirmed = await DB.ban_channel_after_publish_forbidden(
+                        ch["id"], post["id"],
+                        release_claim=(delivery == "forbidden"),
                     )
                 except Exception as ban_error:
-                    logger.error(
-                        "PUBLISH-FORBIDDEN-BAN-FAILED channel=%s error=%s",
-                        ch["id"], ban_error, exc_info=True,
+                    logger.critical(
+                        "PUBLISH-FORBIDDEN-ATOMIC-STOP-FAILED "
+                        "channel=%s post=%s error=%s; claim retained",
+                        ch["id"], post["id"], ban_error, exc_info=True,
                     )
-                if delivery == "forbidden":
+                deleted = 0
+                if ban_confirmed:
                     try:
-                        await DB.release_post_publish_claim(
-                            post["id"], ch["id"])
-                    except Exception as release_error:
-                        logger.critical(
-                            "PUBLISH-FORBIDDEN-CLAIM-RELEASE-FAILED "
-                            "post=%s channel=%s error=%s",
-                            post["id"], ch["id"], release_error,
-                            exc_info=True,
+                        deleted = await DB.execute(
+                            "DELETE FROM posts WHERE channel_db_id = ? "
+                            "AND published = 0",
+                            (ch["id"],),
                         )
-                try:
-                    deleted = await DB.execute(
-                        "DELETE FROM posts WHERE channel_db_id = ? "
-                        "AND published = 0",
-                        (ch["id"],),
-                    )
-                except Exception as cleanup_error:
-                    deleted = 0
-                    logger.warning(
-                        "PUBLISH-FORBIDDEN-CLEANUP-FAILED channel=%s error=%s",
-                        ch["id"], cleanup_error, exc_info=True,
+                    except Exception as cleanup_error:
+                        logger.warning(
+                            "PUBLISH-FORBIDDEN-CLEANUP-FAILED channel=%s error=%s",
+                            ch["id"], cleanup_error, exc_info=True,
+                        )
+                else:
+                    logger.critical(
+                        "PUBLISH-FORBIDDEN-CLAIM-HELD channel=%s post=%s; "
+                        "channel ban was not confirmed",
+                        ch["id"], post["id"],
                     )
                 logger.warning(
                     "PUBLISH-FORBIDDEN channel=%s post=%s partial=%s "
@@ -3937,7 +3935,8 @@ class BackgroundTasks:
                 except Exception:
                     pass
                 return (
-                    "db_pending" if delivery == "forbidden_partial"
+                    "db_pending"
+                    if delivery == "forbidden_partial" or not ban_confirmed
                     else False
                 )
 
