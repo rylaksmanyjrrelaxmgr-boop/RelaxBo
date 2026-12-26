@@ -124,12 +124,15 @@ async def _safe_cleanup(app: Optional[Application]) -> bool:
             )
             return False
 
-    try:
-        await app.shutdown()
-    except asyncio.CancelledError:
-        raise
-    except Exception as error:
-        failures.append(("app.shutdown", error))
+    # PTB Application.shutdown() raises RuntimeError when initialize() never
+    # completed. In that state there are no initialized PTB resources to close.
+    if getattr(app, "_initialized", True) is not False:
+        try:
+            await app.shutdown()
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            failures.append(("app.shutdown", error))
 
     updater_running = bool(
         updater is not None and getattr(updater, "running", False)
@@ -461,12 +464,14 @@ async def stop_one(bid: int, timeout: float = 10.0) -> bool:
                         bid,
                     )
                     return False
-            try:
-                await app.shutdown()
-            except asyncio.CancelledError:
-                raise
-            except Exception as error:
-                failures.append(("app.shutdown", error))
+            # PTB shutdown is only valid after a successful initialize().
+            if getattr(app, "_initialized", True) is not False:
+                try:
+                    await app.shutdown()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as error:
+                    failures.append(("app.shutdown", error))
 
             updater_running = bool(
                 updater is not None and getattr(updater, "running", False)
