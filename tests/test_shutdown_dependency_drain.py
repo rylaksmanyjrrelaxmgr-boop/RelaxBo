@@ -282,6 +282,42 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         worker.cancel()
         await asyncio.gather(worker, return_exceptions=True)
 
+    async def test_group_log_empty_queue_timeout_is_not_treated_as_drained(self):
+        tree = ast.parse((ROOT / "group_log.py").read_text(encoding="utf-8"))
+        group_log_class = next(
+            node for node in tree.body
+            if isinstance(node, ast.ClassDef) and node.name == "GroupLog"
+        )
+        methods = [
+            node for node in group_log_class.body
+            if isinstance(node, ast.AsyncFunctionDef)
+            and node.name in {"drain", "shutdown"}
+        ]
+        module = ast.Module(body=methods, type_ignores=[])
+        ast.fix_missing_locations(module)
+        namespace = {"asyncio": asyncio, "logger": logging.getLogger(__name__)}
+        exec(compile(module, "group_log.py", "exec"), namespace)
+
+        class Queue:
+            async def join(self):
+                await asyncio.Event().wait()
+
+            def qsize(self):
+                return 0
+
+        class FakeGroupLog:
+            _queue = Queue()
+            _worker_task = None
+            stop_called = False
+
+            def stop(self):
+                self.stop_called = True
+
+        group_log = FakeGroupLog()
+        stopped = await namespace["shutdown"](group_log, drain_timeout=0.01)
+        self.assertFalse(stopped)
+        self.assertFalse(group_log.stop_called)
+
     def test_managed_bot_controls_abort_when_stop_is_not_confirmed(self):
         source = (ROOT / "handlers/handlers_managed_bots.py").read_text(encoding="utf-8")
         self.assertIn("if not await stop_one(bid):", source)
