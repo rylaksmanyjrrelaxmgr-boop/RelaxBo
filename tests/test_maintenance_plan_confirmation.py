@@ -197,6 +197,11 @@ class PostgresSizePreviewFailureTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("size metadata unavailable", result["size_error"])
         self.assertEqual(result["plan"][0]["skip_reason"], "within_limit")
 
+        preview_has_errors = _load_function(
+            "db_maintenance_commands.py", "_preview_has_errors", {}
+        )
+        self.assertTrue(preview_has_errors(result))
+
 
 class MaintenanceAllowedTablesTests(unittest.IsolatedAsyncioTestCase):
     async def test_run_maintenance_only_deletes_confirmed_tables(self):
