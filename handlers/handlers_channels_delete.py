@@ -712,12 +712,29 @@ async def _on_confirm_delete(
                 ]),
             )
         else:
-            await query.edit_message_text(
-                text=(
+            try:
+                active_claims = await DB.fetchval(
+                    "SELECT COUNT(*) FROM posts "
+                    "WHERE channel_db_id = ? AND published = 2",
+                    (channel_db_id,),
+                    default=0,
+                )
+            except Exception:
+                active_claims = 0
+            failure_text = (
+                "⚠️ <b>تعذر حذف القناة الآن</b>\n\n"
+                "يوجد منشور قيد الإرسال أو بنتيجة إرسال غير محسومة. "
+                "حافظنا على القناة والمنشور لمنع فقدانه أو تكرار نشره. "
+                "أعد المحاولة بعد مراجعة حالة النشر."
+                if int(active_claims or 0) > 0
+                else (
                     "❌ <b>فشل الحذف</b>\n\n"
                     "حدث خطأ أثناء الحذف. حاول لاحقاً أو "
                     "تواصل مع الدعم الفني."
-                ),
+                )
+            )
+            await query.edit_message_text(
+                text=failure_text,
                 parse_mode='HTML',
                 reply_markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton(
