@@ -109,3 +109,39 @@ async def run_bounded_diagnostic(name, coro_factory, timeout=20.0):
     except asyncio.CancelledError:
         # The caller stops waiting; the diagnostic continues under the lock.
         raise
+
+async def shutdown_diagnostics(timeout: float = 3.0) -> bool:
+    """Wait for detached diagnostics and their blocking workers before DB close.
+
+    User-facing diagnostic handlers may return after their response deadline
+    while the shielded diagnostic task continues. Shutdown must account for
+    that task and any thread-backed children before closing the shared DB pool.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + max(0.1, float(timeout))
+
+    while True:
+        active = _ACTIVE_DIAGNOSTIC_TASK
+        pending_tasks = {
+            task for task in _ACTIVE_DIAGNOSTIC_CHILD_TASKS
+            if task is not None and not task.done()
+        }
+        if active is not None and not active.done():
+            pending_tasks.add(active)
+
+        if not pending_tasks:
+            return True
+
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            names = sorted(
+                task.get_name() if hasattr(task, "get_name") else repr(task)
+                for task in pending_tasks
+            )
+            logger.error(
+                "DB-DIAGNOSTIC-SHUTDOWN-INCOMPLETE timeout=%.1fs tasks=%s",
+                timeout, names,
+            )
+            return False
+
+        await asyncio.wait(pending_tasks, timeout=remaining)
