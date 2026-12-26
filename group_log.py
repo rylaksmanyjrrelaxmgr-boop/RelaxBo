@@ -945,16 +945,18 @@ class GroupLog:
             logger.warning(
                 f"⚠️ GroupLog drain timeout — {remaining} رسالة متبقية"
             )
-            return remaining
+            # -1 distinguishes a timeout with an empty queue from a
+            # successful drain while the worker is still processing an item.
+            return -1
 
     async def shutdown(self, drain_timeout: float = 5.0) -> bool:
         """Drain queued logs, then confirm the worker has actually stopped."""
         remaining = await self.drain(timeout=drain_timeout)
-        if remaining:
+        if remaining != 0:
             logger.error(
-                "GroupLog shutdown could not drain %d queued item(s); "
+                "GroupLog shutdown drain timed out (queued=%d); "
                 "leaving worker active and refusing DB shutdown",
-                remaining,
+                max(0, remaining),
             )
             return False
         self.stop()
