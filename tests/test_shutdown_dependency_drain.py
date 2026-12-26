@@ -174,7 +174,11 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("if managed_stopped is False:", source)
         self.assertIn("if stopped is False:", source)
         self.assertIn("if not await _shutdown_detector_tasks", source)
+        self.assertIn("if not await _shutdown_group_log()", source)
         self.assertIn("Skipping DB pool close", source)
+        group_log_source = (ROOT / "group_log.py").read_text(encoding="utf-8")
+        self.assertIn("async def shutdown(self, drain_timeout: float = 5.0) -> bool:", group_log_source)
+        self.assertIn("GroupLog worker remains active", group_log_source)
 
         db_close_guards = [
             node for node in ast.walk(main)
