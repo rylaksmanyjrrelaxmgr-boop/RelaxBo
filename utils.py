@@ -3715,6 +3715,7 @@ class BackgroundTasks:
                     await asyncio.sleep(0.3)
 
         async def _send():
+            nonlocal delivery_confirmed
             if media_type == 'photo' and media_file_id:
                 sent = await bot.send_photo(
                     channel_id, media_file_id, caption=caption,
