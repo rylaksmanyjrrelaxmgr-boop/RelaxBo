@@ -216,6 +216,16 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         stopped = await namespace["shutdown"](group_log, drain_timeout=1.0)
         self.assertTrue(stopped)
 
+    def test_managed_bot_controls_abort_when_stop_is_not_confirmed(self):
+        source = (ROOT / "handlers/handlers_managed_bots.py").read_text(encoding="utf-8")
+        self.assertIn("if not await stop_one(bid):", source)
+        self.assertIn("أُلغِي الحذف ولم تُحذف إعداداته", source)
+
+        runner = (ROOT / "managed_bots_runner.py").read_text(encoding="utf-8")
+        restart = runner.split("async def restart_one(", 1)[1].split("\n\nasync def reload_messages", 1)[0]
+        self.assertIn("if not await stop_one(bid):", restart)
+        self.assertIn("return False", restart)
+
     def test_main_shutdown_requires_all_dependency_results_before_db_close(self):
         tree = ast.parse((ROOT / "bot.py").read_text(encoding="utf-8"))
         main = next(
