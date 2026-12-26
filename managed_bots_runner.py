@@ -103,6 +103,12 @@ async def _safe_cleanup(app: Optional[Application]) -> bool:
             raise
         except Exception as error:
             failures.append(("updater.stop", error))
+        if getattr(updater, "running", False):
+            logger.error(
+                "managed app cleanup incomplete: updater is still running; "
+                "preserving application resources for a later stop attempt"
+            )
+            return False
 
     if getattr(app, "running", False):
         try:
@@ -404,6 +410,13 @@ async def stop_one(bid: int, timeout: float = 10.0) -> bool:
                     raise
                 except Exception as error:
                     failures.append(("updater.stop", error))
+                if getattr(updater, "running", False):
+                    logger.error(
+                        "managed_bot #%s updater remains active; "
+                        "preserving application resources",
+                        bid,
+                    )
+                    return False
             if getattr(app, "running", False):
                 try:
                     await app.stop()
