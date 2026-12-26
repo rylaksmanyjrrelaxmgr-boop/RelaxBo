@@ -127,6 +127,26 @@ class PublishRecycleRegressionTests(unittest.IsolatedAsyncioTestCase):
         cache.get_next_post.assert_not_awaited()
         cache.set_next_post.assert_not_awaited()
 
+    async def test_auto_recycle_waits_until_next_schedule_is_due(self):
+        class _FutureScheduleDB(_RecycleDB):
+            async def fetchval(self, query, params, default=0):
+                self.fetchvals.append(query)
+                if "SELECT COUNT(*) FROM posts" in query:
+                    return 0
+                if "FROM schedule" in query:
+                    return 0
+                return 1
+
+        db = _FutureScheduleDB()
+        get_next_post = _load_get_next_post()
+
+        with patch.object(database, "CACHE_AVAILABLE", False):
+            result = await get_next_post(db, 44)
+
+        self.assertEqual(result, (None, False))
+        self.assertEqual(len(db.updates), 0)
+        self.assertIn("next_publish_date <= ?", db.fetchvals[2])
+
     async def test_auto_recycle_waits_for_active_publish_claim(self):
         class _ClaimedDB(_RecycleDB):
             async def fetchval(self, query, params, default=0):
