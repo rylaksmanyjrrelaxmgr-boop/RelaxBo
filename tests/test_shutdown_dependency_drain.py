@@ -127,6 +127,40 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(stopped)
         self.assertIsNone(ns["_weekly_task"])
 
+    async def test_message_task_drain_retains_pending_references(self):
+        ns = _extract_functions(
+            "handlers/handlers_message.py", {"_drain_tracked_tasks"},
+            {"asyncio": asyncio, "logger": logging.getLogger(__name__)},
+        )
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def resistant_task():
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await release.wait()
+                raise
+
+        task = asyncio.create_task(resistant_task())
+        tracked = {task}
+        await started.wait()
+
+        stopped = await ns["_drain_tracked_tasks"](
+            tracked, 0.02, "test task"
+        )
+        self.assertFalse(stopped)
+        self.assertIn(task, tracked)
+        self.assertFalse(task.done())
+
+        release.set()
+        stopped = await ns["_drain_tracked_tasks"](
+            tracked, 1.0, "test task"
+        )
+        self.assertTrue(stopped)
+        self.assertFalse(tracked)
+
     def test_main_shutdown_requires_all_dependency_results_before_db_close(self):
         tree = ast.parse((ROOT / "bot.py").read_text(encoding="utf-8"))
         main = next(
