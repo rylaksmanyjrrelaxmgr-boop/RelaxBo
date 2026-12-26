@@ -3695,8 +3695,10 @@ class BackgroundTasks:
         if not text and not media_type and not media_file_id:
             return False
         caption = text[:1024] if text else None
+        delivery_confirmed = False
 
         async def _send_followup_text():
+            nonlocal delivery_confirmed
             if not text:
                 return
             remaining = (
@@ -3708,6 +3710,7 @@ class BackgroundTasks:
                 chunk = remaining[i:i + 4096]
                 await bot.send_message(
                     channel_id, chunk, **_SEND_KWARGS)
+                delivery_confirmed = True
                 if i + 4096 < len(remaining):
                     await asyncio.sleep(0.3)
 
@@ -3716,45 +3719,53 @@ class BackgroundTasks:
                 sent = await bot.send_photo(
                     channel_id, media_file_id, caption=caption,
                     **_SEND_KWARGS)
+                delivery_confirmed = True
                 await _send_followup_text()
                 return sent
             elif media_type == 'video' and media_file_id:
                 sent = await bot.send_video(
                     channel_id, media_file_id, caption=caption,
                     **_SEND_KWARGS)
+                delivery_confirmed = True
                 await _send_followup_text()
                 return sent
             elif media_type == 'document' and media_file_id:
                 sent = await bot.send_document(
                     channel_id, media_file_id, caption=caption,
                     **_SEND_KWARGS)
+                delivery_confirmed = True
                 await _send_followup_text()
                 return sent
             elif media_type == 'audio' and media_file_id:
                 sent = await bot.send_audio(
                     channel_id, media_file_id, caption=caption,
                     **_SEND_KWARGS)
+                delivery_confirmed = True
                 await _send_followup_text()
                 return sent
             elif media_type == 'voice' and media_file_id:
                 sent = await bot.send_voice(
                     channel_id, media_file_id, **_SEND_KWARGS)
+                delivery_confirmed = True
                 await _send_followup_text()
                 return sent
             elif media_type == 'animation' and media_file_id:
                 sent = await bot.send_animation(
                     channel_id, media_file_id, caption=caption,
                     **_SEND_KWARGS)
+                delivery_confirmed = True
                 await _send_followup_text()
                 return sent
             elif media_type == 'sticker' and media_file_id:
                 sent = await bot.send_sticker(
                     channel_id, media_file_id, **_SEND_KWARGS)
+                delivery_confirmed = True
                 await _send_followup_text()
                 return sent
             elif media_type == 'video_note' and media_file_id:
                 sent = await bot.send_video_note(
                     channel_id, media_file_id, **_SEND_KWARGS)
+                delivery_confirmed = True
                 await _send_followup_text()
                 return sent
             if len(text) > 4096:
@@ -3762,15 +3773,33 @@ class BackgroundTasks:
                 for i in range(0, len(text), 4096):
                     sent = await bot.send_message(
                         channel_id, text[i:i + 4096], **_SEND_KWARGS)
+                    delivery_confirmed = True
                     if i + 4096 < len(text):
                         await asyncio.sleep(0.3)
                 return sent
-            return await bot.send_message(
+            sent = await bot.send_message(
                 channel_id, text if text else ".", **_SEND_KWARGS)
+            delivery_confirmed = True
+            return sent
 
         try:
             await _send()
             return True
+        except RetryAfter as e:
+            if not delivery_confirmed:
+                logger.warning(
+                    "PUBLISH-RATE-LIMIT-REJECTED post=%s channel=%s "
+                    "retry_after=%s; Telegram rejected before delivery",
+                    post.get("id"), channel_id, e.retry_after,
+                )
+                return False
+            logger.critical(
+                "PUBLISH-PARTIAL-DELIVERY post=%s channel=%s "
+                "RetryAfter=%s after prior chunk; claim retained",
+                post.get("id"), channel_id, e.retry_after,
+                exc_info=True,
+            )
+            return "ambiguous"
         except Exception as e:
             # Telegram may have accepted the request before the response was
             # lost. Keep published=2 and never issue a fallback/retry.
