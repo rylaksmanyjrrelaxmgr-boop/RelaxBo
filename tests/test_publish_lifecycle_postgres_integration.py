@@ -6,6 +6,7 @@ Each test gets a private schema and never touches application/production data.
 import os
 import uuid
 import asyncio
+from datetime import datetime, timedelta, timezone
 import unittest
 from contextlib import asynccontextmanager
 from unittest.mock import patch
@@ -61,6 +62,9 @@ class _PostgresPostsDB(ChannelsPostsMixin):
         status = await conn.execute(self._prepare(query), *params)
         return int(status.rsplit(" ", 1)[-1])
 
+    async def _fetchall_with_conn(self, conn, query, *params):
+        return await conn.fetch(self._prepare(query), *params)
+
     async def _fetchval_with_conn(self, conn, query, *params, default=None):
         value = await conn.fetchval(self._prepare(query), *params)
         return value if value is not None else default
@@ -95,7 +99,8 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
             await conn.execute("""
                 CREATE TABLE user_channels (
                     id INTEGER PRIMARY KEY,
-                    user_id BIGINT NOT NULL
+                    user_id BIGINT NOT NULL,
+                    removed_at TIMESTAMP
                 )
             """)
             await conn.execute("""
@@ -210,6 +215,55 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
             state = await conn.fetchval(
                 "SELECT published FROM posts WHERE id = 13")
         self.assertEqual(state, 0)
+
+    async def test_removed_channel_cleanup_skips_active_publish_claim(self):
+        await self._seed_channel([(13, 0)])
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE user_channels SET removed_at = NOW() - INTERVAL '30 days' "
+                "WHERE id = 44")
+            await conn.execute(
+                "UPDATE posts SET published = 2 WHERE id = 13")
+
+        cutoff = datetime.now(timezone.utc) - timedelta(days=10)
+        with (
+            patch.object(database, "DB_TYPE", "postgres"),
+            patch.object(database, "USE_POSTGRES", True),
+            patch.object(database, "USE_MYSQL", False),
+        ):
+            self.db._removed_col_cache = None
+            deleted = await self.db.hard_delete_removed_channels_before(cutoff)
+
+        self.assertEqual(deleted, 0)
+        async with self.pool.acquire() as conn:
+            self.assertEqual(
+                await conn.fetchval(
+                    "SELECT COUNT(*) FROM user_channels WHERE id = 44"),
+                1,
+            )
+            self.assertEqual(
+                await conn.fetchval(
+                    "SELECT published FROM posts WHERE id = 13"),
+                2,
+            )
+
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE posts SET published = 0 WHERE id = 13")
+        with (
+            patch.object(database, "DB_TYPE", "postgres"),
+            patch.object(database, "USE_POSTGRES", True),
+            patch.object(database, "USE_MYSQL", False),
+        ):
+            self.db._removed_col_cache = None
+            deleted = await self.db.hard_delete_removed_channels_before(cutoff)
+        self.assertEqual(deleted, 1)
+        async with self.pool.acquire() as conn:
+            self.assertEqual(
+                await conn.fetchval(
+                    "SELECT COUNT(*) FROM user_channels WHERE id = 44"),
+                0,
+            )
 
     async def test_recycle_returns_none_when_all_posts_reached_failure_limit(self):
         await self._seed_channel([(1, 3), (2, 4)])
