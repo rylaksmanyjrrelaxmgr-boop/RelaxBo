@@ -132,6 +132,8 @@ def _maintenance_plan_fingerprint(preview: Dict[str, Any]) -> str:
         })
     normalized = {
         "db_type": str(preview.get("db_type") or "").upper(),
+        "vacuum_scope": str(preview.get("vacuum_scope") or ""),
+        "size_error": str(preview.get("size_error") or ""),
         "total_deletions": int(preview.get("total_deletions") or 0),
         "has_errors": bool(preview.get("has_errors")),
         "protected_tables": sorted(
@@ -328,6 +330,8 @@ def _preview_has_errors(preview) -> bool:
     try:
         if not preview or not isinstance(preview, dict):
             return False
+        if preview.get("has_errors") or preview.get("size_error"):
+            return True
         plan = preview.get('plan', [])
         for item in plan:
             if not isinstance(item, dict):
@@ -661,6 +665,10 @@ async def db_maintenance_command(
                     allowed_tables=allowed_tables,
                     expected_counts=expected_counts,
                     allowed_vacuum_tables=allowed_vacuum_tables,
+                    allow_sqlite_database_vacuum=(
+                        str(fresh_preview.get("db_type") or "").upper() == "SQLITE"
+                        and fresh_preview.get("vacuum_scope") == "database"
+                    ),
                 )
             except Exception as exc:
                 logger.error("run_maintenance: %s", exc, exc_info=True)
