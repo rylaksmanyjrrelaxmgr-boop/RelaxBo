@@ -5658,7 +5658,8 @@ class MessageHandlers:
             except Exception as _we:
                 logger.warning("⚠️ warn_branch failed: %s", _we)
 
-        async def _penalty_branch():
+        async def _penalty_branch(_allow_followup=True):
+            nonlocal violation_count, violation_generation
             try:
                 if violation_count is None:
                     logger.warning(
@@ -5726,6 +5727,45 @@ class MessageHandlers:
                 _log_moderation_stage(
                     "penalty_claim_db", _stage_started,
                     chat_id, violation_type)
+                if not claimed and _allow_followup:
+                    # Re-check once; never poll while a different cycle is active.
+                    try:
+                        _snapshot = await DB.get_violation_counter_snapshot(
+                            user_id, chat_id)
+                    except Exception as _snapshot_error:
+                        logger.warning(
+                            "MODERATION-PENALTY-CLAIM-RECHECK-FAILED "
+                            "| chat=%s user=%s violation=%s error=%s",
+                            chat_id, user_id, violation_type,
+                            _snapshot_error)
+                        _snapshot = None
+                    if _snapshot:
+                        _current_count, _current_generation, _claimed_cycle = _snapshot
+                        _current_cycle = _current_generation - _current_count
+                        if (_current_count >= max_strikes
+                                and _claimed_cycle != _current_cycle):
+                            try:
+                                claimed = await DB.claim_violation_penalty(
+                                    user_id, chat_id,
+                                    expected_count=_current_count,
+                                    expected_generation=_current_generation,
+                                    threshold=max_strikes)
+                            except Exception as _retry_claim_error:
+                                logger.error(
+                                    "MODERATION-PENALTY-CLAIM-RETRY-FAILED "
+                                    "| chat=%s user=%s violation=%s error=%s",
+                                    chat_id, user_id, violation_type,
+                                    _retry_claim_error)
+                            if claimed:
+                                violation_count = _current_count
+                                violation_generation = _current_generation
+                                logger.info(
+                                    "MODERATION-PENALTY-CLAIM-RETRIED "
+                                    "| chat=%s user=%s violation=%s count=%s "
+                                    "generation=%s cycle=%s",
+                                    chat_id, user_id, violation_type,
+                                    violation_count, violation_generation,
+                                    _current_cycle)
                 if not claimed:
                     logger.info(
                         "MODERATION-PENALTY-CLAIM-SKIPPED "
@@ -5882,6 +5922,7 @@ class MessageHandlers:
                 #   (200-500ms) لا يحتاجها handler للمتابعة. نشغّلها في
                 #   الخلفية + reset_violation_count بالتوازي.
                 async def _send_penalty_msg_and_reset():
+                    nonlocal violation_count, violation_generation
                     try:
                         _msg_prefix = await _trans(
                             'violation_penalty_applied', lang,
@@ -5931,12 +5972,41 @@ class MessageHandlers:
                             )
                             break
                         if completed:
+                            _completed_cycle = violation_generation - violation_count
                             logger.info(
                                 "MODERATION-PENALTY-COMPLETE-SUCCEEDED "
                                 "| chat=%s user=%s violation=%s cycle=%s threshold=%s",
                                 chat_id, user_id, violation_type,
-                                violation_generation - violation_count,
-                                max_strikes)
+                                _completed_cycle, max_strikes)
+                            # Preserve later strikes and immediately queue the next
+                            # threshold cycle after the durable completion succeeds.
+                            try:
+                                _next_snapshot = await DB.get_violation_counter_snapshot(
+                                    user_id, chat_id)
+                                if _next_snapshot:
+                                    (_next_count, _next_generation,
+                                     _next_claimed_cycle) = _next_snapshot
+                                    _next_cycle = _next_generation - _next_count
+                                    if (_next_count >= max_strikes
+                                            and _next_claimed_cycle != _next_cycle):
+                                        violation_count = _next_count
+                                        violation_generation = _next_generation
+                                        logger.info(
+                                            "MODERATION-PENALTY-NEXT-CYCLE-READY "
+                                            "| chat=%s user=%s violation=%s "
+                                            "count=%s generation=%s cycle=%s",
+                                            chat_id, user_id, violation_type,
+                                            _next_count, _next_generation,
+                                            _next_cycle)
+                                        _spawn_tracked_task(
+                                            _penalty_branch(_allow_followup=False),
+                                            label="penalty-next-cycle")
+                            except Exception as _next_cycle_error:
+                                logger.warning(
+                                    "MODERATION-PENALTY-NEXT-CYCLE-CHECK-FAILED "
+                                    "| chat=%s user=%s violation=%s error=%s",
+                                    chat_id, user_id, violation_type,
+                                    _next_cycle_error)
                         else:
                             logger.warning(
                                 "MODERATION-PENALTY-COMPLETE-SKIPPED "
@@ -5949,7 +6019,10 @@ class MessageHandlers:
                     _send_penalty_msg_and_reset(),
                     label="penalty-msg-bg")
             except Exception as _pe:
-                logger.debug("penalty_branch: %s", _pe)
+                logger.exception(
+                    "MODERATION-PENALTY-BRANCH-FAILED "
+                    "| chat=%s user=%s violation=%s error=%s",
+                    chat_id, user_id, violation_type, _pe)
 
         try:
             await asyncio.gather(
