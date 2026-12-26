@@ -68,6 +68,8 @@ from utils import (
     TranslationManager,
 )
 
+from diagnostic_runner import run_bounded_diagnostic
+
 logger = logging.getLogger(__name__)
 
 
@@ -2608,7 +2610,9 @@ async def show_full_health(update: Update,
         return
 
     try:
-        report = await diagnose_full(force=True)
+        report = await run_bounded_diagnostic(
+            "full-health", lambda: diagnose_full(force=True), timeout=25.0
+        )
         if not report:
             report = "⚠️ لا توجد بيانات."
 
@@ -2730,7 +2734,9 @@ async def show_latency(update: Update,
         return
 
     try:
-        report = await diagnose_latency(force=True)
+        report = await run_bounded_diagnostic(
+            "latency", lambda: diagnose_latency(force=True), timeout=15.0
+        )
         if not report:
             report = "⚠️ لا توجد بيانات."
 
@@ -2816,7 +2822,9 @@ async def show_databases(update: Update,
         return
 
     try:
-        report = await diagnose_databases()
+        report = await run_bounded_diagnostic(
+            "databases", diagnose_databases, timeout=15.0
+        )
         if not report:
             report = "⚠️ لا توجد بيانات."
 
