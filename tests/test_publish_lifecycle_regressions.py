@@ -251,9 +251,13 @@ class PublishRecycleRegressionTests(unittest.IsolatedAsyncioTestCase):
         class _ClaimedDB(_RecycleDB):
             async def fetchval(self, query, params, default=0):
                 self.fetchvals.append(query)
+                return 1
+
+            async def _fetchval_with_conn(self, conn, query, *params, default=0):
+                self.fetchvals.append(query)
                 if "SELECT COUNT(*) FROM posts" in query:
                     return 1
-                return 1
+                return 44
 
         db = _ClaimedDB()
         get_next_post = _load_get_next_post()
