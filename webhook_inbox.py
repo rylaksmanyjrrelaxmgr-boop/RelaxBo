@@ -428,7 +428,7 @@ class WebhookInboxWorker:
             return True
 
         for task in tasks:
-            if not task.done() and not task.cancelling():
+            if not task.done() and not getattr(task, "cancelling", lambda: 0)():
                 task.cancel()
 
         done, pending = await asyncio.wait(
@@ -535,7 +535,7 @@ class WebhookInboxWorker:
                 return_when=asyncio.FIRST_COMPLETED,
             )
             if lost_waiter in done and lost_lease.is_set():
-                if not processing_task.done() and not processing_task.cancelling():
+                if not processing_task.done() and not getattr(processing_task, "cancelling", lambda: 0)():
                     processing_task.cancel()
                 done, pending = await asyncio.wait(
                     {processing_task}, timeout=2.0
@@ -609,7 +609,7 @@ class WebhookInboxWorker:
             if not lost_waiter.done():
                 lost_waiter.cancel()
             if heartbeat_task is not None and not heartbeat_task.done():
-                if not heartbeat_task.cancelling():
+                if not getattr(heartbeat_task, "cancelling", lambda: 0)():
                     heartbeat_task.cancel()
                 done, pending = await asyncio.wait(
                     {heartbeat_task}, timeout=1.0
