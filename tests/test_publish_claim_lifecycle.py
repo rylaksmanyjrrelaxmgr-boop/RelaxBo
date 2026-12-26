@@ -31,6 +31,7 @@ def _method(path, class_name, method_name):
         "_CAPTION_MEDIA_TYPES": {
             "photo", "video", "document", "audio", "animation",
         },
+        "RetryAfter": type("RetryAfter", (Exception,), {}),
     }
     exec(compile(isolated, path, "exec"), namespace)
     return namespace[method_name]
