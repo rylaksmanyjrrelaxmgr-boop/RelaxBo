@@ -532,6 +532,35 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("if not await stop_one(bid):", restart)
         self.assertIn("return False", restart)
 
+    async def test_final_event_loop_drain_has_a_bounded_timeout(self):
+        ns = _extract_functions(
+            "bot.py", {"_cancel_and_drain_pending_tasks"},
+            {"asyncio": asyncio, "logger": logging.getLogger(__name__)},
+        )
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def cancellation_resistant():
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await release.wait()
+                raise
+
+        task = asyncio.create_task(cancellation_resistant())
+        await started.wait()
+        drained = await ns["_cancel_and_drain_pending_tasks"](
+            {task}, timeout=0.01, label="test"
+        )
+        self.assertFalse(drained)
+        self.assertFalse(task.done())
+
+        release.set()
+        done, pending = await asyncio.wait({task}, timeout=1.0)
+        self.assertFalse(pending)
+        self.assertIn(task, done)
+
     def test_main_shutdown_requires_all_dependency_results_before_db_close(self):
         tree = ast.parse((ROOT / "bot.py").read_text(encoding="utf-8"))
         main = next(
