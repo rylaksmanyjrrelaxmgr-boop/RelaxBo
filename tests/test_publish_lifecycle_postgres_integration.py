@@ -369,6 +369,70 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 0,
             )
 
+    async def test_delete_post_preserves_active_publish_claim(self):
+        await self._seed_channel([(14, 0)])
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE posts SET published = 0 WHERE id = 14")
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            self.assertTrue(await self.db.claim_post_for_publish(14, 44))
+            deleted = await self.db.delete_post(1, 14, 44)
+
+        self.assertFalse(deleted)
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT published FROM posts WHERE id = 14")
+        self.assertEqual(row["published"], 2)
+
+    async def test_reset_posts_preserves_claim_and_resets_other_rows(self):
+        await self._seed_channel([(15, 0), (16, 0)])
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE posts SET published = 0 WHERE id = 15")
+        
+        with patch.object(database, "DB_TYPE", "postgres"):
+            self.assertTrue(await self.db.claim_post_for_publish(15, 44))
+            with (
+                patch.object(database, "CACHE_AVAILABLE", False),
+                patch.object(database.internal_cache, "invalidate") as invalidate,
+            ):
+                reset_count = await self.db.reset_posts(1, 44)
+
+        self.assertEqual(reset_count, 1)
+        self.assertEqual(invalidate.await_count, 3)
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT id, published FROM posts WHERE id IN (15, 16) "
+                "ORDER BY id")
+        self.assertEqual(
+            [(row["id"], row["published"]) for row in rows],
+            [(15, 2), (16, 0)],
+        )
+
+    async def test_delete_channel_is_blocked_by_active_publish_claim(self):
+        await self._seed_channel([(17, 0)])
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE posts SET published = 0 WHERE id = 17")
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            self.assertTrue(await self.db.claim_post_for_publish(17, 44))
+            deleted = await self.db.delete_channel(1, 44)
+
+        self.assertFalse(deleted)
+        async with self.pool.acquire() as conn:
+            self.assertEqual(
+                await conn.fetchval(
+                    "SELECT COUNT(*) FROM user_channels WHERE id = 44"),
+                1,
+            )
+            self.assertEqual(
+                await conn.fetchval(
+                    "SELECT published FROM posts WHERE id = 17"),
+                2,
+            )
+
     async def test_recycle_returns_none_when_all_posts_reached_failure_limit(self):
         await self._seed_channel([(1, 3), (2, 4)])
 
