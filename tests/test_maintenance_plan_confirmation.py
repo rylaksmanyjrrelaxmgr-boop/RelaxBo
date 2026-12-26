@@ -56,6 +56,7 @@ def _load_fingerprint():
 def _preview():
     return {
         "db_type": "POSTGRES",
+        "vacuum_scope": "tables",
         "total_deletions": 4,
         "has_errors": False,
         "protected_tables": ["users"],
@@ -102,6 +103,14 @@ class MaintenanceFingerprintTests(unittest.TestCase):
         second = _preview()
         second["plan"][0]["count"] = 5
         second["total_deletions"] = 5
+
+        self.assertNotEqual(fingerprint(first), fingerprint(second))
+
+    def test_fingerprint_changes_when_vacuum_scope_changes(self):
+        fingerprint = _load_fingerprint()
+        first = _preview()
+        second = _preview()
+        second["vacuum_scope"] = "database"
 
         self.assertNotEqual(fingerprint(first), fingerprint(second))
 
@@ -153,6 +162,40 @@ class NonPostgresMaintenancePreviewTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["plan"][0]["count"], 2)
         self.assertFalse(result["plan"][1]["over_limit"])
         self.assertEqual(result["plan"][1]["count"], 0)
+        self.assertEqual(result["vacuum_scope"], "database")
+
+
+class PostgresSizePreviewFailureTests(unittest.IsolatedAsyncioTestCase):
+    async def test_size_query_failure_marks_preview_incomplete(self):
+        class FakeDB:
+            async def fetchall(self, sql, params=()):
+                raise RuntimeError("size metadata unavailable")
+
+        namespace = {
+            "Dict": Dict,
+            "Any": Any,
+            "logger": logging.getLogger(__name__),
+            "_get_db": lambda: FakeDB(),
+            "_get_db_type": lambda: "POSTGRES",
+            "_is_postgres": lambda: True,
+            "_CLEANUP_POLICY": {
+                "posts": {
+                    "protected": False, "date_column": "created_at",
+                    "retention": 30, "max_mb": 10,
+                },
+            },
+            "_SQL_TABLE_TOTAL_SIZE": "size-query",
+            "_fmt_bytes": lambda value: str(value),
+            "_get_all_table_names": AsyncMock(return_value=["posts"]),
+        }
+        preview = _load_function(
+            "db_diagnostics.py", "preview_maintenance", namespace
+        )
+        result = await preview()
+
+        self.assertTrue(result["has_errors"])
+        self.assertIn("size metadata unavailable", result["size_error"])
+        self.assertEqual(result["plan"][0]["skip_reason"], "within_limit")
 
 
 class MaintenanceAllowedTablesTests(unittest.IsolatedAsyncioTestCase):
@@ -311,6 +354,7 @@ class MaintenanceConfirmationTests(unittest.IsolatedAsyncioTestCase):
             allowed_tables=["posts"],
             expected_counts={"posts": 4},
             allowed_vacuum_tables=["posts", "users"],
+            allow_sqlite_database_vacuum=False,
         )
         status_message.edit_text.assert_awaited_once()
         self.assertNotIn("_maint_pending", context.user_data)
@@ -397,6 +441,7 @@ class MaintenanceBoundedExecutionTests(unittest.IsolatedAsyncioTestCase):
                     allowed_tables=["posts"],
                     expected_counts={"posts": 5},
                     allowed_vacuum_tables=["posts"],
+                    allow_sqlite_database_vacuum=(db_type == "SQLITE"),
                 )
 
                 delete_sql = next(
@@ -427,6 +472,28 @@ class MaintenanceBoundedExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             [sql for sql in executed if "VACUUM ANALYZE" in sql],
             ['VACUUM ANALYZE "posts"'],
+        )
+
+    async def test_sqlite_database_vacuum_is_skipped_without_explicit_approval(self):
+        executed = []
+        namespace = self._namespace(
+            current_count=5, executed=executed, db_type="SQLITE"
+        )
+        run = _load_function(
+            "db_diagnostics.py", "run_maintenance", namespace
+        )
+
+        result = await run(
+            allowed_tables=[],
+            expected_counts={},
+            allowed_vacuum_tables=["posts", "comments"],
+        )
+
+        self.assertNotIn("VACUUM", executed)
+        self.assertEqual(result["vacuum"]["success"], 0)
+        self.assertIn(
+            "not explicitly confirmed",
+            result["vacuum"]["details"][0][2],
         )
 
 
