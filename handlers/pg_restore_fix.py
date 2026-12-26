@@ -357,29 +357,38 @@ _NULLMARK = chr(92) + "N"         # NULL في صيغة COPY النصية
 _ENDMARK = chr(92) + "."           # نهاية COPY block
 
 
+class _RestoreConflictError(ValueError):
+    """A backup has conflicting rows for a target PRIMARY KEY/UNIQUE key."""
+
+
+
 def _key_specs() -> dict:
-    """🆕 v9.7.34: {table: [[cols...], ...]} — مفاتيح كل جدول المتوقعة
-    (PRIMARY KEY/UNIQUE من database_tables.PG_KEY_CONSTRAINTS)."""
+    """Return {table: [(constraint_kind, columns), ...]} from PG schema specs."""
     try:
         from database_tables import PG_KEY_CONSTRAINTS
         specs = {}
-        for table, _kind, cols in PG_KEY_CONSTRAINTS:
-            specs.setdefault(table, []).append(list(cols))
+        for table, kind, cols in PG_KEY_CONSTRAINTS:
+            specs.setdefault(table, []).append((str(kind), list(cols)))
         return specs
     except Exception:
         return {
-            "group_security": [["chat_id"]],
-            "auto_reply_settings": [["chat_id"]],
-            "chat_locks": [["chat_id"]],
-            "group_rules": [["chat_id"]],
-            "bot_groups": [["chat_id"]],
-            "banned_words": [["word", "chat_id"]],
-            "auto_replies": [["chat_id", "keyword"]],
-            "user_groups_link": [["user_id", "chat_id"]],
-            "group_admins": [["chat_id", "user_id"]],
-            "user_warnings": [["user_id", "chat_id"]],
-            "user_violations": [["user_id", "chat_id"]],
-            "violation_penalties": [["chat_id", "violation_type"]],
+            "group_security": [("PRIMARY KEY", ["chat_id"])],
+            "auto_reply_settings": [("PRIMARY KEY", ["chat_id"])],
+            "chat_locks": [("PRIMARY KEY", ["chat_id"])],
+            "group_rules": [("PRIMARY KEY", ["chat_id"])],
+            "bot_groups": [("PRIMARY KEY", ["chat_id"])],
+            "banned_words": [
+                ("PRIMARY KEY", ["id"]),
+                ("UNIQUE", ["word", "chat_id"]),
+            ],
+            "auto_replies": [("PRIMARY KEY", ["chat_id", "keyword"])],
+            "user_groups_link": [("PRIMARY KEY", ["user_id", "chat_id"])],
+            "group_admins": [("PRIMARY KEY", ["chat_id", "user_id"])],
+            "user_warnings": [("PRIMARY KEY", ["user_id", "chat_id"])],
+            "user_violations": [("PRIMARY KEY", ["user_id", "chat_id"])],
+            "violation_penalties": [
+                ("PRIMARY KEY", ["chat_id", "violation_type"])
+            ],
         }
 
 
@@ -404,14 +413,22 @@ def _parse_copy_header(line: str):
     return tbl, cols
 
 
-def _dedupe_rows(rows, colnames, spec_list):
-    """حذف الصفوف المكررة (نُبقي الأخير) لكل مفتاح في spec_list.
+def _dedupe_rows(rows, colnames, spec_list, table_name="<unknown>"):
+    """Remove only identical duplicate rows for each target key.
 
-    صفوف NULL المفتاح لا تُعتبر مكررة (UNIQUE يسمح بتعددها).
-    يعيد (الصفوف المُبقاة، عدد المحذوفات)."""
+    NULL UNIQUE keys are preserved; NULL PRIMARY KEY values abort restore.
+    Conflicting rows sharing a non-NULL key raise _RestoreConflictError.
+    Returns (kept rows, removed identical copies)."""
     kept = rows
     removed = 0
-    for cols in spec_list:
+    for spec in spec_list:
+        if (
+            isinstance(spec, tuple) and len(spec) == 2
+            and spec[0] in ("PRIMARY KEY", "UNIQUE")
+        ):
+            kind, cols = spec
+        else:
+            kind, cols = "UNIQUE", spec
         try:
             idxs = [colnames.index(c) for c in cols]
         except ValueError:
@@ -428,11 +445,24 @@ def _dedupe_rows(rows, colnames, spec_list):
                     break
                 key.append(v)
             if null_key:
+                if kind == "PRIMARY KEY":
+                    raise _RestoreConflictError(
+                        "NULL value found in PRIMARY KEY columns "
+                        f"({', '.join(cols)}) in table {table_name}; "
+                        "refusing to discard data"
+                    )
                 out.append(row)
                 continue
             k = tuple(key)
             if k in seen:
-                out[seen[k]] = None     # الصف الأقدم يُسقط — الأخير يبقى
+                previous = out[seen[k]]
+                if previous != row:
+                    raise _RestoreConflictError(
+                        "conflicting rows in table "
+                        f"{table_name} share a non-null unique key "
+                        f"({', '.join(cols)}); refusing to discard data"
+                    )
+                out[seen[k]] = None
                 removed += 1
             seen[k] = len(out)
             out.append(row)
@@ -441,9 +471,11 @@ def _dedupe_rows(rows, colnames, spec_list):
 
 
 def _dedupe_plain_sql_file(src: Path, dst: Path) -> int:
-    """🆕 v9.7.34-DEDUP: يمر على ملف pg_dump نصي وينظف COPY blocks
-    للجداول ذات مفاتيح (نُبقي الصف الأخير لكل مفتاح).
-    الخطوط الأخرى تُمرَّر كما هي. يعيد عدد الصفوف المحذوفة."""
+    """Clean COPY blocks without silently discarding conflicting data.
+
+    Identical duplicate copies may be removed; conflicting duplicate keys
+    raise _RestoreConflictError. Other SQL lines pass through unchanged.
+    """
     specs = _key_specs()
     removed_total = 0
     fin = open(src, "r", encoding="utf-8", errors="surrogateescape")
@@ -465,7 +497,7 @@ def _dedupe_plain_sql_file(src: Path, dst: Path) -> int:
             stripped = line.rstrip(_NL)
             if stripped == _ENDMARK:
                 kept, removed = _dedupe_rows(
-                    rows, colnames, spec_list)
+                    rows, colnames, spec_list, table_name=table)
                 removed_total += removed
                 for r in kept:
                     fout.write(_TAB.join(r) + _NL)
@@ -527,7 +559,8 @@ async def _restore_sqlite(sqlite_path: Path, dsn: str) -> dict:
         if not _spec_list or not _rows:
             continue
         _kept, _removed = _dedupe_rows(
-            [list(r) for r in _rows], list(_cols_sql), _spec_list)
+            [list(r) for r in _rows], list(_cols_sql), _spec_list,
+            table_name=_t)
         if _removed:
             data[_t] = (_cols_sql, [tuple(r) for r in _kept])
             dedup_removed += _removed
@@ -713,6 +746,16 @@ async def _restore_plain_sql(sql_path: Path, dsn: str, env=None) -> dict:
             except Exception:
                 pass
             tmp_dedup = None
+    except _RestoreConflictError as e:
+        if tmp_dedup is not None:
+            try:
+                tmp_dedup.unlink()
+            except Exception:
+                pass
+        return _err(
+            "تم إيقاف الاستعادة لحماية البيانات: " + str(e),
+            mode="plain_sql",
+        )
     except Exception as e:
         logger.warning(f"⚠️ dedupe pre-pass: {e} — psql على الملف الأصلي")
         if tmp_dedup is not None:
