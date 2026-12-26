@@ -878,51 +878,107 @@ class SecurityCallbacks:
 
     @staticmethod
     async def _show_penalty_hub(query, context, chat_id, lang):
-        """🆕 v5.7.69: عرض كل العقوبات في قائمة واحدة موحّدة."""
+        """Show the consolidated, localized group-penalty menu."""
         try:
             settings = await SecurityCallbacks._get_security_settings_cached(
                 chat_id) or {}
-            _PL = {'mute': '🔇 كتم', 'ban': '🚫 حظر', 'kick': '👢 طرد',
-                    'restrict': '🔒 تقييد', 'warn': '⚠️ تحذير',
-                    'none': '✅ لا عقوبة'}
-            def _fd(secs):
-                if not secs or secs == 0: return 'دائم'
-                if secs >= 86400: return f'{secs // 86400}ي'
-                if secs >= 3600: return f'{secs // 3600}س'
-                if secs >= 60: return f'{secs // 60}د'
-                return f'{secs}ث'
+            penalty_labels = {
+                'mute': await _trans('sec_penalty_mute', lang, "🔇 Mute"),
+                'ban': await _trans('sec_penalty_ban', lang, "🚫 Ban"),
+                'kick': await _trans('sec_penalty_kick', lang, "👢 Kick"),
+                'restrict': await _trans(
+                    'sec_penalty_restrict', lang, "🔒 Restrict"),
+                'warn': await _trans('act_warn', lang, "⚠️ Warn"),
+                'none': await _trans('sec_penalty_none', lang, "🚫 None"),
+            }
+
+            async def _format_duration(seconds):
+                seconds = max(0, _coerce_int(seconds, 0))
+                if seconds == 0:
+                    return await _trans(
+                        'duration_permanent', lang, "Permanent")
+                if seconds >= 86400:
+                    amount, unit_key, fallback = (
+                        seconds // 86400, 'unit_days', 'd')
+                elif seconds >= 3600:
+                    amount, unit_key, fallback = (
+                        seconds // 3600, 'unit_hours', 'h')
+                elif seconds >= 60:
+                    amount, unit_key, fallback = (
+                        seconds // 60, 'unit_minutes', 'm')
+                else:
+                    amount, unit_key, fallback = (
+                        seconds, 'unit_seconds', 's')
+                unit = await _trans(unit_key, lang, fallback)
+                return f"{amount}{unit}"
+
+            links_label = await _trans('sec_links', lang, "🔗 Links")
+            mentions_label = await _trans(
+                'sec_mentions', lang, "👤 Mentions")
+            warnings_label = await _trans(
+                'sec_warn', lang, "⚠️ Warnings")
+            delete_label = await _trans(
+                'sec_del_pen', lang, "⚖️ Delete penalty")
+            flood_label = await _trans(
+                'sec_flood', lang, "🌊 Flood")
+            night_label = await _trans(
+                'sec_night', lang, "🌙 Night")
+            durations_label = await _trans(
+                'sec_penalty_durations', lang, "⏳ Penalty durations")
+            violations_label = await _trans(
+                'sec_violation_settings', lang, "⚖️ Violation penalties")
+            title = await _trans('sec_penalty', lang, "⚖️ Penalties")
+
             kb = []
-            ap = settings.get('auto_penalty', 'none')
-            ad = int(settings.get('auto_mute_duration', 3600) or 3600)
+            auto_penalty = settings.get('auto_penalty', 'none')
+            auto_duration = _coerce_int(
+                settings.get('auto_mute_duration', 3600), 3600)
             kb.append([InlineKeyboardButton(
-                f"🔗 الروابط والمنشنات: {_PL.get(ap, ap)} ({_fd(ad)})",
+                f"{links_label} / {mentions_label}: "
+                f"{penalty_labels.get(auto_penalty, auto_penalty)} "
+                f"({await _format_duration(auto_duration)})",
                 callback_data=f"sec_penalty:{chat_id}")])
-            wp = settings.get('warn_penalty', 'mute')
-            wd = int(settings.get('warn_penalty_duration', 3600) or 3600)
+            warn_penalty = settings.get('warn_penalty', 'mute')
+            warn_duration = _coerce_int(
+                settings.get('warn_penalty_duration', 3600), 3600)
             kb.append([InlineKeyboardButton(
-                f"⚠️ التحذيرات: {_PL.get(wp, wp)} ({_fd(wd)})",
+                f"{warnings_label}: "
+                f"{penalty_labels.get(warn_penalty, warn_penalty)} "
+                f"({await _format_duration(warn_duration)})",
                 callback_data=f"sec_warn_penalty:{chat_id}")])
-            dp = settings.get('delete_penalty', 'none')
+            delete_penalty = settings.get('delete_penalty', 'none')
             kb.append([InlineKeyboardButton(
-                f"🗑️ الحذف: {_PL.get(dp, dp)}",
+                f"{delete_label}: "
+                f"{penalty_labels.get(delete_penalty, delete_penalty)}",
                 callback_data=f"sec_del_pen:{chat_id}")])
-            fp = settings.get('antiflood_penalty', 'mute')
+            flood_penalty = settings.get('antiflood_penalty', 'mute')
             kb.append([InlineKeyboardButton(
-                f"🌊 الفيضان: {_PL.get(fp, fp)}",
+                f"{flood_label}: "
+                f"{penalty_labels.get(flood_penalty, flood_penalty)}",
                 callback_data=f"sec_antiflood_settings:{chat_id}")])
-            np_ = settings.get('night_mode_action', 'mute')
+            night_action = settings.get('night_mode_action', 'mute')
+            night_action_label = (
+                await _trans('night_mode', lang, "Night mode")
+                if night_action == 'none'
+                else penalty_labels.get(night_action, night_action)
+            )
             kb.append([InlineKeyboardButton(
-                f"🌙 الوضع الليلي: " + ("🔒 إغلاق" if np_ == "restrict" else ("🤐 كتم الكل" if np_ == "mute" else ("✅ مفتوح" if np_ == "none" else _PL.get(np_, np_)))),
+                f"{night_label}: {night_action_label}",
                 callback_data=f"sec_night_settings:{chat_id}")])
             kb.append([
-                InlineKeyboardButton("⏱️ مدد العقوبات", callback_data=f"sec_penalty_durations:{chat_id}"),
-                InlineKeyboardButton("🚨 مخالفات", callback_data=f"sec_violation_settings:{chat_id}")
+                InlineKeyboardButton(
+                    durations_label,
+                    callback_data=f"sec_penalty_durations:{chat_id}"),
+                InlineKeyboardButton(
+                    violations_label,
+                    callback_data=f"sec_violation_settings:{chat_id}")
             ])
             kb.append([InlineKeyboardButton(
                 KeyboardFactory.get_text("back", lang),
                 callback_data=f"sec_close:{chat_id}")])
-            await _safe_edit(query, "⚖️ العقوبات",
-                reply_markup=InlineKeyboardMarkup(kb), bot=context.bot)
+            await _safe_edit(
+                query, title, reply_markup=InlineKeyboardMarkup(kb),
+                bot=context.bot)
         except Exception as e:
             logger.error(f"_show_penalty_hub: {e}", exc_info=True)
 
@@ -1968,7 +2024,7 @@ class SecurityCallbacks:
                 return True
             await SecurityCallbacks._show_penalty_hub(
                 query, context, chat_id, lang)
-            return
+            return True
 
         # ─── sec_penalty_durations:<chat> ─────────────────────────
         if data.startswith("sec_penalty_durations:"):
@@ -2259,9 +2315,9 @@ class SecurityCallbacks:
                 # v5.7.79: button-based violation strikes selection
         if data.startswith("set_violation_strikes:"):
             parts = data.split(":")
-            chat_id = _coerce_int(parts[1]) if len(parts) > 1 else None
-            count = _coerce_int(parts[2]) if len(parts) > 2 else 3
-            if chat_id is None:
+            chat_id = _coerce_int(parts[1], None) if len(parts) > 1 else None
+            count = _coerce_int(parts[2], -1) if len(parts) > 2 else -1
+            if chat_id is None or not 1 <= count <= 100:
                 return await _invalid_data(query, context, lang)
             if not await _require_sec_auth(query, context, user_id,
                                             chat_id, lang):
