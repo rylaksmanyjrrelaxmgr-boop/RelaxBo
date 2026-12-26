@@ -32,6 +32,7 @@ def _method(path, class_name, method_name):
             "photo", "video", "document", "audio", "animation",
         },
         "RetryAfter": type("RetryAfter", (Exception,), {}),
+        "Forbidden": type("Forbidden", (Exception,), {}),
     }
     exec(compile(isolated, path, "exec"), namespace)
     return namespace[method_name]
