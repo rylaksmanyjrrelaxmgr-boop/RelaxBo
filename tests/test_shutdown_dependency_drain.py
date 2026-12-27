@@ -611,14 +611,14 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await shutdown)
         self.assertLess(
             order.index("application.stop.finished"),
-            order.index("detectors.shutdown"),
-        )
-        self.assertLess(
-            order.index("detectors.shutdown"),
             order.index("group_log.shutdown"),
         )
         self.assertLess(
             order.index("group_log.shutdown"),
+            order.index("detectors.shutdown"),
+        )
+        self.assertLess(
+            order.index("detectors.shutdown"),
             order.index("application.shutdown"),
         )
 
@@ -657,7 +657,7 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertFalse(result)
         self.assertEqual(
-            order, ["application.stop", "detectors.shutdown"]
+            order, ["application.stop", "group_log.shutdown", "detectors.shutdown"]
         )
 
     async def test_incomplete_other_dependencies_stop_app_but_skip_executor_and_group_log(self):
