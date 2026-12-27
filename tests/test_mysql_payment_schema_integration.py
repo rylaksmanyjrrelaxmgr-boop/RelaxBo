@@ -95,9 +95,6 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self._execute("DROP TABLE IF EXISTS gift_codes")
         await self._execute("DROP TABLE IF EXISTS invoices")
         await self._execute("DROP TABLE IF EXISTS user_violations")
-        await self._execute("DROP TABLE IF EXISTS subscriptions")
-        await self._execute("DROP TABLE IF EXISTS plans")
-        await self._execute("DROP TABLE IF EXISTS users")
         await self._execute(
             """
             CREATE TABLE gift_codes (
@@ -167,9 +164,6 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 await self._execute("DROP TABLE IF EXISTS gift_codes")
                 await self._execute("DROP TABLE IF EXISTS invoices")
                 await self._execute("DROP TABLE IF EXISTS user_violations")
-                await self._execute("DROP TABLE IF EXISTS subscriptions")
-                await self._execute("DROP TABLE IF EXISTS plans")
-                await self._execute("DROP TABLE IF EXISTS users")
             finally:
                 await self.conn.ensure_closed()
         if getattr(self, "database_module", None) is not None:
