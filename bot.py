@@ -2406,7 +2406,7 @@ async def _fetch_pg_activity_cached() -> Dict[str, Any]:
             "total": int(data["total"]),
             "idle_in_tx": int(data.get("idle_in_tx") or 0),
         }
-        _pm_last_query_ts = now
+        _pm_last_query_ts = time.monotonic()
         _pm_last_query_result = normalized
         return {**normalized, "_status": "VALID", "_age_sec": 0.0}
     except asyncio.CancelledError:
