@@ -82,7 +82,7 @@ class PaymentNotificationOutboxLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kwargs, {"max_attempts": worker._MAX_ATTEMPTS})
 
     async def test_exception_on_final_attempt_moves_to_dead_letter_and_alerts(self):
-        row = self._row(attempts=worker._MAX_ATTEMPTS - 1)
+        row = self._row(attempts=worker._MAX_ATTEMPTS)
         claim = AsyncMock(side_effect=[row, None])
         retry = AsyncMock(return_value=True)
         alert = AsyncMock()
@@ -108,8 +108,36 @@ class PaymentNotificationOutboxLoopTests(unittest.IsolatedAsyncioTestCase):
             worker._MAX_ATTEMPTS, "Telegram unavailable",
         )
 
+    async def test_expired_worker_leases_consume_attempt_budget_without_resending(self):
+        row = self._row(attempts=worker._MAX_ATTEMPTS + 1)
+        claim = AsyncMock(side_effect=[row, None])
+        retry = AsyncMock(return_value=True)
+        alert = AsyncMock()
+        send = AsyncMock()
+
+        patches = (
+            patch.object(worker.DB, "claim_payment_notification", claim),
+            patch.object(worker.DB, "mark_payment_notification_sent", AsyncMock()),
+            patch.object(worker.DB, "retry_payment_notification", retry),
+            patch.object(worker, "_send_with_lease_heartbeat", send),
+            patch.object(worker, "_alert_payment_notification_dead_letter", alert),
+        )
+        await self._run_until_next_sleep(patches)
+
+        send.assert_not_awaited()
+        retry.assert_awaited_once()
+        self.assertEqual(
+            retry.await_args.args[:3],
+            (901, "claim-901", worker._MAX_ATTEMPTS + 1),
+        )
+        alert.assert_awaited_once_with(
+            unittest.mock.ANY, 901, 42001,
+            worker._MAX_ATTEMPTS + 1,
+            "delivery attempt budget exhausted after an expired worker lease",
+        )
+
     async def test_dead_letter_alert_is_not_sent_when_database_rejects_retry(self):
-        row = self._row(attempts=worker._MAX_ATTEMPTS - 1)
+        row = self._row(attempts=worker._MAX_ATTEMPTS)
         claim = AsyncMock(side_effect=[row, None])
         retry = AsyncMock(return_value=False)
         alert = AsyncMock()
