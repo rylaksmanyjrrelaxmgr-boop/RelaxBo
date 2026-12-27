@@ -68,9 +68,17 @@ def _payment_notification_admin_ids():
     from config import CONFIG
 
     ids = set()
+    developers = getattr(CONFIG, "DEVELOPER_IDS", ()) or ()
+    if isinstance(developers, (str, int)):
+        developers = (developers,)
+    else:
+        try:
+            developers = tuple(developers)
+        except TypeError:
+            developers = (developers,)
     for value in (
         getattr(CONFIG, "PRIMARY_OWNER_ID", 0),
-        *(getattr(CONFIG, "DEVELOPER_IDS", ()) or ()),
+        *developers,
     ):
         try:
             user_id = int(value or 0)
