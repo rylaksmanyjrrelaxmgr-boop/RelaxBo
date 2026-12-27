@@ -180,10 +180,17 @@ class PoolMonitorAsyncBehaviorTests(unittest.IsolatedAsyncioTestCase):
         })
         with self.assertRaises(asyncio.CancelledError):
             await ns["pool_health_monitor"]()
-        messages = " ".join(
-            str(call.args) for call in logger.info.call_args_list + logger.warning.call_args_list
+        calls = logger.info.call_args_list + logger.warning.call_args_list + logger.error.call_args_list
+        self.assertTrue(
+            any(
+                call.args
+                and "pool_max=%d" in str(call.args[0])
+                and len(call.args) > 3
+                and call.args[3] == 7
+                for call in calls
+            ),
+            f"effective pool limit was not logged as 7: {calls!r}",
         )
-        self.assertIn("pool_max=7", messages)
 
 
 if __name__ == "__main__":
