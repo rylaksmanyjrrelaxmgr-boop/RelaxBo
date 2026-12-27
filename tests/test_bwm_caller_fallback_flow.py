@@ -1,4 +1,4 @@
-"Integration regression tests for the banned-word caller fallback branch.
+"""Integration regression tests for the banned-word caller fallback branch.
 
 These tests execute the actual AST branch from handlers_message.py rather than
 checking its shape. They intentionally stub Telegram side effects.
