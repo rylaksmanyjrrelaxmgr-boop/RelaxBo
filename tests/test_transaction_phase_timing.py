@@ -62,6 +62,7 @@ class TransactionPhaseTimingTests(unittest.IsolatedAsyncioTestCase):
         self.db._return_connection.assert_awaited_once_with(self.conn)
         self.db._destroy_connection.assert_not_awaited()
         self.assertIn("transaction_body", self.logged_phases)
+        self.assertIn("transaction_rollback", self.logged_phases)
         self.assertIn("transaction_connection_return", self.logged_phases)
         self.assertIn("transaction_total", self.logged_phases)
 
