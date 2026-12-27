@@ -69,6 +69,14 @@ class PaymentNotificationOutboxTests(unittest.TestCase):
         self.assertIn("locked_until > {}", SUBSCRIPTIONS[renew_start:renew_end])
         self.assertIn("locked_until > {}", SUBSCRIPTIONS[sent_start:retry_start])
         self.assertIn("locked_until > {}", SUBSCRIPTIONS[retry_start:retry_end])
+        claim_start = SUBSCRIPTIONS.index("async def claim_payment_notification")
+        claim_end = SUBSCRIPTIONS.index(
+            "async def renew_payment_notification_lease", claim_start
+        )
+        self.assertIn("attempts = attempts + 1", SUBSCRIPTIONS[claim_start:claim_end])
+        self.assertNotIn(
+            "attempts = attempts + 1", SUBSCRIPTIONS[retry_start:retry_end]
+        )
 
     def test_worker_is_supervised_and_payment_handler_does_not_send_success_inline(self):
         self.assertIn(
