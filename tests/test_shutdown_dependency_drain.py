@@ -685,6 +685,39 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(ns["_DEFAULT_EXECUTOR_SHUTDOWN_TASK"])
         self.assertEqual(len(pool_calls), 2)
 
+    async def test_detector_executor_shutdown_rejects_pending_task_from_another_loop(self):
+        ns = _extract_functions(
+            "handlers/handlers_message_detectors.py",
+            {"shutdown_default_executor"},
+            {
+                "asyncio": asyncio,
+                "Optional": Optional,
+                "logger": logging.getLogger(__name__),
+                "_shutdown_shared_pool": lambda: pool_calls.append(True),
+                "_DEFAULT_EXECUTOR_SHUTDOWN_TASK": None,
+            },
+        )
+        pool_calls = []
+        old_loop = asyncio.new_event_loop()
+        old_task = old_loop.create_task(asyncio.sleep(60))
+        ns["_DEFAULT_EXECUTOR_SHUTDOWN_TASK"] = old_task
+        try:
+            result = await ns["shutdown_default_executor"](
+                asyncio.get_running_loop(), timeout=0.01
+            )
+            self.assertFalse(result)
+            self.assertIs(ns["_DEFAULT_EXECUTOR_SHUTDOWN_TASK"], old_task)
+            self.assertFalse(old_task.done())
+            self.assertFalse(old_task.cancelled())
+            self.assertEqual(pool_calls, [True])
+        finally:
+            old_task.cancel()
+            try:
+                old_loop.run_until_complete(old_task)
+            except asyncio.CancelledError:
+                pass
+            old_loop.close()
+
     async def test_detector_shutdown_false_result_blocks_dependency_completion(self):
         async def shutdown_default_executor(loop=None, timeout=3.0):
             return False
