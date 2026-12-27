@@ -518,6 +518,54 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
             )
 
 
+    async def test_mysql_two_workers_cannot_claim_the_same_notification(self):
+        await self.db._migrate_schema(self.conn)
+        parsed = urlparse(os.getenv("RELAXBO_TEST_MYSQL_URL"))
+        connect_kwargs = {
+            "host": parsed.hostname,
+            "port": parsed.port or 3306,
+            "user": unquote(parsed.username or ""),
+            "password": unquote(parsed.password or ""),
+            "db": parsed.path.lstrip("/"),
+            "charset": "utf8mb4",
+            "autocommit": True,
+        }
+        db_a = self.database_module.Database()
+        db_b = self.database_module.Database()
+        db_a._pool = _ConnectionFactoryPool(connect_kwargs)
+        db_b._pool = _ConnectionFactoryPool(connect_kwargs)
+        db_a._initialized = True
+        db_b._initialized = True
+        event_key = "mysql:claim-race"
+        try:
+            self.assertTrue(await db_a.enqueue_payment_notification(
+                event_key, 7902, "one worker only"
+            ))
+            results = await asyncio.gather(
+                db_a.claim_payment_notification(),
+                db_b.claim_payment_notification(),
+            )
+            claimed = [row for row in results if row is not None]
+            self.assertEqual(len(claimed), 1)
+            self.assertEqual(claimed[0]["event_key"], event_key)
+            persisted = await self._fetchone(
+                "SELECT status, attempts, claim_token "
+                "FROM payment_notification_outbox WHERE event_key = %s",
+                (event_key,),
+            )
+            self.assertEqual(persisted[0], "processing")
+            self.assertEqual(persisted[1], 1)
+            self.assertEqual(persisted[2], claimed[0]["claim_token"])
+        finally:
+            db_a._initialized = False
+            db_b._initialized = False
+            db_a._pool = None
+            db_b._pool = None
+            await self._execute(
+                "DELETE FROM payment_notification_outbox WHERE event_key = %s",
+                (event_key,),
+            )
+
     async def test_mysql_concurrent_subscription_claim_enqueues_one_notice(self):
         await self.db._migrate_schema(self.conn)
 
