@@ -86,8 +86,10 @@ class PoolMonitorAsyncBehaviorTests(unittest.IsolatedAsyncioTestCase):
 
     def _load_fetcher(self, db, logger, clock, initial_ts=0.0, initial_result=None):
         import asyncio
+        from typing import Any, Dict
         namespace = {
-            "asyncio": asyncio, "DB": db, "logger": logger, "time": clock,
+            "asyncio": asyncio, "Any": Any, "Dict": Dict,
+            "DB": db, "logger": logger, "time": clock,
             "_PM_QUERY_TTL": 30.0,
             "_pm_last_query_ts": initial_ts,
             "_pm_last_query_result": initial_result,
@@ -147,6 +149,8 @@ class PoolMonitorAsyncBehaviorTests(unittest.IsolatedAsyncioTestCase):
     async def test_monitor_reports_effective_pool_limit(self):
         from unittest.mock import AsyncMock
         import asyncio
+        from types import SimpleNamespace
+        from typing import Any, Dict
         db = Mock()
         db.DB_TYPE = "postgres"
         db._max_connections = 7
@@ -155,8 +159,12 @@ class PoolMonitorAsyncBehaviorTests(unittest.IsolatedAsyncioTestCase):
         ])
         logger = Mock()
         sleep = AsyncMock(side_effect=[None, asyncio.CancelledError()])
+        isolated_asyncio = SimpleNamespace(
+            sleep=sleep, CancelledError=asyncio.CancelledError,
+        )
         ns = {
-            "asyncio": asyncio, "DB": db, "logger": logger, "os": __import__("os"),
+            "asyncio": isolated_asyncio, "Any": Any, "Dict": Dict,
+            "DB": db, "logger": logger, "os": __import__("os"),
             "_PM_INITIAL_DELAY_SEC": 0, "_PM_QUERY_TTL": 30,
             "_PM_IDLE_TX_ERROR_THRESHOLD": 5, "_PM_UTIL_CRITICAL_PCT": 90,
             "_PM_UTIL_WARN_PCT": 75, "_PM_QUERY_TTL": 30,
@@ -165,7 +173,6 @@ class PoolMonitorAsyncBehaviorTests(unittest.IsolatedAsyncioTestCase):
             }),
         }
         exec(self.code, ns)
-        ns["asyncio"].sleep = sleep
         with self.assertRaises(asyncio.CancelledError):
             await ns["pool_health_monitor"]()
         messages = " ".join(
