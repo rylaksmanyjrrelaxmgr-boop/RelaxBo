@@ -2413,7 +2413,7 @@ async def _fetch_pg_activity_cached() -> Dict[str, Any]:
         raise
     except Exception as exc:
         if _pm_last_query_result is not None:
-            stale_age = max(0.0, now - _pm_last_query_ts)
+            stale_age = max(0.0, time.monotonic() - _pm_last_query_ts)
             logger.warning(
                 "pool monitor STALE: last successful sample age=%.0fs; query failed: %s",
                 stale_age, str(exc)[:160],
@@ -2428,7 +2428,10 @@ async def _fetch_pg_activity_cached() -> Dict[str, Any]:
 async def pool_health_monitor() -> None:
     # Preserve v9738 distinction between local pool capacity and server capacity.
     try:
-        _pool_max = int(os.getenv("DB_POOL_SIZE", "20"))
+        # Prefer the effective pool limit after DB_POOL_HEADROOM is applied.
+        _pool_max = int(getattr(DB, "_max_connections", 0) or 0)
+        if _pool_max <= 0:
+            _pool_max = int(os.getenv("DB_POOL_SIZE", "20"))
         if _pool_max <= 0:
             _pool_max = 20
     except (TypeError, ValueError):
