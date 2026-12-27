@@ -25,6 +25,7 @@ class _SingleConnectionPool:
 
 
 _DSN = os.getenv("RELAXBO_TEST_DATABASE_URL", "").strip()
+_SCHEMA = "relaxbo_ci_payment_notification_outbox"
 
 
 @unittest.skipUnless(asyncpg is not None and _DSN,
@@ -48,11 +49,9 @@ class PostgreSQLPaymentOutboxIntegrationTests(unittest.IsolatedAsyncioTestCase):
         }
 
         self.conn = await asyncpg.connect(_DSN)
-        await self.conn.execute("DROP TABLE IF EXISTS payment_notification_outbox")
-        await self.conn.execute("DROP TABLE IF EXISTS user_violations")
-        await self.conn.execute("DROP TABLE IF EXISTS gift_codes")
-        await self.conn.execute("DROP TABLE IF EXISTS invoices")
-        await self.conn.execute("DROP TABLE IF EXISTS plans")
+        await self.conn.execute(f'DROP SCHEMA IF EXISTS "{_SCHEMA}" CASCADE')
+        await self.conn.execute(f'CREATE SCHEMA "{_SCHEMA}"')
+        await self.conn.execute(f'SET search_path TO "{_SCHEMA}"')
         await self.conn.execute("""
             CREATE TABLE invoices (
                 number TEXT PRIMARY KEY,
@@ -114,12 +113,8 @@ class PostgreSQLPaymentOutboxIntegrationTests(unittest.IsolatedAsyncioTestCase):
         if getattr(self, "conn", None) is not None:
             try:
                 await self.conn.execute(
-                    "DROP TABLE IF EXISTS payment_notification_outbox"
+                    f'DROP SCHEMA IF EXISTS "{_SCHEMA}" CASCADE'
                 )
-                await self.conn.execute("DROP TABLE IF EXISTS user_violations")
-                await self.conn.execute("DROP TABLE IF EXISTS gift_codes")
-                await self.conn.execute("DROP TABLE IF EXISTS invoices")
-                await self.conn.execute("DROP TABLE IF EXISTS plans")
             finally:
                 await self.conn.close()
         if getattr(self, "db", None) is not None:
@@ -141,18 +136,19 @@ class PostgreSQLPaymentOutboxIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_postgres_migration_and_notification_lifecycle(self):
         table = await self.conn.fetchval(
-            "SELECT to_regclass('public.payment_notification_outbox')"
+            "SELECT to_regclass('payment_notification_outbox')"
         )
         self.assertEqual(table, "payment_notification_outbox")
         index = await self.conn.fetchval(
             """
             SELECT EXISTS (
                 SELECT 1 FROM pg_indexes
-                WHERE schemaname = 'public'
+                WHERE schemaname = $1
                   AND tablename = 'payment_notification_outbox'
                   AND indexname = 'idx_payment_notification_outbox_due'
             )
-            """
+            """,
+            _SCHEMA,
         )
         self.assertTrue(index)
 
