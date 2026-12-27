@@ -134,6 +134,47 @@ class DiagnosticShutdownOrderingTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(stopped)
         self.assertEqual(events, ["updater_stop", "app_stop", "diagnostics"])
 
+    async def test_missing_diagnostic_runner_blocks_group_log_and_finalization(self):
+        events = []
+        helper = _load_shutdown_helper()
+
+        class Updater:
+            running = True
+
+            async def stop(self):
+                events.append("updater_stop")
+                self.running = False
+
+        class App:
+            running = True
+            updater = Updater()
+
+            async def stop(self):
+                events.append("app_stop")
+                self.running = False
+
+            async def shutdown(self):
+                events.append("app_shutdown")
+
+        async def shutdown_group_log():
+            events.append("group_log")
+            return True
+
+        async def shutdown_detectors():
+            events.append("detectors")
+            return True
+
+        with patch.dict(sys.modules, {"diagnostic_runner": None}):
+            stopped = await helper(
+                App(),
+                shutdown_group_log,
+                shutdown_detectors=shutdown_detectors,
+                dependencies_drained=True,
+            )
+
+        self.assertFalse(stopped)
+        self.assertEqual(events, ["updater_stop", "app_stop"])
+
 
 if __name__ == "__main__":
     unittest.main()
