@@ -66,6 +66,21 @@ class SQLiteSubscriptionHarness(SubscriptionMixin):
                 provider TEXT NOT NULL,
                 payment_id TEXT NOT NULL
             );
+            CREATE TABLE payment_notification_outbox (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_key TEXT NOT NULL UNIQUE,
+                user_id INTEGER NOT NULL,
+                message TEXT NOT NULL,
+                parse_mode TEXT,
+                status TEXT NOT NULL DEFAULT 'pending',
+                attempts INTEGER NOT NULL DEFAULT 0,
+                next_attempt_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                locked_until TEXT,
+                claim_token TEXT,
+                last_error TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                sent_at TEXT
+            );
             """
         )
         self._locks = {}
@@ -286,6 +301,14 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
             ("GIFT-1",),
         ).fetchone()
         self.assertEqual(gift_row[0], 30)
+        notice = self.db.conn.execute(
+            "SELECT user_id, message, parse_mode, status "
+            "FROM payment_notification_outbox WHERE event_key=?",
+            ("gift:GIFT-1",),
+        ).fetchone()
+        self.assertEqual(notice[0], 10)
+        self.assertIn(first, notice[1])
+        self.assertEqual(tuple(notice[2:]), ("HTML", "pending"))
         self.assertEqual(
             self.db.conn.execute(
                 "SELECT COUNT(*) FROM gift_codes WHERE invoice_number=?",
@@ -327,6 +350,12 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tuple(row), ("pending", None))
         self.assertEqual(
             self.db.conn.execute("SELECT COUNT(*) FROM gift_codes").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.conn.execute(
+                "SELECT COUNT(*) FROM payment_notification_outbox"
+            ).fetchone()[0],
             0,
         )
 
@@ -393,6 +422,14 @@ class PaymentDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
             ("SUB-1",),
         ).fetchone()
         self.assertEqual(tuple(row), ("paid", "charge-sub-1"))
+        notice = self.db.conn.execute(
+            "SELECT user_id, message, status FROM payment_notification_outbox "
+            "WHERE event_key=?",
+            ("subscription:SUB-1",),
+        ).fetchone()
+        self.assertEqual(notice[0], 12)
+        self.assertIn("تم تفعيل اشتراك", notice[1])
+        self.assertEqual(notice[2], "pending")
 
     async def test_real_subscription_claim_rejects_plan_changed_after_read(self):
         self.db.conn.executescript(
