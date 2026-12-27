@@ -435,6 +435,46 @@ async def shutdown_default_executor(
             )
             if callable(shutdown_method):
                 task = _DEFAULT_EXECUTOR_SHUTDOWN_TASK
+                if task is not None:
+                    try:
+                        task_loop = task.get_loop()
+                        current_loop = asyncio.get_running_loop()
+                    except Exception as error:
+                        logger.warning(
+                            "Cannot verify retained executor shutdown task loop: %s",
+                            error,
+                        )
+                        shutdown_ok = False
+                        task_loop = None
+                        current_loop = None
+
+                    if task_loop is not None and task_loop is not current_loop:
+                        if not task.done():
+                            logger.error(
+                                "Default executor shutdown task belongs to another "
+                                "event loop and is still active; refusing cross-loop wait"
+                            )
+                            _shutdown_shared_pool()
+                            return False
+
+                        # A completed task from a previous loop can be consumed
+                        # safely; its result must still be checked before retrying.
+                        _DEFAULT_EXECUTOR_SHUTDOWN_TASK = None
+                        try:
+                            task.result()
+                        except asyncio.CancelledError:
+                            logger.warning(
+                                "Previous-loop default executor shutdown task was cancelled"
+                            )
+                            shutdown_ok = False
+                        except Exception as error:
+                            logger.warning(
+                                "Previous-loop default executor shutdown failed: %s",
+                                error,
+                            )
+                            shutdown_ok = False
+                        task = None
+
                 if task is None:
                     task = asyncio.ensure_future(shutdown_method())
                     _DEFAULT_EXECUTOR_SHUTDOWN_TASK = task
