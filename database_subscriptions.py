@@ -961,15 +961,6 @@ class SubscriptionMixin:
 
                     await self._refresh_user_subscription_end(conn, user_id)
                     await user_cache.invalidate(user_id)
-                    # Persist delivery intent in the same transaction as the
-                    # paid invoice and subscription entitlement.
-                    plan_name = str(plan.get("name") or "الخطة")
-                    await self._enqueue_payment_notification_with_conn(
-                        conn,
-                        f"subscription:{invoice_number}",
-                        user_id,
-                        f"✅ تم تفعيل اشتراك {plan_name}!",
-                    )
                     return True, gift_days
         except Exception as e:
             logger.error(f"❌ redeem_gift_code: {e}", exc_info=True)
@@ -1821,6 +1812,15 @@ class SubscriptionMixin:
                     )
                     await self._refresh_user_subscription_end(conn, user_id)
                     await user_cache.invalidate(user_id)
+                    # Persist delivery intent in the same transaction as the
+                    # paid invoice and subscription entitlement.
+                    plan_name = str(plan.get("name") or "الخطة")
+                    await self._enqueue_payment_notification_with_conn(
+                        conn,
+                        f"subscription:{invoice_number}",
+                        user_id,
+                        f"✅ تم تفعيل اشتراك {plan_name}!",
+                    )
                     return True
         except Exception as e:
             logger.error(
