@@ -173,6 +173,11 @@ class PoolMonitorAsyncBehaviorTests(unittest.IsolatedAsyncioTestCase):
             }),
         }
         exec(self.code, ns)
+        # The compiled module also defines the real fetcher; replace it after
+        # exec so this test isolates the monitor's reporting branch.
+        ns["_fetch_pg_activity_cached"] = AsyncMock(return_value={
+            "total": 10, "idle_in_tx": 0, "_status": "VALID", "_age_sec": 0,
+        })
         with self.assertRaises(asyncio.CancelledError):
             await ns["pool_health_monitor"]()
         messages = " ".join(
