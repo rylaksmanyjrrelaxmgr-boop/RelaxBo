@@ -4,6 +4,7 @@ import logging
 import unittest
 from pathlib import Path
 from typing import Optional
+from types import SimpleNamespace
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -587,6 +588,10 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
             async def shutdown(self):
                 order.append("application.shutdown")
 
+        async def shutdown_detectors():
+            order.append("detectors.shutdown")
+            return True
+
         async def shutdown_group_log():
             order.append("group_log.shutdown")
             return True
@@ -594,10 +599,12 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         app = FakeApplication()
         shutdown = asyncio.create_task(
             ns["_shutdown_main_application_and_group_log"](
-                app, shutdown_group_log
+                app, shutdown_group_log,
+                shutdown_detectors=shutdown_detectors,
             )
         )
         await app_stop_started.wait()
+        self.assertNotIn("detectors.shutdown", order)
         self.assertNotIn("group_log.shutdown", order)
 
         release_handler.set()
@@ -608,7 +615,124 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertLess(
             order.index("group_log.shutdown"),
+            order.index("detectors.shutdown"),
+        )
+        self.assertLess(
+            order.index("detectors.shutdown"),
             order.index("application.shutdown"),
+        )
+
+    async def test_detector_shutdown_failure_blocks_application_shutdown(self):
+        ns = _extract_functions(
+            "bot.py", {"_shutdown_main_application_and_group_log"},
+            {"asyncio": asyncio, "logger": logging.getLogger(__name__)},
+        )
+        order = []
+
+        class Updater:
+            running = False
+
+        class FakeApplication:
+            running = True
+            updater = Updater()
+
+            async def stop(self):
+                order.append("application.stop")
+                self.running = False
+
+            async def shutdown(self):
+                order.append("application.shutdown")
+
+        async def shutdown_detectors():
+            order.append("detectors.shutdown")
+            return False
+
+        async def shutdown_group_log():
+            order.append("group_log.shutdown")
+            return True
+
+        result = await ns["_shutdown_main_application_and_group_log"](
+            FakeApplication(), shutdown_group_log,
+            shutdown_detectors=shutdown_detectors,
+        )
+        self.assertFalse(result)
+        self.assertEqual(
+            order, ["application.stop", "group_log.shutdown", "detectors.shutdown"]
+        )
+
+    async def test_incomplete_other_dependencies_stop_app_but_skip_executor_and_group_log(self):
+        ns = _extract_functions(
+            "bot.py", {"_shutdown_main_application_and_group_log"},
+            {"asyncio": asyncio, "logger": logging.getLogger(__name__)},
+        )
+        order = []
+
+        class Updater:
+            running = False
+
+        class FakeApplication:
+            running = True
+            updater = Updater()
+
+            async def stop(self):
+                order.append("application.stop")
+                self.running = False
+
+            async def shutdown(self):
+                order.append("application.shutdown")
+
+        async def shutdown_detectors():
+            order.append("detectors.shutdown")
+            return True
+
+        async def shutdown_group_log():
+            order.append("group_log.shutdown")
+            return True
+
+        result = await ns["_shutdown_main_application_and_group_log"](
+            FakeApplication(), shutdown_group_log,
+            shutdown_detectors=shutdown_detectors,
+            dependencies_drained=False,
+        )
+        self.assertFalse(result)
+        self.assertEqual(order, ["application.stop"])
+
+    async def test_group_log_drain_failure_keeps_detector_executor_open(self):
+        ns = _extract_functions(
+            "bot.py", {"_shutdown_main_application_and_group_log"},
+            {"asyncio": asyncio, "logger": logging.getLogger(__name__)},
+        )
+        order = []
+
+        class Updater:
+            running = False
+
+        class FakeApplication:
+            running = True
+            updater = Updater()
+
+            async def stop(self):
+                order.append("application.stop")
+                self.running = False
+
+            async def shutdown(self):
+                order.append("application.shutdown")
+
+        async def shutdown_group_log():
+            order.append("group_log.shutdown")
+            return False
+
+        async def shutdown_detectors():
+            order.append("detectors.shutdown")
+            return True
+
+        result = await ns["_shutdown_main_application_and_group_log"](
+            FakeApplication(), shutdown_group_log,
+            shutdown_detectors=shutdown_detectors,
+        )
+        self.assertFalse(result)
+        self.assertEqual(
+            order, ["application.stop", "group_log.shutdown"]
         )
 
     async def test_group_log_is_not_drained_if_application_stop_fails(self):
@@ -641,6 +765,203 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(group_log_calls, [])
 
+    async def test_final_event_loop_drain_preserves_retained_detector_shutdown_task(self):
+        pending_task = asyncio.create_task(asyncio.Event().wait())
+        ns = _extract_functions(
+            "bot.py",
+            {"_cancel_and_drain_pending_tasks"},
+            {
+                "asyncio": asyncio,
+                "logger": logging.getLogger(__name__),
+            },
+        )
+        try:
+            drained = await ns["_cancel_and_drain_pending_tasks"](
+                {pending_task},
+                timeout=0.01,
+                label="test-finalizer",
+                preserve_tasks={pending_task},
+            )
+            self.assertTrue(drained)
+            self.assertFalse(pending_task.done())
+            self.assertFalse(pending_task.cancelled())
+        finally:
+            pending_task.cancel()
+            try:
+                await pending_task
+            except asyncio.CancelledError:
+                pass
+
+    async def test_pending_detector_shutdown_task_is_detected_for_loop_preservation(self):
+        ns = _extract_functions(
+            "bot.py",
+            {"_pending_detector_executor_shutdown_task"},
+            {
+                "logger": logging.getLogger(__name__),
+                "_DETECTORS_HAS_SHUTDOWN_HELPER": True,
+                "_detectors_module": None,
+            },
+        )
+        task = asyncio.create_task(asyncio.Event().wait())
+        ns["_detectors_module"] = SimpleNamespace(
+            _DEFAULT_EXECUTOR_SHUTDOWN_TASK=task
+        )
+        try:
+            self.assertIs(
+                ns["_pending_detector_executor_shutdown_task"](), task
+            )
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            self.assertIsNone(
+                ns["_pending_detector_executor_shutdown_task"]()
+            )
+        finally:
+            if not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
+    async def test_detector_executor_shutdown_timeout_is_retained_without_cancellation(self):
+        ns = _extract_functions(
+            "handlers/handlers_message_detectors.py",
+            {"shutdown_default_executor"},
+            {
+                "asyncio": asyncio,
+                "Optional": Optional,
+                "logger": logging.getLogger(__name__),
+                "_shutdown_shared_pool": lambda: pool_calls.append(True),
+                "_DEFAULT_EXECUTOR_SHUTDOWN_TASK": None,
+            },
+        )
+        started = asyncio.Event()
+        release = asyncio.Event()
+        pool_calls = []
+
+        class FakeLoop:
+            calls = 0
+
+            def is_closed(self):
+                return False
+
+            async def shutdown_default_executor(self):
+                self.calls += 1
+                started.set()
+                await release.wait()
+
+        loop = FakeLoop()
+        first = await ns["shutdown_default_executor"](loop, timeout=0.01)
+        self.assertFalse(first)
+        await started.wait()
+        self.assertEqual(loop.calls, 1)
+        retained = ns["_DEFAULT_EXECUTOR_SHUTDOWN_TASK"]
+        self.assertIsNotNone(retained)
+        self.assertFalse(retained.done())
+        self.assertFalse(retained.cancelled())
+
+        release.set()
+        second = await ns["shutdown_default_executor"](loop, timeout=1.0)
+        self.assertTrue(second)
+        self.assertEqual(loop.calls, 1)
+        self.assertIsNone(ns["_DEFAULT_EXECUTOR_SHUTDOWN_TASK"])
+        self.assertEqual(len(pool_calls), 2)
+
+    async def test_detector_executor_shutdown_rejects_pending_task_from_another_loop(self):
+        ns = _extract_functions(
+            "handlers/handlers_message_detectors.py",
+            {"shutdown_default_executor"},
+            {
+                "asyncio": asyncio,
+                "Optional": Optional,
+                "logger": logging.getLogger(__name__),
+                "_shutdown_shared_pool": lambda: pool_calls.append(True),
+                "_DEFAULT_EXECUTOR_SHUTDOWN_TASK": None,
+            },
+        )
+        pool_calls = []
+        old_loop = asyncio.new_event_loop()
+        old_task = old_loop.create_task(asyncio.sleep(60))
+        ns["_DEFAULT_EXECUTOR_SHUTDOWN_TASK"] = old_task
+        try:
+            result = await ns["shutdown_default_executor"](
+                asyncio.get_running_loop(), timeout=0.01
+            )
+            self.assertFalse(result)
+            self.assertIs(ns["_DEFAULT_EXECUTOR_SHUTDOWN_TASK"], old_task)
+            self.assertFalse(old_task.done())
+            self.assertFalse(old_task.cancelled())
+            self.assertEqual(pool_calls, [True])
+        finally:
+            old_task.cancel()
+            try:
+                await asyncio.to_thread(old_loop.run_until_complete, old_task)
+            except asyncio.CancelledError:
+                pass
+            old_loop.close()
+
+    async def test_detector_executor_shutdown_fails_closed_for_closed_loop(self):
+        pool_calls = []
+        ns = _extract_functions(
+            "handlers/handlers_message_detectors.py",
+            {"shutdown_default_executor"},
+            {
+                "asyncio": asyncio,
+                "Optional": Optional,
+                "logger": logging.getLogger(__name__),
+                "_shutdown_shared_pool": lambda: pool_calls.append(True),
+                "_DEFAULT_EXECUTOR_SHUTDOWN_TASK": None,
+            },
+        )
+        old_loop = asyncio.new_event_loop()
+        old_task = old_loop.create_task(asyncio.sleep(60))
+
+        class ClosedLoop:
+            @staticmethod
+            def is_closed():
+                return True
+
+        ns["_DEFAULT_EXECUTOR_SHUTDOWN_TASK"] = old_task
+        try:
+            result = await ns["shutdown_default_executor"](
+                ClosedLoop(), timeout=0.01
+            )
+            self.assertFalse(result)
+            self.assertIs(ns["_DEFAULT_EXECUTOR_SHUTDOWN_TASK"], old_task)
+            self.assertFalse(old_task.done())
+            self.assertFalse(old_task.cancelled())
+            self.assertEqual(pool_calls, [True])
+        finally:
+            old_task.cancel()
+            try:
+                await asyncio.to_thread(old_loop.run_until_complete, old_task)
+            except asyncio.CancelledError:
+                pass
+            old_loop.close()
+
+    async def test_detector_shutdown_false_result_blocks_dependency_completion(self):
+        async def shutdown_default_executor(loop=None, timeout=3.0):
+            return False
+
+        ns = _extract_functions(
+            "bot.py",
+            {"_shutdown_detector_tasks"},
+            {
+                "asyncio": asyncio,
+                "logger": logging.getLogger(__name__),
+                "_detector_shutdown_task": None,
+                "_SPAM_DETECTOR_AVAILABLE": True,
+                "_detectors_module": object(),
+                "_DETECTORS_HAS_SHUTDOWN_HELPER": True,
+                "_shutdown_default_executor_fn": shutdown_default_executor,
+                "_shutdown_detector_pool_fn": None,
+            },
+        )
+        self.assertFalse(await ns["_shutdown_detector_tasks"](timeout=0.01))
+
     def test_main_shutdown_requires_all_dependency_results_before_db_close(self):
         tree = ast.parse((ROOT / "bot.py").read_text(encoding="utf-8"))
         main = next(
@@ -654,10 +975,20 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn("if managed_stopped is False:", source)
         self.assertIn("if stopped is False:", source)
-        self.assertIn("if not await _shutdown_detector_tasks", source)
+        self.assertNotIn("if not await _shutdown_detector_tasks", source)
+        self.assertIn(
+            "shutdown_detectors=lambda: _shutdown_detector_tasks(timeout=3.0)",
+            source,
+        )
+        self.assertIn("shutdown_detectors is not None", source)
         self.assertIn("if not await shutdown_group_log()", source)
         self.assertIn("_shutdown_main_application_and_group_log(", source)
         self.assertIn("Skipping DB pool close", source)
+        self.assertIn("_pending_detector_executor_shutdown_task()", source)
+        self.assertIn("preserve_tasks=_preserved_tasks", source)
+        self.assertIn(
+            "preserving event loop to avoid cancelling", source
+        )
         group_log_source = (ROOT / "group_log.py").read_text(encoding="utf-8")
         self.assertIn("async def shutdown(self, drain_timeout: float = 5.0) -> bool:", group_log_source)
         self.assertIn("GroupLog worker remains active", group_log_source)
