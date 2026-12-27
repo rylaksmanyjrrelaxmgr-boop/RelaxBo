@@ -67,6 +67,11 @@ class DiagnosticProbeSocketCleanupTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("TCP: TimeoutError", result["error"])
         self.assertTrue(await asyncio.to_thread(closed.wait, 2.0))
         self.assertTrue(closed.is_set())
+        deadline = asyncio.get_running_loop().time() + 1.0
+        while diagnostic_runner._ACTIVE_DIAGNOSTIC_CHILD_TASKS:
+            if asyncio.get_running_loop().time() >= deadline:
+                self.fail("diagnostic worker task did not finish after socket close")
+            await asyncio.sleep(0.01)
 
 
 if __name__ == "__main__":
