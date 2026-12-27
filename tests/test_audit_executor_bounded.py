@@ -249,9 +249,6 @@ class AuditExecutorBoundedTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(namespace["_AUDIT_RUN_LOCK"].locked())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class CriticalAuditCompletenessRegressionTests(unittest.TestCase):
     """An incomplete scan must never be presented as a clean security result."""
@@ -348,3 +345,7 @@ class CriticalAuditCompletenessRegressionTests(unittest.TestCase):
         }
 
         self.assertIn("_format_critical_audit_result", calls)
+
+
+if __name__ == "__main__":
+    unittest.main()
