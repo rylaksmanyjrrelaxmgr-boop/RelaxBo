@@ -346,6 +346,14 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(row[0], 1, f"MySQL bootstrap did not create {table}")
 
+        self.assertTrue(
+            await self.db._index_exists(
+                self.conn,
+                "payment_notification_outbox",
+                "idx_payment_notification_outbox_due",
+            )
+        )
+
         columns = await self.db._fetch_all_columns_map(
             self.conn, ["gift_codes", "invoices"]
         )
