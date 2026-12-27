@@ -1,6 +1,7 @@
 """Regression tests for trustworthy PostgreSQL and local pool metrics."""
 
 import unittest
+from pathlib import Path
 from unittest.mock import Mock
 
 import db_diagnostics
@@ -34,6 +35,19 @@ class PoolMetricsReadStatusTests(unittest.TestCase):
             "pool_metrics_status": "PARTIAL",
         })
         self.assertIn("غير مكتمل/غير متاح", line)
+
+
+    def test_monitor_counts_client_connections_across_databases(self):
+        source = Path("bot.py").read_text(encoding="utf-8")
+        self.assertIn("WHERE backend_type = 'client backend'", source)
+        self.assertNotIn("WHERE datname = current_database()", source)
+
+    def test_monitor_distinguishes_stale_and_unknown_samples(self):
+        source = Path("bot.py").read_text(encoding="utf-8")
+        self.assertIn('"_status": "STALE"', source)
+        self.assertIn('"_status": "UNKNOWN"', source)
+        self.assertIn("last_success_age=", source)
+        self.assertIn("utilization not calculated", source)
 
     def test_default_legacy_payload_remains_compatible(self):
         line = db_diagnostics._format_pool_line({
