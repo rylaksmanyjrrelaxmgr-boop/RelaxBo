@@ -2303,7 +2303,10 @@ async def successful_payment(update, context):
             code = None
         if code:
             # Gift code and its notification intent were committed together.
-            pass
+            logger.info(
+                "gift payment and delivery notice committed invoice=%s user=%s",
+                invoice['number'], user_id,
+            )
         else:
             # A duplicate update is expected to lose the pending->paid claim.
             current = None
