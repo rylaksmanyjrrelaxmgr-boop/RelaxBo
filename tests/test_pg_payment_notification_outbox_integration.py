@@ -40,8 +40,11 @@ class PostgreSQLPaymentOutboxIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.database_module = database_module
         self.original_migrations = database_module._MIGRATIONS_TYPES
         database_module._MIGRATIONS_TYPES = {
-            "invoices": [("duration_days_snapshot", "INTEGER")],
-            "gift_codes": [("invoice_number", "TEXT")],
+            "invoices": [("duration_days", "INTEGER")],
+            "gift_codes": [
+                ("invoice_number", "TEXT"),
+                ("duration_days", "INTEGER"),
+            ],
         }
 
         self.conn = await asyncpg.connect(_DSN)
@@ -214,6 +217,15 @@ class PostgreSQLPaymentOutboxIntegrationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertFalse(await self.db.renew_payment_notification_lease(
             claimed["id"], claimed["claim_token"], lease_seconds=300
+        ))
+        # An expired owner cannot acknowledge or reschedule before a new
+        # worker has reclaimed the row.
+        self.assertFalse(await self.db.mark_payment_notification_sent(
+            claimed["id"], claimed["claim_token"]
+        ))
+        self.assertFalse(await self.db.retry_payment_notification(
+            claimed["id"], claimed["claim_token"], 1,
+            "stale worker must not retry", max_attempts=20,
         ))
         reclaimed = await self.db.claim_payment_notification()
         self.assertIsNotNone(reclaimed)
