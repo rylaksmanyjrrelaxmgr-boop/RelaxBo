@@ -598,6 +598,10 @@ _boot_state: Dict[str, Any] = {
     "port": None,
 }
 
+# Main shutdown owns detector executor ordering. The __main__ fallback must
+# not shut the executor a second time after the application lifecycle ran.
+_DETECTOR_SHUTDOWN_MANAGED = False
+
 
 async def _early_health(request: web.Request) -> web.Response:
     if _is_health_ready():
@@ -1871,14 +1875,15 @@ async def _shutdown_group_log() -> bool:
         return False
 
 async def _shutdown_main_application_and_group_log(
-    app, shutdown_group_log, *, app_shutdown_done: bool = False
+    app, shutdown_group_log, *, app_shutdown_done: bool = False,
+    shutdown_detectors=None, dependencies_drained: bool = True,
 ) -> bool:
-    """Stop Telegram update processing before draining its shared log worker.
+    """Stop Telegram first, then drain detectors and shared logging.
 
     In webhook mode the inbox worker is drained by the caller first. In polling
-    mode the updater is stopped here as a final guard. Application.stop() then
-    waits for PTB's update processor and application-created tasks, so no
-    handler can enqueue another GroupLog item after its queue has been drained.
+    mode the updater is stopped here as a final guard. Application.stop() waits
+    for PTB's update processor and handlers before detector executor shutdown.
+    GroupLog and Application shutdown happen only after dependent work is safe.
     """
     if not app_shutdown_done:
         updater = getattr(app, "updater", None)
@@ -1895,6 +1900,27 @@ async def _shutdown_main_application_and_group_log(
         if getattr(app, "running", False):
             logger.error(
                 "Telegram Application remains active; GroupLog shutdown is blocked"
+            )
+            return False
+
+    if not dependencies_drained:
+        logger.error(
+            "Skipping detector, GroupLog, and Application shutdown finalization "
+            "because other DB-dependent tasks remain active"
+        )
+        return False
+
+    if shutdown_detectors is not None:
+        try:
+            detectors_stopped = await shutdown_detectors()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Detector executor shutdown failed")
+            return False
+        if detectors_stopped is False:
+            logger.error(
+                "Detector executor remains active; GroupLog and DB shutdown are blocked"
             )
             return False
 
@@ -4075,13 +4101,6 @@ async def main():
                 _shutdown_dependencies_stopped = False
                 logger.exception("Auto-vacuum task shutdown failed")
 
-        try:
-            if not await _shutdown_detector_tasks(timeout=3.0):
-                _shutdown_dependencies_stopped = False
-        except Exception:
-            _shutdown_dependencies_stopped = False
-            logger.exception("Detector task shutdown failed")
-
         for shutdown_fn, label, timeout in (
             (_shutdown_log_dispatcher, "log dispatcher", 5.0),
             (_shutdown_bg_tasks, "message background", 3.0),
@@ -4115,29 +4134,29 @@ async def main():
             _shutdown_dependencies_stopped = False
             logger.exception("Managed bots shutdown failed: %s", _mb_e)
 
-        if _shutdown_dependencies_stopped:
-            try:
-                app_stopped = await _shutdown_main_application_and_group_log(
-                    app, _shutdown_group_log, app_shutdown_done=app_shutdown_done
-                )
-                if app_stopped:
-                    app_shutdown_done = True
-                else:
-                    _shutdown_dependencies_stopped = False
-                    logger.error(
-                        "Telegram/GroupLog shutdown incomplete; DB close is blocked"
-                    )
-            except asyncio.CancelledError:
-                raise
-            except Exception:
+        global _DETECTOR_SHUTDOWN_MANAGED
+        _DETECTOR_SHUTDOWN_MANAGED = True
+        try:
+            app_stopped = await _shutdown_main_application_and_group_log(
+                app,
+                _shutdown_group_log,
+                app_shutdown_done=app_shutdown_done,
+                shutdown_detectors=lambda: _shutdown_detector_tasks(timeout=3.0),
+                dependencies_drained=_shutdown_dependencies_stopped,
+            )
+            if app_stopped:
+                app_shutdown_done = True
+            else:
                 _shutdown_dependencies_stopped = False
-                logger.exception(
-                    "Telegram application / GroupLog shutdown failed"
+                logger.error(
+                    "Telegram/detector/GroupLog shutdown incomplete; DB close is blocked"
                 )
-        else:
-            logger.error(
-                "Skipping Application and GroupLog shutdown because "
-                "DB-dependent tasks may still be active"
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            _shutdown_dependencies_stopped = False
+            logger.exception(
+                "Telegram application / detector / GroupLog shutdown failed"
             )
 
         try:
@@ -4199,19 +4218,41 @@ if __name__ == "__main__":
                         )
                     )
                 try:
-                    if _DETECTORS_HAS_SHUTDOWN_HELPER:
-                        _result = None
-                        try:
-                            _result = _shutdown_default_executor_fn(_loop)
-                        except TypeError:
+                    _app_for_fallback = _boot_state.get("app")
+                    _updater_for_fallback = getattr(
+                        _app_for_fallback, "updater", None
+                    )
+                    app_active = bool(
+                        _app_for_fallback is not None
+                        and getattr(_app_for_fallback, "running", False)
+                    )
+                    updater_active = bool(
+                        _updater_for_fallback is not None
+                        and getattr(_updater_for_fallback, "running", False)
+                    )
+                    if (
+                        not _DETECTOR_SHUTDOWN_MANAGED
+                        and not app_active
+                        and not updater_active
+                    ):
+                        if _DETECTORS_HAS_SHUTDOWN_HELPER:
+                            _result = None
                             try:
-                                _result = _shutdown_default_executor_fn()
+                                _result = _shutdown_default_executor_fn(_loop)
                             except TypeError:
-                                _result = _shutdown_default_executor_fn(timeout=5.0)
-                        if asyncio.iscoroutine(_result):
-                            _loop.run_until_complete(_result)
-                    elif callable(_shutdown_detector_pool_fn):
-                        _shutdown_detector_pool_fn()
+                                try:
+                                    _result = _shutdown_default_executor_fn()
+                                except TypeError:
+                                    _result = _shutdown_default_executor_fn(timeout=5.0)
+                            if asyncio.iscoroutine(_result):
+                                _loop.run_until_complete(_result)
+                        elif callable(_shutdown_detector_pool_fn):
+                            _shutdown_detector_pool_fn()
+                    elif app_active or updater_active:
+                        logger.error(
+                            "Skipping final detector executor shutdown while "
+                            "Telegram Application/Updater is still active"
+                        )
                 except Exception:
                     logger.exception("Final detector executor shutdown failed")
 
