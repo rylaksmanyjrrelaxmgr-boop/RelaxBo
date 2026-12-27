@@ -57,15 +57,15 @@ class DiagnosticProbeSocketCleanupTests(unittest.IsolatedAsyncioTestCase):
 
             @staticmethod
             def create_connection(address, timeout):
-                time.sleep(0.05)
+                time.sleep(1.2)
                 return FakeSocket()
 
         probe = _load_probe(FakeSocketModule)
-        result = await probe("example.test", 443, timeout=0.01)
+        result = await probe("example.test", 443, timeout=0.1)
 
         self.assertFalse(result["ok"])
         self.assertIn("TCP: TimeoutError", result["error"])
-        self.assertTrue(await asyncio.to_thread(closed.wait, 1.0))
+        self.assertTrue(await asyncio.to_thread(closed.wait, 2.0))
         self.assertTrue(closed.is_set())
 
 
