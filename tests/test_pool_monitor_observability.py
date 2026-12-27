@@ -1,0 +1,46 @@
+"""Regression tests for trustworthy PostgreSQL and local pool metrics."""
+
+import unittest
+from unittest.mock import Mock
+
+import db_diagnostics
+
+
+class PoolMetricsReadStatusTests(unittest.TestCase):
+    def test_complete_pool_read_is_valid(self):
+        pool = Mock()
+        pool.get_max_size.return_value = 10
+        pool.get_size.return_value = 6
+        pool.get_idle_size.return_value = 4
+        metrics = db_diagnostics._read_pool_metrics(pool)
+        self.assertEqual(metrics["status"], "VALID")
+        self.assertEqual(metrics["in_use"], 2)
+
+    def test_missing_idle_metric_is_partial_not_zero_health(self):
+        pool = Mock()
+        pool.get_max_size.return_value = 10
+        pool.get_size.return_value = 6
+        pool.get_idle_size.side_effect = RuntimeError("unavailable")
+        metrics = db_diagnostics._read_pool_metrics(pool)
+        self.assertEqual(metrics["status"], "PARTIAL")
+        self.assertIn("idle_size:RuntimeError", metrics["read_errors"])
+
+    def test_missing_pool_is_unknown(self):
+        self.assertEqual(db_diagnostics._read_pool_metrics(None)["status"], "UNKNOWN")
+
+    def test_partial_metrics_format_as_unavailable(self):
+        line = db_diagnostics._format_pool_line({
+            "pool_size": 0, "pool_used": 0, "pool_idle": 0, "pool_current": 0,
+            "pool_metrics_status": "PARTIAL",
+        })
+        self.assertIn("غير مكتمل/غير متاح", line)
+
+    def test_default_legacy_payload_remains_compatible(self):
+        line = db_diagnostics._format_pool_line({
+            "pool_size": 10, "pool_used": 2, "pool_idle": 4, "pool_current": 6,
+        })
+        self.assertIn("2/10", line)
+
+
+if __name__ == "__main__":
+    unittest.main()
