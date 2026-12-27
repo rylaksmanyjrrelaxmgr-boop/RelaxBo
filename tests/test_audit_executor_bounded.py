@@ -1,0 +1,253 @@
+"""Regression tests for bounded audit executor submissions and cancellation."""
+
+import ast
+import asyncio
+import logging
+import threading
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import List, Optional
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class _Report:
+    def __init__(self, file="", parse_error=None):
+        self.file = file
+        self.parse_error = parse_error
+
+
+def _load_runner(executor, audit_file):
+    source = (ROOT / "handlers_analytics.py").read_text(encoding="utf-8")
+    module = ast.parse(source)
+    selected = []
+    for node in module.body:
+        if isinstance(node, ast.ClassDef) and node.name == "_AuditBusyError":
+            selected.append(node)
+        elif isinstance(node, ast.FunctionDef) and node.name == "_audit_track_future":
+            selected.append(node)
+        elif isinstance(node, ast.AsyncFunctionDef) and node.name in {
+            "_audit_run_reports", "_run_tracked_audit_job"
+        }:
+            selected.append(node)
+
+    namespace = {
+        "asyncio": asyncio,
+        "Path": Path,
+        "List": List,
+        "Optional": Optional,
+        "_AuditReport": _Report,
+        "_AUDIT_SEMAPHORE_LIMIT": 2,
+        "_AUDIT_TIMEOUT_SEC": 0.1,
+        "_AUDIT_TOTAL_TIMEOUT_SEC": 1.0,
+        "_AUDIT_RUN_LOCK": asyncio.Lock(),
+        "_AUDIT_ACTIVE_FUTURES": set(),
+        "_AUDIT_RUN_ACTIVE": False,
+        "_get_audit_executor": lambda: executor,
+        "_audit_file_sync": audit_file,
+        "logger": logging.getLogger(__name__),
+    }
+    isolated = ast.Module(body=selected, type_ignores=[])
+    ast.fix_missing_locations(isolated)
+    exec(compile(isolated, "handlers_analytics.py", "exec"), namespace)
+    return namespace["_audit_run_reports"], namespace
+
+
+async def _wait_until_idle(namespace, timeout=2.0):
+    async def check():
+        while (
+            namespace["_AUDIT_ACTIVE_FUTURES"]
+            or namespace["_AUDIT_RUN_LOCK"].locked()
+        ):
+            await asyncio.sleep(0.01)
+    await asyncio.wait_for(check(), timeout=timeout)
+
+
+class AuditExecutorBoundedTests(unittest.IsolatedAsyncioTestCase):
+    async def test_timeout_does_not_submit_more_jobs_or_release_busy_lock(self):
+        release = threading.Event()
+        both_started = threading.Event()
+        started = []
+        started_lock = threading.Lock()
+
+        def slow_audit(path):
+            with started_lock:
+                started.append(path.name)
+                if len(started) >= 2:
+                    both_started.set()
+            release.wait(3.0)
+            return _Report(file=str(path))
+
+        executor = ThreadPoolExecutor(max_workers=2)
+        self.addCleanup(executor.shutdown, wait=True)
+        self.addCleanup(release.set)
+        runner, namespace = _load_runner(executor, slow_audit)
+
+        files = [Path(f"slow-{index}.py") for index in range(6)]
+        reports = await runner(files, timeout=0.1, overall_timeout=1.0)
+
+        self.assertTrue(await asyncio.to_thread(both_started.wait, 1.0))
+        self.assertEqual(len(started), 2)
+        self.assertEqual(len(reports), len(files))
+        self.assertTrue(all(report.parse_error for report in reports))
+        self.assertTrue(namespace["_AUDIT_RUN_LOCK"].locked())
+
+        with self.assertRaises(namespace["_AuditBusyError"]):
+            await runner([Path("second-run.py")], timeout=0.1)
+
+        release.set()
+        await _wait_until_idle(namespace)
+        self.assertFalse(namespace["_AUDIT_RUN_LOCK"].locked())
+
+    async def test_files_job_and_audit_share_one_executor_guard(self):
+        release = threading.Event()
+        started = threading.Event()
+
+        def slow_scan(path):
+            started.set()
+            release.wait(3.0)
+            return "scan complete"
+
+        executor = ThreadPoolExecutor(max_workers=1)
+        self.addCleanup(executor.shutdown, wait=True)
+        self.addCleanup(release.set)
+        runner, namespace = _load_runner(executor, lambda path: _Report(file=str(path)))
+        tracked_job = namespace["_run_tracked_audit_job"]
+
+        job = asyncio.create_task(
+            tracked_job(
+                "files", slow_scan, Path("project-root"),
+                timeout=0.1,
+            )
+        )
+        self.assertTrue(await asyncio.to_thread(started.wait, 1.0))
+        with self.assertRaises(asyncio.TimeoutError):
+            await job
+
+        self.assertTrue(namespace["_AUDIT_RUN_LOCK"].locked())
+        with self.assertRaises(namespace["_AuditBusyError"]):
+            await runner([Path("audit.py")], timeout=0.1)
+
+        release.set()
+        await _wait_until_idle(namespace)
+        self.assertFalse(namespace["_AUDIT_RUN_LOCK"].locked())
+
+    def test_cmd_files_uses_shared_tracked_executor(self):
+        source = (ROOT / "handlers_analytics.py").read_text(
+            encoding="utf-8"
+        )
+        module = ast.parse(source)
+        method = next(
+            node for node in module.body
+            if isinstance(node, ast.AsyncFunctionDef)
+            and node.name == "cmd_files"
+        )
+        calls = {
+            child.func.id
+            for child in ast.walk(method)
+            if isinstance(child, ast.Call)
+            and isinstance(child.func, ast.Name)
+        }
+        self.assertIn("_run_tracked_audit_job", calls)
+        self.assertNotIn("run_in_executor", calls)
+
+
+
+    async def test_executor_initialization_failure_releases_run_lock(self):
+        def fail_both_executor_paths():
+            raise RuntimeError("both executor constructors failed")
+
+        runner, namespace = _load_runner(None, lambda path: _Report(file=str(path)))
+        namespace["_get_audit_executor"] = fail_both_executor_paths
+
+        with self.assertRaisesRegex(RuntimeError, "both executor constructors failed"):
+            await runner([Path("one.py")], timeout=0.1, overall_timeout=0.2)
+
+        self.assertFalse(namespace["_AUDIT_RUN_LOCK"].locked())
+        self.assertFalse(namespace["_AUDIT_ACTIVE_FUTURES"])
+        self.assertFalse(namespace["_AUDIT_RUN_ACTIVE"])
+
+    async def test_normal_run_returns_all_reports_and_releases_lock(self):
+        executor = ThreadPoolExecutor(max_workers=2)
+        self.addCleanup(executor.shutdown, wait=True)
+        runner, namespace = _load_runner(
+            executor, lambda path: _Report(file=str(path))
+        )
+
+        files = [Path(f"ok-{index}.py") for index in range(5)]
+        reports = await runner(files, timeout=1.0, overall_timeout=2.0)
+
+        self.assertEqual([report.file for report in reports], [
+            str(path) for path in files
+        ])
+        self.assertTrue(all(report.parse_error is None for report in reports))
+        self.assertFalse(namespace["_AUDIT_RUN_LOCK"].locked())
+        self.assertFalse(namespace["_AUDIT_ACTIVE_FUTURES"])
+
+    async def test_cancellation_keeps_executor_busy_until_worker_finishes(self):
+        release = threading.Event()
+        started = threading.Event()
+
+        def slow_audit(path):
+            started.set()
+            release.wait(3.0)
+            return _Report(file=str(path))
+
+        executor = ThreadPoolExecutor(max_workers=2)
+        self.addCleanup(release.set)
+        self.addCleanup(executor.shutdown, wait=True)
+        runner, namespace = _load_runner(executor, slow_audit)
+
+        task = asyncio.create_task(
+            runner([Path("slow.py")], timeout=10.0, overall_timeout=10.0)
+        )
+        self.assertTrue(await asyncio.to_thread(started.wait, 1.0))
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+
+        self.assertTrue(namespace["_AUDIT_RUN_LOCK"].locked())
+        with self.assertRaises(namespace["_AuditBusyError"]):
+            await runner([Path("next.py")], timeout=1.0)
+
+        release.set()
+        await _wait_until_idle(namespace)
+        self.assertFalse(namespace["_AUDIT_RUN_LOCK"].locked())
+
+    async def test_overall_timeout_reports_unscanned_files_and_keeps_lock(self):
+        release = threading.Event()
+        started = threading.Event()
+
+        def slow_audit(path):
+            started.set()
+            release.wait(3.0)
+            return _Report(file=str(path))
+
+        executor = ThreadPoolExecutor(max_workers=2)
+        self.addCleanup(release.set)
+        self.addCleanup(executor.shutdown, wait=True)
+        runner, namespace = _load_runner(executor, slow_audit)
+
+        reports = await runner(
+            [Path("one.py"), Path("two.py"), Path("three.py")],
+            timeout=10.0,
+            overall_timeout=0.05,
+        )
+
+        self.assertTrue(await asyncio.to_thread(started.wait, 1.0))
+        self.assertEqual(len(reports), 3)
+        self.assertTrue(any(
+            "انتهاء المهلة الإجمالية" in (report.parse_error or "")
+            for report in reports
+        ))
+        self.assertTrue(namespace["_AUDIT_RUN_LOCK"].locked())
+
+        release.set()
+        await _wait_until_idle(namespace)
+        self.assertFalse(namespace["_AUDIT_RUN_LOCK"].locked())
+
+
+if __name__ == "__main__":
+    unittest.main()
