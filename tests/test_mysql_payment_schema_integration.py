@@ -88,6 +88,7 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.db._ensure_bigint_ids = skip_bigint_ids
         self.db._migrate_delete_penalty_type = skip_delete_penalty_type
 
+        await self._execute("DROP TABLE IF EXISTS payment_notification_outbox")
         await self._execute("DROP TABLE IF EXISTS migration_probe")
         await self._execute("DROP TABLE IF EXISTS invoice_checkout_claims")
         await self._execute("DROP TABLE IF EXISTS invoice_requests")
@@ -156,6 +157,7 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         if getattr(self, "conn", None) is not None:
             try:
+                await self._execute("DROP TABLE IF EXISTS payment_notification_outbox")
                 await self._execute("DROP TABLE IF EXISTS migration_probe")
                 await self._execute("DROP TABLE IF EXISTS invoice_checkout_claims")
                 await self._execute("DROP TABLE IF EXISTS invoice_requests")
@@ -336,7 +338,7 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.db._create_tables(self.conn)
         await self.db._migrate_schema(self.conn)
 
-        for table in ("users", "plans", "subscriptions", "invoices", "gift_codes", "invoice_requests", "invoice_checkout_claims"):
+        for table in ("users", "plans", "subscriptions", "invoices", "gift_codes", "invoice_requests", "invoice_checkout_claims", "payment_notification_outbox"):
             row = await self._fetchone(
                 "SELECT COUNT(*) FROM information_schema.tables "
                 "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s",
@@ -507,6 +509,124 @@ class MySQLPaymentSchemaIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 ("duplicate-paid-code", "INV-UNIQUE-1"),
             )
 
+
+    async def test_mysql_concurrent_subscription_claim_enqueues_one_notice(self):
+        await self.db._migrate_schema(self.conn)
+
+        # Independent Database objects use separate local locks and pools;
+        # the invoice row condition must enforce the single entitlement.
+        for table in ("subscriptions", "plans", "users"):
+            await self._execute(f"DROP TABLE IF EXISTS {table}")
+        await self._execute("""
+            CREATE TABLE users (
+                user_id BIGINT PRIMARY KEY,
+                subscription_end DATETIME NULL,
+                updated_at DATETIME NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        """)
+        await self._execute("""
+            CREATE TABLE plans (
+                id BIGINT PRIMARY KEY,
+                name VARCHAR(128) NOT NULL,
+                duration_days INT NOT NULL,
+                is_gift TINYINT NOT NULL DEFAULT 0
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        """)
+        await self._execute("""
+            CREATE TABLE subscriptions (
+                id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                user_id BIGINT NOT NULL,
+                plan_id BIGINT NOT NULL,
+                status VARCHAR(20) NOT NULL DEFAULT 'active',
+                start_date DATETIME,
+                end_date DATETIME,
+                auto_renew TINYINT NOT NULL DEFAULT 0,
+                provider VARCHAR(30),
+                provider_subscription_id VARCHAR(128),
+                created_at DATETIME,
+                updated_at DATETIME
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        """)
+
+        user_id = 7901
+        plan_id = 92
+        invoice_number = "INV-MYSQL-OUTBOX-RACE"
+        await self._execute("INSERT INTO users(user_id) VALUES (%s)", (user_id,))
+        await self._execute(
+            "INSERT INTO plans(id, name, duration_days, is_gift) VALUES (%s, %s, %s, 0)",
+            (plan_id, "Outbox race plan", 30),
+        )
+        await self._execute(
+            "INSERT INTO invoices "
+            "(number, user_id, plan_id, amount, currency, status, duration_days) "
+            "VALUES (%s, %s, %s, %s, %s, 'pending', %s)",
+            (invoice_number, user_id, plan_id, 100, "XTR", 30),
+        )
+
+        parsed = urlparse(os.getenv("RELAXBO_TEST_MYSQL_URL"))
+        connect_kwargs = {
+            "host": parsed.hostname,
+            "port": parsed.port or 3306,
+            "user": unquote(parsed.username or ""),
+            "password": unquote(parsed.password or ""),
+            "db": parsed.path.lstrip("/"),
+            "charset": "utf8mb4",
+            "autocommit": True,
+        }
+        db_a = object.__new__(self.database_module.Database)
+        db_a.__init__()
+        db_b = object.__new__(self.database_module.Database)
+        db_b.__init__()
+        db_a._pool = _ConnectionFactoryPool(connect_kwargs)
+        db_b._pool = _ConnectionFactoryPool(connect_kwargs)
+        db_a._initialized = True
+        db_b._initialized = True
+        try:
+            results = await asyncio.gather(
+                db_a.activate_subscription_with_payment(
+                    user_id, invoice_number, "PAY-OUTBOX-RACE-A", plan_id
+                ),
+                db_b.activate_subscription_with_payment(
+                    user_id, invoice_number, "PAY-OUTBOX-RACE-B", plan_id
+                ),
+            )
+            self.assertEqual(sorted(results), [False, True])
+
+            invoice = await self._fetchone(
+                "SELECT status, provider_payment_id FROM invoices WHERE number = %s",
+                (invoice_number,),
+            )
+            self.assertEqual(invoice[0], "paid")
+            self.assertIn(invoice[1], {"PAY-OUTBOX-RACE-A", "PAY-OUTBOX-RACE-B"})
+
+            subscriptions = await self._fetchone(
+                "SELECT COUNT(*) FROM subscriptions WHERE user_id = %s",
+                (user_id,),
+            )
+            self.assertEqual(subscriptions[0], 1)
+
+            notices = await self._fetchone(
+                "SELECT COUNT(*) FROM payment_notification_outbox WHERE event_key = %s",
+                (f"subscription:{invoice_number}",),
+            )
+            self.assertEqual(notices[0], 1)
+        finally:
+            db_a._initialized = False
+            db_b._initialized = False
+            db_a._pool = None
+            db_b._pool = None
+            await self._execute(
+                "DELETE FROM payment_notification_outbox WHERE event_key = %s",
+                (f"subscription:{invoice_number}",),
+            )
+            await self._execute(
+                "DELETE FROM subscriptions WHERE user_id = %s", (user_id,)
+            )
+            await self._execute(
+                "DELETE FROM invoices WHERE number = %s", (invoice_number,)
+            )
+            for table in ("subscriptions", "plans", "users"):
+                await self._execute(f"DROP TABLE IF EXISTS {table}")
 
 if __name__ == "__main__":
     unittest.main()
