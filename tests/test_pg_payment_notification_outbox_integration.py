@@ -3,6 +3,7 @@
 Runs only against the isolated PostgreSQL service configured by CI. The test
 creates and drops only the payment outbox table and minimal migration fixtures.
 """
+import asyncio
 import os
 import unittest
 from urllib.parse import urlparse
@@ -180,6 +181,43 @@ class PostgreSQLPaymentOutboxIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent["status"], "sent")
         self.assertEqual(sent["message"], "")
         self.assertIsNone(sent["claim_token"])
+
+    async def test_postgres_two_workers_cannot_claim_the_same_notification(self):
+        self.assertTrue(await self.db.enqueue_payment_notification(
+            "pg:claim-race", 8005, "one worker only"
+        ))
+
+        pool_a = await asyncpg.create_pool(
+            _DSN, min_size=1, max_size=1,
+            server_settings={"search_path": _SCHEMA},
+        )
+        pool_b = await asyncpg.create_pool(
+            _DSN, min_size=1, max_size=1,
+            server_settings={"search_path": _SCHEMA},
+        )
+        db_a = self.database_module.Database()
+        db_b = self.database_module.Database()
+        db_a._pool = pool_a
+        db_b._pool = pool_b
+        db_a._initialized = True
+        db_b._initialized = True
+        try:
+            results = await asyncio.gather(
+                db_a.claim_payment_notification(),
+                db_b.claim_payment_notification(),
+            )
+            claimed = [row for row in results if row is not None]
+            self.assertEqual(len(claimed), 1)
+            self.assertEqual(claimed[0]["event_key"], "pg:claim-race")
+            persisted = await self._outbox_row("pg:claim-race")
+            self.assertEqual(persisted["status"], "processing")
+            self.assertEqual(persisted["attempts"], 1)
+            self.assertEqual(persisted["claim_token"], claimed[0]["claim_token"])
+        finally:
+            db_a._initialized = False
+            db_b._initialized = False
+            await pool_a.close()
+            await pool_b.close()
 
     async def test_postgres_lease_renewal_and_expiry_fencing(self):
         self.assertTrue(await self.db.enqueue_payment_notification(
