@@ -1505,7 +1505,8 @@ class SubscriptionMixin:
             row_id = int(row["id"])
             sql_claim = (
                 "UPDATE payment_notification_outbox "
-                "SET status = 'processing', claim_token = {}, locked_until = {} "
+                "SET attempts = attempts + 1, status = 'processing', "
+                "claim_token = {}, locked_until = {} "
                 "WHERE id = {} AND next_attempt_at <= {} "
                 "AND (status = 'pending' OR "
                 "(status = 'processing' AND "
@@ -1585,7 +1586,7 @@ class SubscriptionMixin:
         status = "dead" if dead else "pending"
         sql = (
             "UPDATE payment_notification_outbox SET "
-            "attempts = attempts + 1, status = {}, next_attempt_at = {}, "
+            "status = {}, next_attempt_at = {}, "
             "locked_until = NULL, claim_token = NULL, last_error = {} "
             "WHERE id = {} AND claim_token = {} AND status = 'processing' "
             "AND locked_until > {}"
