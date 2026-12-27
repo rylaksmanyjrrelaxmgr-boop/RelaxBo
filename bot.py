@@ -1911,6 +1911,26 @@ async def _shutdown_main_application_and_group_log(
         )
         return False
 
+    # Detached diagnostic tasks may outlive their Telegram handler timeout.
+    # Drain them after Telegram stops, but before GroupLog/default-executor shutdown.
+    try:
+        from diagnostic_runner import shutdown_diagnostics
+        if not await shutdown_diagnostics(timeout=3.0):
+            logger.error(
+                "Database diagnostics remain active; GroupLog and DB shutdown are blocked"
+            )
+            return False
+    except asyncio.CancelledError:
+        raise
+    except ImportError:
+        # Older deployments without the diagnostics runner have nothing to drain.
+        pass
+    except Exception:
+        logger.exception(
+            "Database diagnostic drain failed; GroupLog and DB shutdown are blocked"
+        )
+        return False
+
     # GroupLog sends Telegram messages while draining; keep the loop's
     # default executor available for network/DNS work until its queue is empty.
     if not await shutdown_group_log():
