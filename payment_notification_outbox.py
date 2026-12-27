@@ -94,11 +94,11 @@ async def _alert_payment_notification_dead_letter(
         return
 
     message = (
-        "🚨 <b>تعذّر تسليم إشعار دفع نهائياً</b>\\n"
-        f"رقم السجل: <code>{row_id}</code>\\n"
-        f"معرّف المستخدم: <code>{user_id}</code>\\n"
-        f"عدد المحاولات: <code>{attempt}</code>\\n"
-        f"الخطأ: <code>{html.escape(str(error)[:500])}</code>\\n"
+        "🚨 <b>تعذّر تسليم إشعار دفع نهائياً</b>\n"
+        f"رقم السجل: <code>{row_id}</code>\n"
+        f"معرّف المستخدم: <code>{user_id}</code>\n"
+        f"عدد المحاولات: <code>{attempt}</code>\n"
+        f"الخطأ: <code>{html.escape(str(error)[:500])}</code>\n"
         "يرجى مراجعة السجل ومعالجة الإشعار يدوياً عند الحاجة."
     )
     for admin_id in admin_ids:
