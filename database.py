@@ -4141,20 +4141,37 @@ class Database(
     @asynccontextmanager
     async def transaction(self):
         transaction_started = time.monotonic()
-        conn = await self._get_connection()
+        acquire_started = time.monotonic()
+        try:
+            conn = await self._get_connection()
+        finally:
+            self._log_db_phase(
+                "transaction_pool_acquire", acquire_started)
+
         tx = None
         destroy = False
+        body_started = None
+        body_logged = False
+        begin_started = time.monotonic()
         try:
-            if USE_POSTGRES:
-                tx = conn.transaction()
-                await tx.start()
-            elif USE_MYSQL:
-                await self._execute_with_conn(
-                    conn, "START TRANSACTION"
-                )
-            else:
-                await conn.execute("BEGIN TRANSACTION")
+            try:
+                if USE_POSTGRES:
+                    tx = conn.transaction()
+                    await tx.start()
+                elif USE_MYSQL:
+                    await self._execute_with_conn(
+                        conn, "START TRANSACTION"
+                    )
+                else:
+                    await conn.execute("BEGIN TRANSACTION")
+            finally:
+                self._log_db_phase(
+                    "transaction_begin", begin_started)
+
+            body_started = time.monotonic()
             yield conn
+            self._log_db_phase("transaction_body", body_started)
+            body_logged = True
             commit_started = time.monotonic()
             try:
                 if USE_POSTGRES:
@@ -4188,6 +4205,9 @@ class Database(
             else:
                 self._log_db_phase("transaction_commit", commit_started)
         except BaseException as e:
+            if body_started is not None and not body_logged:
+                self._log_db_phase("transaction_body", body_started)
+                body_logged = True
             try:
                 if USE_POSTGRES and tx is not None:
                     await asyncio.wait_for(
@@ -4208,27 +4228,33 @@ class Database(
                 logger.error(f"❌ فشلت المعاملة: {e}", exc_info=True)
             raise
         finally:
-            if destroy:
-                try:
-                    await self._destroy_connection(conn)
-                except asyncio.CancelledError:
+            return_started = time.monotonic()
+            try:
+                if destroy:
                     try:
-                        if USE_POSTGRES and hasattr(conn, "terminate"):
-                            conn.terminate()
-                        elif USE_MYSQL:
-                            writer = getattr(conn, "_writer", None)
-                            if writer is not None:
-                                writer.close()
-                    except Exception:
-                        pass
-                    raise
-                except Exception as de:
-                    logger.warning(
-                        f"⚠️ destroy_connection: {de} — "
-                        f"الاتصال سيُتجاهل")
-            else:
-                await self._return_connection(conn)
-            self._log_db_phase("transaction_total", transaction_started)
+                        await self._destroy_connection(conn)
+                    except asyncio.CancelledError:
+                        try:
+                            if USE_POSTGRES and hasattr(conn, "terminate"):
+                                conn.terminate()
+                            elif USE_MYSQL:
+                                writer = getattr(conn, "_writer", None)
+                                if writer is not None:
+                                    writer.close()
+                        except Exception:
+                            pass
+                        raise
+                    except Exception as de:
+                        logger.warning(
+                            f"⚠️ destroy_connection: {de} — "
+                            f"الاتصال سيُتجاهل")
+                else:
+                    await self._return_connection(conn)
+            finally:
+                self._log_db_phase(
+                    "transaction_connection_return", return_started)
+                self._log_db_phase(
+                    "transaction_total", transaction_started)
 
     def _redact_slow_query(self, query: str, max_len: int = 500) -> str:
         safe = query[:max_len]
