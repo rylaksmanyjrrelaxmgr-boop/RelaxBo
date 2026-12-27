@@ -4564,6 +4564,12 @@ class BackgroundTasks:
                 await DB.execute(
                     "DELETE FROM payment_logs WHERE created_at < ?",
                     (cutoff_90,))
+                # Keep completed payment notices for support/audit. Pending,
+                # processing and dead-letter rows remain recoverable/visible.
+                await DB.execute(
+                    "DELETE FROM payment_notification_outbox "
+                    "WHERE status = 'sent' AND sent_at < ?",
+                    (cutoff_90,))
                 logger.info("✅ تم تنظيف البيانات القديمة")
             except Exception as e:
                 logger.error("❌ فشل تنظيف قاعدة البيانات: %s", e)

@@ -552,6 +552,8 @@ from utils import (
     warmup_all, get_min_publish_interval,
 )
 
+from payment_notification_outbox import payment_notification_outbox_loop
+
 import utils as _utils_module
 
 from cache import cache_cleanup_task, user_cache, invalidate_user_cache
@@ -2196,15 +2198,16 @@ async def successful_payment(update, context):
                             raise RuntimeError(
                                 f"Paid gift invoice has no recoverable code: {invoice_ref}"
                             )
-                        await safe_send(
-                            context.bot, user_id,
+                        await DB.enqueue_payment_notification(
+                            f"gift:{invoice_ref}", user_id,
                             "🎉 كود الهدية: "
                             f"<code>{_html_escape(str(gift_code))}</code>",
-                            parse_mode="HTML",
+                            "HTML",
                         )
                     else:
-                        await safe_send(
-                            context.bot, user_id, "✅ الفاتورة معالجة مسبقاً."
+                        await DB.enqueue_payment_notification(
+                            f"subscription:{invoice_ref}", user_id,
+                            "✅ تم تأكيد معالجة فاتورتك بنجاح.",
                         )
                     return
         raise RuntimeError(
@@ -2249,7 +2252,8 @@ async def successful_payment(update, context):
         except Exception:
             success = False
         if success:
-            await safe_send(context.bot, user_id, f"✅ تم تفعيل اشتراك {plan_name}!")
+            # The success notice is committed atomically with the subscription;
+            # the background outbox worker delivers it without blocking the inbox.
             try:
                 await invalidate_user_cache(user_id)
             except Exception:
@@ -2271,8 +2275,10 @@ async def successful_payment(update, context):
             if (current_invoice
                     and current_invoice.get('status') == 'paid'
                     and current_invoice.get('provider_payment_id') == payment_id):
-                await safe_send(
-                    context.bot, user_id,
+                # Recovery for a paid invoice created before the outbox was
+                # enabled, or an ambiguous acknowledgement after commit.
+                await DB.enqueue_payment_notification(
+                    f"subscription:{invoice['number']}", user_id,
                     f"✅ تم تفعيل اشتراك {plan_name}!",
                 )
             else:
@@ -2296,10 +2302,10 @@ async def successful_payment(update, context):
             )
             code = None
         if code:
-            await safe_send(
-                context.bot, user_id,
-                f"🎉 كود الهدية: <code>{_html_escape(str(code))}</code>",
-                parse_mode='HTML',
+            # Gift code and its notification intent were committed together.
+            logger.info(
+                "gift payment and delivery notice committed invoice=%s user=%s",
+                invoice['number'], user_id,
             )
         else:
             # A duplicate update is expected to lose the pending->paid claim.
@@ -2329,11 +2335,11 @@ async def successful_payment(update, context):
                         "Database unavailable while recovering paid gift code"
                     ) from code_error
                 if recovered_code:
-                    await safe_send(
-                        context.bot, user_id,
+                    await DB.enqueue_payment_notification(
+                        f"gift:{invoice['number']}", user_id,
                         "🎉 كود الهدية: "
                         f"<code>{_html_escape(str(recovered_code))}</code>",
-                        parse_mode='HTML',
+                        "HTML",
                     )
                 else:
                     raise RuntimeError(
@@ -3860,6 +3866,7 @@ async def main():
 
     tasks: List[asyncio.Task] = []
     _bg_task_specs: List[Tuple[str, Any, tuple]] = [
+        ("payment_notification_outbox", payment_notification_outbox_loop, (app.bot,)),
         ("keep_alive", keep_alive, ()),
         ("weekly_perf_report", _weekly_perf_report, (app.bot,)),
         ("auto_publish", BackgroundTasks.auto_publish, (app.bot,)),
