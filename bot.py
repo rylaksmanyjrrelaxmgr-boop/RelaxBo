@@ -2386,23 +2386,45 @@ async def keep_alive():
             except Exception:
                 pass
 
+# FIX-POOL-MONITOR-OBSERVABILITY: distinguish fresh, stale and unavailable readings.
 async def _fetch_pg_activity_cached() -> Dict[str, Any]:
     global _pm_last_query_ts, _pm_last_query_result
     now = time.monotonic()
-    if _pm_last_query_result is not None and (now - _pm_last_query_ts) < _PM_QUERY_TTL:
-        return _pm_last_query_result
+    age = max(0.0, now - _pm_last_query_ts) if _pm_last_query_result is not None else None
+    if _pm_last_query_result is not None and age is not None and age < _PM_QUERY_TTL:
+        return {**_pm_last_query_result, "_status": "VALID", "_age_sec": age}
     try:
         row = await DB.fetchone(
-            "SELECT count(*) AS total, count(*) FILTER (WHERE state = 'idle in transaction') AS idle_in_tx "
-            "FROM pg_stat_activity WHERE datname = current_database()"
+            "SELECT count(*) AS total, "
+            "count(*) FILTER (WHERE state = 'idle in transaction') AS idle_in_tx "
+            "FROM pg_stat_activity WHERE backend_type = 'client backend'"
         )
         data = row if isinstance(row, dict) else (dict(row) if row else {})
+        if "total" not in data or data.get("total") is None:
+            raise RuntimeError("pg_stat_activity returned no total")
+        normalized = {
+            "total": int(data["total"]),
+            "idle_in_tx": int(data.get("idle_in_tx") or 0),
+        }
         _pm_last_query_ts = now
-        _pm_last_query_result = data
-        return data
-    except Exception:
-        return {}
+        _pm_last_query_result = normalized
+        return {**normalized, "_status": "VALID", "_age_sec": 0.0}
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        if _pm_last_query_result is not None:
+            stale_age = max(0.0, now - _pm_last_query_ts)
+            logger.warning(
+                "pool monitor STALE: last successful sample age=%.0fs; query failed: %s",
+                stale_age, str(exc)[:160],
+            )
+            return {**_pm_last_query_result, "_status": "STALE", "_age_sec": stale_age}
+        logger.error("pool monitor UNKNOWN: no successful sample; query failed: %s", str(exc)[:160])
+        return {"_status": "UNKNOWN", "_age_sec": None}
 
+
+
+# FIX-POOL-MONITOR-OBSERVABILITY: never report failed readings as zero utilization.
 async def pool_health_monitor() -> None:
     try:
         _max_conn = int(os.getenv("PG_MAX_CONNECTIONS", "20"))
@@ -2421,32 +2443,42 @@ async def pool_health_monitor() -> None:
                 await asyncio.sleep(1800)
                 continue
             data = await _fetch_pg_activity_cached()
-            total = int(data.get("total") or 0)
-            idle_in_tx = int(data.get("idle_in_tx") or 0)
-            util_pct = (total / _max_conn * 100) if total else 0
-            if idle_in_tx >= _PM_IDLE_TX_ERROR_THRESHOLD or util_pct >= _PM_UTIL_CRITICAL_PCT:
-                logger.error(
-                    "🔴 pool CRITICAL: total=%d/%d idle_tx=%d util=%.0f%%",
-                    total, _max_conn, idle_in_tx, util_pct,
-                )
-            elif util_pct >= _PM_UTIL_WARN_PCT:
-                logger.warning(
-                    "⚠️ pool DIAG: total=%d/%d util=%.0f%%",
-                    total, _max_conn, util_pct,
-                )
+            status = str(data.get("_status") or "UNKNOWN")
+            if status == "UNKNOWN":
+                logger.error("pool UNKNOWN: PostgreSQL connection sample unavailable; utilization not calculated")
             else:
-                logger.info(
-                    "🟢 pool HEALTH: total=%d/%d util=%.0f%%",
-                    total, _max_conn, util_pct,
-                )
+                total = int(data["total"])
+                idle_in_tx = int(data.get("idle_in_tx") or 0)
+                util_pct = (total / _max_conn * 100) if _max_conn > 0 else 0.0
+                if status == "STALE":
+                    logger.warning(
+                        "pool STALE: last_success_age=%.0fs total=%d/%d (server estimate); not a live health result",
+                        float(data.get("_age_sec") or 0), total, _max_conn,
+                    )
+                elif idle_in_tx >= _PM_IDLE_TX_ERROR_THRESHOLD or util_pct >= _PM_UTIL_CRITICAL_PCT:
+                    logger.error(
+                        "🔴 pool CRITICAL: total=%d/%d (server) idle_tx=%d util=%.0f%%",
+                        total, _max_conn, idle_in_tx, util_pct,
+                    )
+                elif util_pct >= _PM_UTIL_WARN_PCT:
+                    logger.warning(
+                        "⚠️ pool DIAG: total=%d/%d (server) util=%.0f%%",
+                        total, _max_conn, util_pct,
+                    )
+                else:
+                    logger.info(
+                        "🟢 pool HEALTH: total=%d/%d (server) util=%.0f%%",
+                        total, _max_conn, util_pct,
+                    )
         except asyncio.CancelledError:
             raise
         except Exception:
-            pass
+            logger.exception("pool monitor cycle failed")
         try:
             await asyncio.sleep(300)
         except asyncio.CancelledError:
             raise
+
 
 
 # 🆕 v7.9.19 PERF-MV-REFRESH: تحديث mv_active_user_limits بشكل دوري.
