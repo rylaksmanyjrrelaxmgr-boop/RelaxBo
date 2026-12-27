@@ -1878,12 +1878,13 @@ async def _shutdown_main_application_and_group_log(
     app, shutdown_group_log, *, app_shutdown_done: bool = False,
     shutdown_detectors=None, dependencies_drained: bool = True,
 ) -> bool:
-    """Stop Telegram first, then drain detectors and shared logging.
+    """Stop Telegram, drain logs while networking is available, then close executors.
 
     In webhook mode the inbox worker is drained by the caller first. In polling
     mode the updater is stopped here as a final guard. Application.stop() waits
-    for PTB's update processor and handlers before detector executor shutdown.
-    GroupLog and Application shutdown happen only after dependent work is safe.
+    for PTB's update processor and handlers. GroupLog is drained before shutting
+    down the default executor because Telegram sends may still need DNS work.
+    Application shutdown follows only after all dependencies are confirmed.
     """
     if not app_shutdown_done:
         updater = getattr(app, "updater", None)
