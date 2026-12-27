@@ -2085,23 +2085,20 @@ async def _probe_network_to(host: str, port: int, *, with_tls: bool = False,
         return result
     def _do_tcp():
         t0 = time.perf_counter()
-        s = socket.create_connection((host, port), timeout=timeout)
-        ms = (time.perf_counter() - t0) * 1000
-        return s, ms
-    raw_sock = None
+        # The TCP socket is only used to measure connect latency; TLS uses a
+        # separate asyncio connection below. Close it inside the worker so a
+        # timed-out awaiter cannot orphan an open socket when the thread ends.
+        with socket.create_connection((host, port), timeout=timeout):
+            return (time.perf_counter() - t0) * 1000
     try:
-        raw_sock, tcp_ms = await run_diagnostic_thread(_do_tcp, timeout=timeout + 1.0, name="db-diagnostic-tcp")
+        tcp_ms = await run_diagnostic_thread(
+            _do_tcp, timeout=timeout + 1.0, name="db-diagnostic-tcp"
+        )
         result["tcp_ms"] = round(tcp_ms, 2)
     except Exception as e:
         result["tcp_ms"] = -1.0
         result["error"] = f"TCP: {type(e).__name__}"
         return result
-    finally:
-        if raw_sock is not None:
-            try:
-                raw_sock.close()
-            except Exception:
-                pass
     if with_tls:
         tls_ms = -1.0
         tls_error: Optional[str] = None
