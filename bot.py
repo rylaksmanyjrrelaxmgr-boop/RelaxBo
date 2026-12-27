@@ -2425,7 +2425,6 @@ async def _fetch_pg_activity_cached() -> Dict[str, Any]:
 
 
 # FIX-POOL-MONITOR-OBSERVABILITY: never report failed readings as zero utilization.
-# FIX-POOL-MONITOR-OBSERVABILITY: never report failed readings as zero utilization.
 async def pool_health_monitor() -> None:
     # Preserve v9738 distinction between local pool capacity and server capacity.
     try:
