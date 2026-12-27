@@ -141,6 +141,28 @@ async def payment_notification_outbox_loop(bot) -> None:
             row_id = int(item["id"])
             claim_token = str(item["claim_token"])
             user_id = int(item["user_id"])
+            attempt = max(1, int(item.get("attempts") or 1))
+            if attempt > _MAX_ATTEMPTS:
+                error = (
+                    "delivery attempt budget exhausted after an expired worker lease"
+                )
+                try:
+                    dead = await DB.retry_payment_notification(
+                        row_id, claim_token, attempt, error,
+                        max_attempts=_MAX_ATTEMPTS,
+                    )
+                    if dead:
+                        await _alert_payment_notification_dead_letter(
+                            bot, row_id, user_id, attempt, error,
+                        )
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logger.exception(
+                        "Could not dead-letter expired payment notification row=%s",
+                        row_id,
+                    )
+                continue
             try:
                 kwargs = {}
                 parse_mode = item.get("parse_mode")
@@ -163,7 +185,6 @@ async def payment_notification_outbox_loop(bot) -> None:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                attempt = int(item.get("attempts") or 0) + 1
                 try:
                     retry_scheduled = await DB.retry_payment_notification(
                         row_id, claim_token, attempt, str(exc),
