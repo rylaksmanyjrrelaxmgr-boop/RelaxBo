@@ -6,7 +6,9 @@ import database
 
 class TransactionPhaseTimingTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.db = database.Database.__new__(database.Database)
+        # Bypass Database.__new__ so this test never mutates the process-wide
+        # singleton (database.DB) or inherits state from other test cases.
+        self.db = object.__new__(database.Database)
         self.db._commit_timeout = 1.0
         self.conn = MagicMock(name="connection")
         self.tx = MagicMock(name="transaction")
