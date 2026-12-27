@@ -182,6 +182,7 @@ class PostgreSQLPaymentOutboxIntegrationTests(unittest.IsolatedAsyncioTestCase):
         ))
         sent = await self._outbox_row("pg:sent-once")
         self.assertEqual(sent["status"], "sent")
+        self.assertEqual(sent["message"], "")
         self.assertIsNone(sent["claim_token"])
 
     async def test_postgres_lease_renewal_and_expiry_fencing(self):
