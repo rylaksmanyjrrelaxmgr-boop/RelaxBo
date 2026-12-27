@@ -7614,13 +7614,50 @@ class Database(
         if post_id is None or channel_db_id is None:
             return False
         now = TimeUtils.utc_now()
+        # Read the global interval outside the write transaction. A missing or
+        # temporarily unavailable settings table must not abort the PostgreSQL
+        # transaction that confirms an already-delivered Telegram post.
+        try:
+            gi_raw = await self.fetchval(
+                _sql_get_setting_value(),
+                ("min_publish_interval",),
+                default=None,
+            )
+        except Exception:
+            gi_raw = None
+
         try:
             async with self.transaction() as conn:
+                # Use the channel row as the common lifecycle mutex. Claim,
+                # delete, recycle and completion all acquire it before posts.
+                if DB_TYPE == "sqlite":
+                    await self._execute_with_conn(
+                        conn,
+                        "UPDATE user_channels SET id = id WHERE id = ?",
+                        channel_db_id,
+                    )
+                    channel_exists = await self._fetchval_with_conn(
+                        conn,
+                        "SELECT 1 FROM user_channels WHERE id = ?",
+                        channel_db_id,
+                    )
+                else:
+                    channel_exists = await self._fetchval_with_conn(
+                        conn,
+                        "SELECT id FROM user_channels WHERE id = ? FOR UPDATE",
+                        channel_db_id,
+                    )
+                if not channel_exists:
+                    logger.error(
+                        "PUBLISH-COMPLETE-CHANNEL-MISSING channel=%s post=%s",
+                        channel_db_id, post_id,
+                    )
+                    return False
                 updated = await self._execute_with_conn(
                     conn,
                     "UPDATE posts SET published = 1, "
                     "published_at = ?, fail_count = 0 "
-                    "WHERE id = ? AND channel_db_id = ?",
+                    "WHERE id = ? AND channel_db_id = ? AND published = 2",
                     now, post_id, channel_db_id)
                 if not updated:
                     logger.warning(
@@ -7651,12 +7688,6 @@ class Database(
                     row = {}
                 elif not isinstance(row, dict):
                     row = dict(row)
-                try:
-                    gi_raw = await self._fetchval_with_conn(
-                        conn, _sql_get_setting_value(),
-                        "min_publish_interval")
-                except Exception:
-                    gi_raw = None
                 row["gi"] = (
                     gi_raw if gi_raw
                     else str(DEFAULT_PUBLISH_INTERVAL_MINUTES))

@@ -119,6 +119,10 @@ jobs:
         run: python -m unittest discover -s tests -p "test_contest_notification_logging.py" -v
       - name: Test publish lifecycle regressions
         run: python -m unittest discover -s tests -p "test_publish_lifecycle_regressions.py" -v
+      - name: Test durable publish claims and admin reconciliation
+        run: |
+          python -m unittest discover -s tests -p "test_publish_claim_lifecycle.py" -v
+          python -m unittest discover -s tests -p "test_publish_claim_admin_reconciliation.py" -v
       - name: Test post recycle eligibility on PostgreSQL
         env:
           RELAXBO_TEST_DATABASE_URL: postgresql://relaxbo_test:relaxbo_test_only@localhost:5432/relaxbo_test
