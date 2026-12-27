@@ -1910,6 +1910,11 @@ async def _shutdown_main_application_and_group_log(
         )
         return False
 
+    # GroupLog sends Telegram messages while draining; keep the loop's
+    # default executor available for network/DNS work until its queue is empty.
+    if not await shutdown_group_log():
+        return False
+
     if shutdown_detectors is not None:
         try:
             detectors_stopped = await shutdown_detectors()
@@ -1920,12 +1925,9 @@ async def _shutdown_main_application_and_group_log(
             return False
         if detectors_stopped is False:
             logger.error(
-                "Detector executor remains active; GroupLog and DB shutdown are blocked"
+                "Detector executor remains active; Application and DB shutdown are blocked"
             )
             return False
-
-    if not await shutdown_group_log():
-        return False
 
     if not app_shutdown_done:
         await app.shutdown()
