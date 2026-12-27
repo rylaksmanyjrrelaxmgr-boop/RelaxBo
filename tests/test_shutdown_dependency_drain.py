@@ -588,6 +588,10 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
             async def shutdown(self):
                 order.append("application.shutdown")
 
+        async def shutdown_detectors():
+            order.append("detectors.shutdown")
+            return True
+
         async def shutdown_group_log():
             order.append("group_log.shutdown")
             return True
@@ -595,22 +599,103 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         app = FakeApplication()
         shutdown = asyncio.create_task(
             ns["_shutdown_main_application_and_group_log"](
-                app, shutdown_group_log
+                app, shutdown_group_log,
+                shutdown_detectors=shutdown_detectors,
             )
         )
         await app_stop_started.wait()
+        self.assertNotIn("detectors.shutdown", order)
         self.assertNotIn("group_log.shutdown", order)
 
         release_handler.set()
         self.assertTrue(await shutdown)
         self.assertLess(
             order.index("application.stop.finished"),
+            order.index("detectors.shutdown"),
+        )
+        self.assertLess(
+            order.index("detectors.shutdown"),
             order.index("group_log.shutdown"),
         )
         self.assertLess(
             order.index("group_log.shutdown"),
             order.index("application.shutdown"),
         )
+
+    async def test_detector_shutdown_failure_blocks_group_log_and_application_shutdown(self):
+        ns = _extract_functions(
+            "bot.py", {"_shutdown_main_application_and_group_log"},
+            {"asyncio": asyncio, "logger": logging.getLogger(__name__)},
+        )
+        order = []
+
+        class Updater:
+            running = False
+
+        class FakeApplication:
+            running = True
+            updater = Updater()
+
+            async def stop(self):
+                order.append("application.stop")
+                self.running = False
+
+            async def shutdown(self):
+                order.append("application.shutdown")
+
+        async def shutdown_detectors():
+            order.append("detectors.shutdown")
+            return False
+
+        async def shutdown_group_log():
+            order.append("group_log.shutdown")
+            return True
+
+        result = await ns["_shutdown_main_application_and_group_log"](
+            FakeApplication(), shutdown_group_log,
+            shutdown_detectors=shutdown_detectors,
+        )
+        self.assertFalse(result)
+        self.assertEqual(
+            order, ["application.stop", "detectors.shutdown"]
+        )
+
+    async def test_incomplete_other_dependencies_stop_app_but_skip_executor_and_group_log(self):
+        ns = _extract_functions(
+            "bot.py", {"_shutdown_main_application_and_group_log"},
+            {"asyncio": asyncio, "logger": logging.getLogger(__name__)},
+        )
+        order = []
+
+        class Updater:
+            running = False
+
+        class FakeApplication:
+            running = True
+            updater = Updater()
+
+            async def stop(self):
+                order.append("application.stop")
+                self.running = False
+
+            async def shutdown(self):
+                order.append("application.shutdown")
+
+        async def shutdown_detectors():
+            order.append("detectors.shutdown")
+            return True
+
+        async def shutdown_group_log():
+            order.append("group_log.shutdown")
+            return True
+
+        result = await ns["_shutdown_main_application_and_group_log"](
+            FakeApplication(), shutdown_group_log,
+            shutdown_detectors=shutdown_detectors,
+            dependencies_drained=False,
+        )
+        self.assertFalse(result)
+        self.assertEqual(order, ["application.stop"])
 
     async def test_group_log_is_not_drained_if_application_stop_fails(self):
         ns = _extract_functions(
@@ -813,7 +898,12 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn("if managed_stopped is False:", source)
         self.assertIn("if stopped is False:", source)
-        self.assertIn("if not await _shutdown_detector_tasks", source)
+        self.assertNotIn("if not await _shutdown_detector_tasks", source)
+        self.assertIn(
+            "shutdown_detectors=lambda: _shutdown_detector_tasks(timeout=3.0)",
+            source,
+        )
+        self.assertIn("shutdown_detectors is not None", source)
         self.assertIn("if not await shutdown_group_log()", source)
         self.assertIn("_shutdown_main_application_and_group_log(", source)
         self.assertIn("Skipping DB pool close", source)
