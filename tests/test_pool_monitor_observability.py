@@ -48,6 +48,8 @@ class PoolMetricsReadStatusTests(unittest.TestCase):
         self.assertIn('"_status": "UNKNOWN"', source)
         self.assertIn("last_success_age=", source)
         self.assertIn("utilization not calculated", source)
+        self.assertIn("time.monotonic() - _pm_last_query_ts", source)
+        self.assertIn('getattr(DB, "_max_connections", 0)', source)
 
 
     def test_docker_build_patch_does_not_overwrite_direct_monitor_fix(self):
