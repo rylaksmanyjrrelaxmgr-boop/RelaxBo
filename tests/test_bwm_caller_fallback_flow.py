@@ -122,7 +122,7 @@ class BannedWordCallerFallbackFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls["fetch_words"], 0)
         self.assertFalse(_MessageHandlers.deleted)
 
-    async def test_fallback_cache_timeout_does_not_block_message_handler(self):
+    async def test_outer_wait_for_timeout_does_not_block_message_handler(self):
         timeouts = []
 
         async def timeout_wait(awaitable, timeout):
@@ -139,6 +139,23 @@ class BannedWordCallerFallbackFlowTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(timeouts, [1.5])
         self.assertEqual(calls["fetch_words"], 0)
+        self.assertFalse(_MessageHandlers.deleted)
+
+    async def test_fallback_fetch_timeout_does_not_delete_message(self):
+        namespace, calls = self._namespace(None, ["blocked"])
+
+        async def fetch_timeout(chat_id, *, raise_on_error=False):
+            calls["fetch_words"] += 1
+            calls["strict_flags"].append(raise_on_error)
+            raise asyncio.TimeoutError()
+
+        namespace["get_banned_words_cached"] = fetch_timeout
+        run_branch = _compile_actual_caller_branch(namespace)
+
+        await run_branch()
+
+        self.assertEqual(calls["fetch_words"], 1)
+        self.assertEqual(calls["strict_flags"], [False])
         self.assertFalse(_MessageHandlers.deleted)
 
 
