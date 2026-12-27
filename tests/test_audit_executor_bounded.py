@@ -249,5 +249,124 @@ class AuditExecutorBoundedTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(namespace["_AUDIT_RUN_LOCK"].locked())
 
 
+
+class CriticalAuditCompletenessRegressionTests(unittest.TestCase):
+    """An incomplete scan must never be presented as a clean security result."""
+
+    @staticmethod
+    def _load_formatter():
+        import html
+        from types import SimpleNamespace
+
+        source = (ROOT / "handlers_analytics.py").read_text(encoding="utf-8")
+        module = ast.parse(source)
+        function = next(
+            node for node in module.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_format_critical_audit_result"
+        )
+        namespace = {
+            "List": List,
+            "_AuditReport": object,
+            "Path": Path,
+            "_html_mod": html,
+            "_SEVERITY_ICONS": {"CRITICAL": "🔴", "HIGH": "🟠"},
+        }
+        isolated = ast.Module(body=[function], type_ignores=[])
+        ast.fix_missing_locations(isolated)
+        exec(compile(isolated, "handlers_analytics.py", "exec"), namespace)
+        return namespace["_format_critical_audit_result"], SimpleNamespace
+
+    def test_incomplete_scan_never_reports_clean_project(self):
+        formatter, SimpleNamespace = self._load_formatter()
+        reports = [
+            SimpleNamespace(file="one.py", parse_error=None, findings=[]),
+            SimpleNamespace(file="two.py", parse_error="timeout", findings=[]),
+        ]
+
+        result = formatter(reports)
+
+        self.assertIn("الفحص غير مكتمل", result)
+        self.assertIn("1 من 2", result)
+        self.assertNotIn("لا توجد مشاكل CRITICAL/HIGH", result)
+
+    def test_complete_scan_can_report_no_critical_or_high_findings(self):
+        formatter, SimpleNamespace = self._load_formatter()
+        reports = [
+            SimpleNamespace(file="one.py", parse_error=None, findings=[]),
+            SimpleNamespace(file="two.py", parse_error=None, findings=[]),
+        ]
+
+        result = formatter(reports)
+
+        self.assertIn("لا توجد مشاكل CRITICAL/HIGH", result)
+        self.assertNotIn("الفحص غير مكتمل", result)
+
+    def test_findings_remain_visible_when_coverage_is_incomplete(self):
+        formatter, SimpleNamespace = self._load_formatter()
+        finding = SimpleNamespace(
+            severity="HIGH", line=12, rule_id="SEC-TEST",
+            message="unsafe permission check",
+        )
+        reports = [
+            SimpleNamespace(
+                file="handlers.py", parse_error=None, findings=[finding]
+            ),
+            SimpleNamespace(file="slow.py", parse_error="timeout", findings=[]),
+        ]
+
+        result = formatter(reports)
+
+        self.assertIn("الفحص غير مكتمل", result)
+        self.assertIn("SEC-TEST", result)
+        self.assertIn("unsafe permission check", result)
+
+    def test_empty_file_collection_is_not_reported_as_clean(self):
+        formatter, _ = self._load_formatter()
+
+        result = formatter([])
+
+        self.assertIn("لم يتم فحص أي ملف", result)
+        self.assertNotIn("لا توجد مشاكل CRITICAL/HIGH", result)
+
+    def test_critical_command_uses_completeness_formatter(self):
+        source = (ROOT / "handlers_analytics.py").read_text(encoding="utf-8")
+        module = ast.parse(source)
+        command = next(
+            node for node in module.body
+            if isinstance(node, ast.AsyncFunctionDef)
+            and node.name == "cmd_audit_critical"
+        )
+        calls = {
+            node.func.id
+            for node in ast.walk(command)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+        }
+
+        self.assertIn("_format_critical_audit_result", calls)
+
+
+    def test_syntax_error_finding_is_not_hidden_by_incomplete_status(self):
+        formatter, SimpleNamespace = self._load_formatter()
+        syntax_finding = SimpleNamespace(
+            severity="CRITICAL", line=27, rule_id="SYNTAX_ERROR",
+            message="invalid syntax",
+        )
+        reports = [
+            SimpleNamespace(
+                file="broken.py",
+                parse_error="SyntaxError at line 27",
+                findings=[syntax_finding],
+            )
+        ]
+
+        result = formatter(reports)
+
+        self.assertIn("الفحص غير مكتمل", result)
+        self.assertIn("SYNTAX_ERROR", result)
+        self.assertIn("invalid syntax", result)
+
+
 if __name__ == "__main__":
     unittest.main()
