@@ -2425,13 +2425,23 @@ async def _fetch_pg_activity_cached() -> Dict[str, Any]:
 
 
 # FIX-POOL-MONITOR-OBSERVABILITY: never report failed readings as zero utilization.
+# FIX-POOL-MONITOR-OBSERVABILITY: never report failed readings as zero utilization.
 async def pool_health_monitor() -> None:
+    # Preserve v9738 distinction between local pool capacity and server capacity.
+    try:
+        _pool_max = int(os.getenv("DB_POOL_SIZE", "20"))
+        if _pool_max <= 0:
+            _pool_max = 20
+    except (TypeError, ValueError):
+        _pool_max = 20
     try:
         _max_conn = int(os.getenv("PG_MAX_CONNECTIONS", "20"))
         if _max_conn <= 0:
             _max_conn = 20
     except (TypeError, ValueError):
         _max_conn = 20
+    _srv_max_resolved = False
+    _warned_pool_vs_server = False
     try:
         await asyncio.sleep(_PM_INITIAL_DELAY_SEC)
     except asyncio.CancelledError:
@@ -2442,6 +2452,20 @@ async def pool_health_monitor() -> None:
             if not db_type.startswith("postgres"):
                 await asyncio.sleep(1800)
                 continue
+            if not _srv_max_resolved:
+                try:
+                    _row = await DB.fetchone(
+                        "SELECT setting::int AS v FROM pg_settings WHERE name = 'max_connections'"
+                    )
+                    _d = _row if isinstance(_row, dict) else (dict(_row) if _row else {})
+                    _srv = int(_d.get("v") or 0)
+                    if _srv > 0:
+                        _max_conn = _srv
+                        _srv_max_resolved = True
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning("pool monitor: server max_connections unavailable; using configured fallback: %s", str(exc)[:120])
             data = await _fetch_pg_activity_cached()
             status = str(data.get("_status") or "UNKNOWN")
             if status == "UNKNOWN":
@@ -2450,25 +2474,31 @@ async def pool_health_monitor() -> None:
                 total = int(data["total"])
                 idle_in_tx = int(data.get("idle_in_tx") or 0)
                 util_pct = (total / _max_conn * 100) if _max_conn > 0 else 0.0
+                if not _warned_pool_vs_server and _pool_max >= _max_conn:
+                    _warned_pool_vs_server = True
+                    logger.warning(
+                        "pool: DB_POOL_SIZE=%d >= server connection limit %d; pool may consume server capacity",
+                        _pool_max, _max_conn,
+                    )
                 if status == "STALE":
                     logger.warning(
-                        "pool STALE: last_success_age=%.0fs total=%d/%d (server estimate); not a live health result",
-                        float(data.get("_age_sec") or 0), total, _max_conn,
+                        "pool STALE: last_success_age=%.0fs total=%d/%d (server) pool_max=%d; not a live health result",
+                        float(data.get("_age_sec") or 0), total, _max_conn, _pool_max,
                     )
                 elif idle_in_tx >= _PM_IDLE_TX_ERROR_THRESHOLD or util_pct >= _PM_UTIL_CRITICAL_PCT:
                     logger.error(
-                        "🔴 pool CRITICAL: total=%d/%d (server) idle_tx=%d util=%.0f%%",
-                        total, _max_conn, idle_in_tx, util_pct,
+                        "🔴 pool CRITICAL: total=%d/%d (server) pool_max=%d idle_tx=%d util=%.0f%%",
+                        total, _max_conn, _pool_max, idle_in_tx, util_pct,
                     )
                 elif util_pct >= _PM_UTIL_WARN_PCT:
                     logger.warning(
-                        "⚠️ pool DIAG: total=%d/%d (server) util=%.0f%%",
-                        total, _max_conn, util_pct,
+                        "⚠️ pool DIAG: total=%d/%d (server) pool_max=%d util=%.0f%%",
+                        total, _max_conn, _pool_max, util_pct,
                     )
                 else:
                     logger.info(
-                        "🟢 pool HEALTH: total=%d/%d (server) util=%.0f%%",
-                        total, _max_conn, util_pct,
+                        "🟢 pool HEALTH: total=%d/%d (server) pool_max=%d util=%.0f%%",
+                        total, _max_conn, _pool_max, util_pct,
                     )
         except asyncio.CancelledError:
             raise
