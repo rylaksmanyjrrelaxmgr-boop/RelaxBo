@@ -71,11 +71,35 @@ from aiohttp import web
 
 from health_state import is_ready as _is_health_ready, set_ready as _set_health_ready
 
+def _pending_detector_executor_shutdown_task():
+    """Return the retained default-executor shutdown task while it is active."""
+    if not _DETECTORS_HAS_SHUTDOWN_HELPER or _detectors_module is None:
+        return None
+    try:
+        task = getattr(
+            _detectors_module, "_DEFAULT_EXECUTOR_SHUTDOWN_TASK", None
+        )
+        return task if task is not None and not task.done() else None
+    except Exception:
+        logger.exception("Could not inspect retained detector shutdown task")
+        return None
+
+
 async def _cancel_and_drain_pending_tasks(
-    tasks, timeout: float = 5.0, label: str = "event-loop"
+    tasks, timeout: float = 5.0, label: str = "event-loop",
+    preserve_tasks=None,
 ) -> bool:
-    """Cancel pending tasks and wait only for a bounded shutdown grace period."""
-    pending = {task for task in tasks if task is not None and not task.done()}
+    """Cancel pending tasks except explicitly retained shutdown dependencies."""
+    preserved = set(preserve_tasks or ())
+    pending = {
+        task for task in tasks
+        if task is not None and not task.done() and task not in preserved
+    }
+    if preserved:
+        logger.warning(
+            "%d retained shutdown task(s) excluded from cancellation",
+            len(preserved),
+        )
     if not pending:
         return True
     for task in pending:
@@ -4162,10 +4186,16 @@ if __name__ == "__main__":
                     pending = {t for t in pending if t is not _current}
                 except Exception:
                     pass
+                _retained_executor_task = _pending_detector_executor_shutdown_task()
+                _preserved_tasks = (
+                    {_retained_executor_task}
+                    if _retained_executor_task is not None else set()
+                )
                 if pending:
                     _loop.run_until_complete(
                         _cancel_and_drain_pending_tasks(
-                            pending, timeout=5.0, label="final event-loop"
+                            pending, timeout=5.0, label="final event-loop",
+                            preserve_tasks=_preserved_tasks,
                         )
                     )
                 try:
@@ -4183,15 +4213,27 @@ if __name__ == "__main__":
                     elif callable(_shutdown_detector_pool_fn):
                         _shutdown_detector_pool_fn()
                 except Exception:
-                    pass
-                try:
-                    _loop.run_until_complete(_loop.shutdown_asyncgens())
-                except Exception:
-                    pass
-                try:
-                    _loop.close()
-                    logger.info("✅ event loop closed")
-                except Exception:
-                    pass
+                    logger.exception("Final detector executor shutdown failed")
+
+                # If the bounded retry still has a live retained task, closing
+                # its loop would strand its completion callback. Keep the loop
+                # object alive and let interpreter/thread shutdown finish it.
+                _retained_executor_task = _pending_detector_executor_shutdown_task()
+                if _retained_executor_task is not None:
+                    logger.critical(
+                        "Default executor shutdown remains active after final "
+                        "bounded wait; preserving event loop to avoid cancelling "
+                        "or stranding its shutdown task"
+                    )
+                else:
+                    try:
+                        _loop.run_until_complete(_loop.shutdown_asyncgens())
+                    except Exception:
+                        pass
+                    try:
+                        _loop.close()
+                        logger.info("✅ event loop closed")
+                    except Exception:
+                        pass
             except Exception:
                 pass
