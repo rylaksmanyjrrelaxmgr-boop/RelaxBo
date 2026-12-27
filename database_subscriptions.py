@@ -1555,7 +1555,8 @@ class SubscriptionMixin:
         )
         sql = (
             "UPDATE payment_notification_outbox SET status = 'sent', "
-            "sent_at = {}, locked_until = NULL, claim_token = NULL, "
+            "sent_at = {}, message = '', parse_mode = NULL, "
+            "locked_until = NULL, claim_token = NULL, "
             "last_error = NULL WHERE id = {} AND claim_token = {} "
             "AND status = 'processing' AND locked_until > {}"
         ).format(_ph(1), _ph(2), _ph(3), _ph(4))
