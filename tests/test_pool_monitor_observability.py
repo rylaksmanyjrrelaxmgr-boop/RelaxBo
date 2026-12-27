@@ -49,6 +49,13 @@ class PoolMetricsReadStatusTests(unittest.TestCase):
         self.assertIn("last_success_age=", source)
         self.assertIn("utilization not calculated", source)
 
+
+    def test_docker_build_patch_does_not_overwrite_direct_monitor_fix(self):
+        patch = Path("fix_pool_headroom_v9738.py").read_text(encoding="utf-8")
+        targets = patch.split("    targets = [", 1)[1].split("    ]", 1)[0]
+        self.assertNotIn("('bot.py', BOT_PATCHES)", targets)
+        self.assertIn("('db_diagnostics.py', DIAG_PATCHES)", targets)
+
     def test_default_legacy_payload_remains_compatible(self):
         line = db_diagnostics._format_pool_line({
             "pool_size": 10, "pool_used": 2, "pool_idle": 4, "pool_current": 6,
