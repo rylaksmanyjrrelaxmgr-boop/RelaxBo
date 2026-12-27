@@ -226,6 +226,7 @@ class PostgreSQLPaymentOutboxIntegrationTests(unittest.IsolatedAsyncioTestCase):
         ))
         reclaimed = await self.db.claim_payment_notification()
         self.assertIsNotNone(reclaimed)
+        self.assertEqual(reclaimed["attempts"], claimed["attempts"] + 1)
         self.assertNotEqual(reclaimed["claim_token"], claimed["claim_token"])
         self.assertFalse(await self.db.renew_payment_notification_lease(
             claimed["id"], claimed["claim_token"], lease_seconds=300
