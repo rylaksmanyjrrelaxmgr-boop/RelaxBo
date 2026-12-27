@@ -54,7 +54,7 @@ class _MessageHandlers:
 
 
 def _compile_actual_caller_branch(namespace):
-    wrapper = ast.parse("async def _run_banned_word_branch():\\n    pass\\n")
+    wrapper = ast.parse("async def _run_banned_word_branch():\n    pass\n")
     function = wrapper.body[0]
     function.body = [_FALLBACK_BRANCH]
     ast.fix_missing_locations(wrapper)
