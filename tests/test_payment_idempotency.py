@@ -73,7 +73,17 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         self.assertIn("FROM information_schema.columns", add_column_safe)
         self.assertIn("AND table_name = %s AND column_name = %s", add_column_safe)
         self.assertIn("raise RuntimeError(", migration)
-        self.assertIn("raise\n            if total_added > 0:", migration)
+        # Required payment-schema checks must fail before the outbox migration;
+        # successful migrations must still create the outbox before summary.
+        required_check = migration.index(
+            "Required payment snapshot migrations missing"
+        )
+        outbox_create = migration.index(
+            "CREATE TABLE IF NOT EXISTS payment_notification_outbox"
+        )
+        summary = migration.index("if total_added > 0:")
+        self.assertLess(required_check, outbox_create)
+        self.assertLess(outbox_create, summary)
 
         bootstrap = DATABASE[
             DATABASE.index("async def _do_bootstrap_inner"):
