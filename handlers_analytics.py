@@ -3566,6 +3566,78 @@ async def cmd_audit_full(update: Update,
     await cmd_audit(update, context)
 
 
+def _format_critical_audit_result(reports: List[_AuditReport]) -> str:
+    """Never present a clean result when some files were not actually scanned."""
+    incomplete = [report for report in reports if report.parse_error]
+    scanned = len(reports) - len(incomplete)
+    critical_only = []
+    for report in reports:
+        if report.parse_error:
+            continue
+        findings = [
+            finding for finding in report.findings
+            if finding.severity in ("CRITICAL", "HIGH")
+        ]
+        if findings:
+            critical_only.append((Path(report.file).name, findings))
+
+    if not reports:
+        return (
+            "⚠️ <b>لم يتم فحص أي ملف</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━━━\n"
+            "تعذّر جمع ملفات المشروع؛ لا يمكن إصدار نتيجة سلامة."
+        )
+
+    if not critical_only and incomplete:
+        return (
+            "⚠️ <b>الفحص غير مكتمل</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"📂 اكتمل فحص {scanned} من {len(reports)} ملف\n"
+            f"⏳ لم يكتمل فحص {len(incomplete)} ملف\n\n"
+            "لا يمكن اعتبار هذه النتيجة دليلاً على خلو المشروع "
+            "من مشاكل CRITICAL/HIGH."
+        )
+
+    if not critical_only:
+        return (
+            "✅ <b>لا توجد مشاكل CRITICAL/HIGH في الملفات المفحوصة</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━━━\n\n"
+            f"📂 فُحص {scanned} ملف"
+        )
+
+    lines = [
+        "🔴 <b>مشاكل CRITICAL/HIGH فقط</b>",
+        "━━━━━━━━━━━━━━━━━━━━━━",
+        "",
+    ]
+    if incomplete:
+        lines.extend([
+            "⚠️ <b>الفحص غير مكتمل:</b> "
+            f"{scanned}/{len(reports)} ملف اكتمل؛ "
+            f"{len(incomplete)} لم يكتمل.",
+            "لا تعتبر النتائج تغطية كاملة للمشروع.",
+            "",
+        ])
+    total = sum(len(findings) for _, findings in critical_only)
+    lines.append(f"📊 الإجمالي: <b>{total}</b>")
+    lines.append("")
+    for filename, findings in critical_only[:10]:
+        lines.append(
+            f"\n📄 <b>{_html_mod.escape(filename)}</b> "
+            f"({len(findings)})"
+        )
+        for finding in findings[:5]:
+            icon = _SEVERITY_ICONS[finding.severity]
+            lines.append(
+                f"  {icon} L{finding.line} "
+                f"<code>{finding.rule_id}</code>\n"
+                f"     <i>{_html_mod.escape(finding.message[:100])}</i>"
+            )
+        if len(findings) > 5:
+            lines.append(f"  … و{len(findings) - 5} آخر")
+    return "\n".join(lines)
+
+
 async def cmd_audit_critical(update: Update,
                              context: ContextTypes.DEFAULT_TYPE) -> None:
     """🔴 فحص CRITICAL/HIGH فقط."""
@@ -3580,47 +3652,30 @@ async def cmd_audit_critical(update: Update,
         await _reject_non_dev(context.bot, chat_id, query)
         return
 
+    waiting_msg = None
+    waiting_text = (
+        "🔴 <b>جاري فحص CRITICAL/HIGH...</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━━━\n"
+        f"📂 حتى {_MAX_AUDIT_FILES} ملف\n"
+        "⏳ مهلة الفحص الإجمالية 45 ثانية"
+    )
+    if query:
+        await _safe_edit(query, waiting_text, None)
+    elif chat_id is not None:
+        try:
+            waiting_msg = await context.bot.send_message(
+                chat_id, waiting_text, parse_mode="HTML",
+                disable_web_page_preview=True,
+            )
+        except Exception as e:
+            logger.debug("cmd_audit_critical waiting message: %s", e)
+
     try:
         root = _find_project_root()
         files = await _audit_collect_files(root)
         reports = await _audit_run_reports(files)
 
-        critical_only = []
-        for r in reports:
-            if r.parse_error:
-                continue
-            crits = [f for f in r.findings
-                     if f.severity in ("CRITICAL", "HIGH")]
-            if crits:
-                critical_only.append((Path(r.file).name, crits))
-
-        if not critical_only:
-            text = (
-                "✅ <b>لا توجد مشاكل CRITICAL/HIGH</b>\n"
-                "━━━━━━━━━━━━━━━━━━━━━━\n\n"
-                f"📂 فُحص {len(reports)} ملف"
-            )
-        else:
-            lines = [
-                "🔴 <b>مشاكل CRITICAL/HIGH فقط</b>",
-                "━━━━━━━━━━━━━━━━━━━━━━",
-                "",
-            ]
-            total = sum(len(c) for _, c in critical_only)
-            lines.append(f"📊 الإجمالي: <b>{total}</b>")
-            lines.append("")
-            for fname, crits in critical_only[:10]:
-                lines.append(
-                    f"\n📄 <b>{_html_mod.escape(fname)}</b> ({len(crits)})")
-                for c in crits[:5]:
-                    icon = _SEVERITY_ICONS[c.severity]
-                    lines.append(
-                        f"  {icon} L{c.line} <code>{c.rule_id}</code>\n"
-                        f"     <i>{_html_mod.escape(c.message[:100])}</i>"
-                    )
-                if len(crits) > 5:
-                    lines.append(f"  … و{len(crits) - 5} آخر")
-            text = "\n".join(lines)
+        text = _format_critical_audit_result(reports)
 
         kb = InlineKeyboardMarkup([
             [InlineKeyboardButton(
@@ -3641,7 +3696,28 @@ async def cmd_audit_critical(update: Update,
         elif chat_id is not None:
             await _safe_send_long(
                 context.bot, chat_id, text, reply_markup=kb)
+        if waiting_msg is not None:
+            try:
+                await waiting_msg.delete()
+            except Exception:
+                pass
 
+    except _AuditBusyError:
+        busy_text = (
+            "⏳ يوجد فحص سابق ما زال يعمل داخل عامل الفحص. "
+            "لن يبدأ فحص جديد حتى ينتهي العامل الحالي."
+        )
+        if waiting_msg is not None:
+            try:
+                await waiting_msg.delete()
+            except Exception:
+                pass
+        if query:
+            await _safe_edit(
+                query, busy_text, _back_keyboard("admin_analytics"))
+        elif chat_id is not None:
+            await safe_send(context.bot, chat_id, busy_text)
+        return
     except Exception as e:
         logger.error("cmd_audit_critical: %s", e, exc_info=True)
         err_text = (
@@ -3653,6 +3729,11 @@ async def cmd_audit_critical(update: Update,
                 query, err_text, _back_keyboard("admin_analytics"))
         elif chat_id is not None:
             await safe_send(context.bot, chat_id, err_text)
+        if waiting_msg is not None:
+            try:
+                await waiting_msg.delete()
+            except Exception:
+                pass
 
 
 # ═══════════════════════════════════════════════════════════════════════
