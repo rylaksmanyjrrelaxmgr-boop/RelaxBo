@@ -429,6 +429,16 @@ async def shutdown_default_executor(
             except RuntimeError:
                 loop = None
 
+        retained_task = _DEFAULT_EXECUTOR_SHUTDOWN_TASK
+        if retained_task is not None and not retained_task.done():
+            if loop is None or loop.is_closed():
+                logger.error(
+                    "Default executor shutdown task is still active but no "
+                    "open event loop is available; refusing to report shutdown success"
+                )
+                _shutdown_shared_pool()
+                return False
+
         if loop is not None and not loop.is_closed():
             shutdown_method = getattr(
                 loop, "shutdown_default_executor", None,
