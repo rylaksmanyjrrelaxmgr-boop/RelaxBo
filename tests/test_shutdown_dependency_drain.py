@@ -641,6 +641,67 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(group_log_calls, [])
 
+    async def test_final_event_loop_drain_preserves_retained_detector_shutdown_task(self):
+        pending_task = asyncio.create_task(asyncio.Event().wait())
+        ns = _extract_functions(
+            "bot.py",
+            {"_cancel_and_drain_pending_tasks"},
+            {
+                "asyncio": asyncio,
+                "logger": logging.getLogger(__name__),
+            },
+        )
+        try:
+            drained = await ns["_cancel_and_drain_pending_tasks"](
+                {pending_task},
+                timeout=0.01,
+                label="test-finalizer",
+                preserve_tasks={pending_task},
+            )
+            self.assertTrue(drained)
+            self.assertFalse(pending_task.done())
+            self.assertFalse(pending_task.cancelled())
+        finally:
+            pending_task.cancel()
+            try:
+                await pending_task
+            except asyncio.CancelledError:
+                pass
+
+    async def test_pending_detector_shutdown_task_is_detected_for_loop_preservation(self):
+        ns = _extract_functions(
+            "bot.py",
+            {"_pending_detector_executor_shutdown_task"},
+            {
+                "logger": logging.getLogger(__name__),
+                "_DETECTORS_HAS_SHUTDOWN_HELPER": True,
+                "_detectors_module": None,
+            },
+        )
+        task = asyncio.create_task(asyncio.Event().wait())
+        ns["_detectors_module"] = SimpleNamespace(
+            _DEFAULT_EXECUTOR_SHUTDOWN_TASK=task
+        )
+        try:
+            self.assertIs(
+                ns["_pending_detector_executor_shutdown_task"](), task
+            )
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            self.assertIsNone(
+                ns["_pending_detector_executor_shutdown_task"]()
+            )
+        finally:
+            if not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
     async def test_detector_executor_shutdown_timeout_is_retained_without_cancellation(self):
         ns = _extract_functions(
             "handlers/handlers_message_detectors.py",
