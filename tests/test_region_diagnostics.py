@@ -1,7 +1,6 @@
 import unittest
 
 import db_diagnostics as diag
-import unittest
 
 
 class TelegramProbeSampleAgeTests(unittest.TestCase):
