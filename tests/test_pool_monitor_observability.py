@@ -65,5 +65,114 @@ class PoolMetricsReadStatusTests(unittest.TestCase):
         self.assertIn("2/10", line)
 
 
+class PoolMonitorAsyncBehaviorTests(unittest.IsolatedAsyncioTestCase):
+    """Exercise the real async monitor functions without importing bot.py."""
+
+    @classmethod
+    def setUpClass(cls):
+        import ast
+        source = Path("bot.py").read_text(encoding="utf-8")
+        tree = ast.parse(source, filename="bot.py")
+        wanted = {"_fetch_pg_activity_cached", "pool_health_monitor"}
+        nodes = [
+            node for node in tree.body
+            if isinstance(node, ast.AsyncFunctionDef) and node.name in wanted
+        ]
+        if {node.name for node in nodes} != wanted:
+            raise AssertionError("Could not isolate PostgreSQL monitor functions")
+        module = ast.Module(body=nodes, type_ignores=[])
+        ast.fix_missing_locations(module)
+        cls.code = compile(module, "bot.py", "exec")
+
+    def _load_fetcher(self, db, logger, clock, initial_ts=0.0, initial_result=None):
+        import asyncio
+        namespace = {
+            "asyncio": asyncio, "DB": db, "logger": logger, "time": clock,
+            "_PM_QUERY_TTL": 30.0,
+            "_pm_last_query_ts": initial_ts,
+            "_pm_last_query_result": initial_result,
+        }
+        exec(self.code, namespace)
+        return namespace
+
+    async def test_fetcher_returns_valid_then_stale_after_refresh_failure(self):
+        from unittest.mock import AsyncMock
+        import time
+        db = Mock()
+        db.fetchone = AsyncMock(side_effect=[
+            {"total": 12, "idle_in_tx": 2},
+            RuntimeError("database temporarily unavailable"),
+        ])
+        logger = Mock()
+        clock = Mock()
+        clock.monotonic.side_effect = [100.0, 100.0, 140.0, 145.0]
+        ns = self._load_fetcher(db, logger, clock)
+        first = await ns["_fetch_pg_activity_cached"]()
+        self.assertEqual(first["_status"], "VALID")
+        self.assertEqual(first["total"], 12)
+        second = await ns["_fetch_pg_activity_cached"]()
+        self.assertEqual(second["_status"], "STALE")
+        self.assertEqual(second["_age_sec"], 45.0)
+        self.assertEqual(second["total"], 12)
+
+    async def test_fetcher_returns_unknown_without_prior_sample(self):
+        from unittest.mock import AsyncMock
+        db = Mock()
+        db.fetchone = AsyncMock(side_effect=RuntimeError("offline"))
+        logger = Mock()
+        clock = Mock()
+        clock.monotonic.return_value = 100.0
+        ns = self._load_fetcher(db, logger, clock)
+        result = await ns["_fetch_pg_activity_cached"]()
+        self.assertEqual(result["_status"], "UNKNOWN")
+        self.assertIsNone(result["_age_sec"])
+        logger.error.assert_called_once()
+
+    async def test_fetcher_uses_fresh_cache_without_extra_query(self):
+        from unittest.mock import AsyncMock
+        db = Mock()
+        db.fetchone = AsyncMock()
+        logger = Mock()
+        clock = Mock()
+        clock.monotonic.return_value = 115.0
+        ns = self._load_fetcher(
+            db, logger, clock, initial_ts=100.0,
+            initial_result={"total": 8, "idle_in_tx": 0},
+        )
+        result = await ns["_fetch_pg_activity_cached"]()
+        self.assertEqual(result["_status"], "VALID")
+        self.assertEqual(result["_age_sec"], 15.0)
+        db.fetchone.assert_not_awaited()
+
+    async def test_monitor_reports_effective_pool_limit(self):
+        from unittest.mock import AsyncMock
+        import asyncio
+        db = Mock()
+        db.DB_TYPE = "postgres"
+        db._max_connections = 7
+        db.fetchone = AsyncMock(side_effect=[
+            {"v": 100},
+        ])
+        logger = Mock()
+        sleep = AsyncMock(side_effect=[None, asyncio.CancelledError()])
+        ns = {
+            "asyncio": asyncio, "DB": db, "logger": logger, "os": __import__("os"),
+            "_PM_INITIAL_DELAY_SEC": 0, "_PM_QUERY_TTL": 30,
+            "_PM_IDLE_TX_ERROR_THRESHOLD": 5, "_PM_UTIL_CRITICAL_PCT": 90,
+            "_PM_UTIL_WARN_PCT": 75, "_PM_QUERY_TTL": 30,
+            "_fetch_pg_activity_cached": AsyncMock(return_value={
+                "total": 10, "idle_in_tx": 0, "_status": "VALID", "_age_sec": 0,
+            }),
+        }
+        exec(self.code, ns)
+        ns["asyncio"].sleep = sleep
+        with self.assertRaises(asyncio.CancelledError):
+            await ns["pool_health_monitor"]()
+        messages = " ".join(
+            str(call.args) for call in logger.info.call_args_list + logger.warning.call_args_list
+        )
+        self.assertIn("pool_max=7", messages)
+
+
 if __name__ == "__main__":
     unittest.main()
