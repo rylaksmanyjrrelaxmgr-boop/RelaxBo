@@ -1793,8 +1793,9 @@ def register_shutdown_handlers(application):
         application.post_shutdown = _post_shutdown
         application._msh_shutdown_registered = True
         logger.info(
-            "✅ register_shutdown_handlers: chain + detectors pool "
-            "shutdown (helper=%s)",
+            "✅ register_shutdown_handlers: chained handlers; detector "
+            "executor shutdown is managed by bot.py after Application.stop "
+            "(helper=%s)",
             "yes" if _HAS_DET_SHUTDOWN_EXECUTOR else "no")
     except Exception as e:
         logger.warning("register_shutdown_handlers: %s", e)
