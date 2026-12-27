@@ -1923,8 +1923,12 @@ async def _shutdown_main_application_and_group_log(
     except asyncio.CancelledError:
         raise
     except ImportError:
-        # Older deployments without the diagnostics runner have nothing to drain.
-        pass
+        # The runner is part of this release; if it cannot be loaded, we cannot
+        # prove that detached DB work has stopped, so keep shutdown fail-closed.
+        logger.exception(
+            "Database diagnostic runner unavailable; GroupLog and DB shutdown are blocked"
+        )
+        return False
     except Exception:
         logger.exception(
             "Database diagnostic drain failed; GroupLog and DB shutdown are blocked"
