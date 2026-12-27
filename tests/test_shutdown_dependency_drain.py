@@ -622,7 +622,7 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
             order.index("application.shutdown"),
         )
 
-    async def test_detector_shutdown_failure_blocks_group_log_and_application_shutdown(self):
+    async def test_detector_shutdown_failure_blocks_application_shutdown(self):
         ns = _extract_functions(
             "bot.py", {"_shutdown_main_application_and_group_log"},
             {"asyncio": asyncio, "logger": logging.getLogger(__name__)},
