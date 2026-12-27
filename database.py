@@ -5154,6 +5154,16 @@ class Database(
                             (status, next_attempt_at, locked_until)
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
                 """)
+                if not await self._index_exists(
+                    conn, "payment_notification_outbox",
+                    "idx_payment_notification_outbox_due",
+                ):
+                    await self._execute_with_conn(
+                        conn,
+                        "CREATE INDEX idx_payment_notification_outbox_due "
+                        "ON payment_notification_outbox"
+                        "(status, next_attempt_at, locked_until)",
+                    )
             else:
                 await conn.execute("""
                     CREATE TABLE IF NOT EXISTS payment_notification_outbox (
