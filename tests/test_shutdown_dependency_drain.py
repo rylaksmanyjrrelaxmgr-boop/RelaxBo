@@ -697,6 +697,44 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result)
         self.assertEqual(order, ["application.stop"])
 
+    async def test_group_log_drain_failure_keeps_detector_executor_open(self):
+        ns = _extract_functions(
+            "bot.py", {"_shutdown_main_application_and_group_log"},
+            {"asyncio": asyncio, "logger": logging.getLogger(__name__)},
+        )
+        order = []
+
+        class Updater:
+            running = False
+
+        class FakeApplication:
+            running = True
+            updater = Updater()
+
+            async def stop(self):
+                order.append("application.stop")
+                self.running = False
+
+            async def shutdown(self):
+                order.append("application.shutdown")
+
+        async def shutdown_group_log():
+            order.append("group_log.shutdown")
+            return False
+
+        async def shutdown_detectors():
+            order.append("detectors.shutdown")
+            return True
+
+        result = await ns["_shutdown_main_application_and_group_log"](
+            FakeApplication(), shutdown_group_log,
+            shutdown_detectors=shutdown_detectors,
+        )
+        self.assertFalse(result)
+        self.assertEqual(
+            order, ["application.stop", "group_log.shutdown"]
+        )
+
     async def test_group_log_is_not_drained_if_application_stop_fails(self):
         ns = _extract_functions(
             "bot.py", {"_shutdown_main_application_and_group_log"},
