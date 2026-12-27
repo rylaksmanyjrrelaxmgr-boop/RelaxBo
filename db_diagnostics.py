@@ -2372,6 +2372,29 @@ def _identify_bottleneck(data: Dict[str, Any]) -> Dict[str, Any]:
             "startup_window": in_startup}
 
 
+def _telegram_sample_freshness(network_data: Dict[str, Any], *, now: Optional[float] = None) -> str:
+    """Describe Telegram probe age without changing latency classification."""
+    import math
+
+    if not isinstance(network_data, dict):
+        return "عمر العينة غير متاح"
+    try:
+        sampled_at = float(network_data.get("sampled_at") or 0)
+        current = time.time() if now is None else float(now)
+    except (TypeError, ValueError, OverflowError):
+        return "عمر العينة غير متاح"
+    if not math.isfinite(sampled_at) or sampled_at <= 0 or not math.isfinite(current):
+        return "عمر العينة غير متاح"
+    age = max(0.0, current - sampled_at)
+    if age < 5.0:
+        state = "قياس حديث"
+    elif age <= _TELEGRAM_PROBE_CACHE_TTL:
+        state = f"مخزنة مؤقتاً (TTL={_TELEGRAM_PROBE_CACHE_TTL:.0f}s)"
+    else:
+        state = f"أقدم من مدة التخزين ({_TELEGRAM_PROBE_CACHE_TTL:.0f}s)"
+    return f"عمر العينة: {age:.0f}s — {state}"
+
+
 async def _probe_full_health(*, force: bool = False) -> Dict[str, Any]:
     if not force:
         cached = _cache_get("full_health")
@@ -2409,6 +2432,8 @@ async def _probe_full_health(*, force: bool = False) -> Dict[str, Any]:
         if cached is not None:
             return cached
         res = await _probe_network_to("api.telegram.org", 443, with_tls=True)
+        if isinstance(res, dict):
+            res["sampled_at"] = time.time()
         _cache_set("telegram_network", res, ttl=_TELEGRAM_PROBE_CACHE_TTL)
         return res
     db_latency_result: Dict[str, Any] = {}
@@ -2577,6 +2602,7 @@ def format_full_health_report(data: Dict[str, Any]) -> str:
             lines.append("   TLS: <i>لم يتم اختباره</i>")
         if net_tg.get("tls_error"):
             lines.append(f"   ⚠️ TLS: <i>{_esc(net_tg['tls_error'])}</i>")
+        lines.append(f"   <i>{_esc(_telegram_sample_freshness(net_tg))}</i>")
         lines.append("")
     db_p = data.get("database") or {}
     if db_p.get("ok"):
