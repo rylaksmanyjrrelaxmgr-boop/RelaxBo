@@ -4208,6 +4208,7 @@ class Database(
             if body_started is not None and not body_logged:
                 self._log_db_phase("transaction_body", body_started)
                 body_logged = True
+            rollback_started = time.monotonic()
             try:
                 if USE_POSTGRES and tx is not None:
                     await asyncio.wait_for(
@@ -4224,6 +4225,9 @@ class Database(
                 if not isinstance(re_exc, asyncio.CancelledError):
                     logger.warning(f"⚠️ rollback: {re_exc}")
                 destroy = True
+            finally:
+                self._log_db_phase(
+                    "transaction_rollback", rollback_started)
             if not isinstance(e, asyncio.CancelledError):
                 logger.error(f"❌ فشلت المعاملة: {e}", exc_info=True)
             raise
