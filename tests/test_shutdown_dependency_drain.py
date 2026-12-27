@@ -713,7 +713,7 @@ class ShutdownDependencyDrainTests(unittest.IsolatedAsyncioTestCase):
         finally:
             old_task.cancel()
             try:
-                old_loop.run_until_complete(old_task)
+                await asyncio.to_thread(old_loop.run_until_complete, old_task)
             except asyncio.CancelledError:
                 pass
             old_loop.close()
