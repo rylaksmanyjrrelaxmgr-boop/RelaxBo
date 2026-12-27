@@ -445,10 +445,10 @@ async def shutdown_default_executor(
                             error,
                         )
                         shutdown_ok = False
-                        task_loop = None
-                        current_loop = None
+                        _shutdown_shared_pool()
+                        return False
 
-                    if task_loop is not None and task_loop is not current_loop:
+                    if task_loop is not current_loop:
                         if not task.done():
                             logger.error(
                                 "Default executor shutdown task belongs to another "
