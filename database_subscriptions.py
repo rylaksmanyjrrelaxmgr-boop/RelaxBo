@@ -1478,7 +1478,10 @@ class SubscriptionMixin:
     async def claim_payment_notification(
         self, lease_seconds: int = 120,
     ) -> Optional[Dict]:
-        """Atomically claim one due notification with a unique lease token."""
+        """Claim one due notification, count the attempt, and issue a unique lease.
+
+        Counting at claim time also bounds rows reclaimed after worker crashes.
+        """
         now_dt = TimeUtils.utc_now()
         now = (
             now_dt if (USE_POSTGRES or USE_MYSQL)
