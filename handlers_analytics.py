@@ -3572,8 +3572,8 @@ def _format_critical_audit_result(reports: List[_AuditReport]) -> str:
     scanned = len(reports) - len(incomplete)
     critical_only = []
     for report in reports:
-        if report.parse_error:
-            continue
+        # Syntax errors can carry a CRITICAL finding; keep those visible even
+        # though the file is also counted as incomplete coverage.
         findings = [
             finding for finding in report.findings
             if finding.severity in ("CRITICAL", "HIGH")
