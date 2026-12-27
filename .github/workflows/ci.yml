@@ -66,6 +66,8 @@ jobs:
         run: python -m unittest discover -s tests -p "test_posts_stats_query_parameters.py" -v
       - name: Test verified region diagnostics
         run: python -m unittest discover -s tests -p "test_region_diagnostics.py" -v
+      - name: Test unsupported Telegram slow-mode API guard
+        run: python -m unittest discover -s tests -p "test_slow_mode_unsupported_api.py" -v
       - name: Test Render build-time patches
         run: |
           python3 fix_pool_headroom_v9738.py
