@@ -356,10 +356,12 @@ def main():
     print('=' * 66)
     print('  fix_pool_headroom_v9738.py -- v9.7.38 PG-POOL-HEADROOM')
     print('=' * 66)
+    # bot.py now contains the complete pool-monitor implementation directly.
+    # Keep the historical DB/diagnostics build patches, but do not re-patch
+    # the monitor: its source implementation is already final and tested.
     targets = [
         ('database.py', DB_PATCHES),
         ('db_diagnostics.py', DIAG_PATCHES),
-        ('bot.py', BOT_PATCHES),
     ]
     results = []
     for rel_path, patches in targets:
