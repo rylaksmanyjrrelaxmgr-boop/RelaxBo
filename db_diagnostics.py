@@ -1009,51 +1009,52 @@ def _guess_provider_from_host(host: str) -> str:
     return "unknown"
 
 
-def _read_pool_metrics(pool) -> Dict[str, int]:
-    metrics = {"max_size": 0, "current_size": 0, "idle_size": 0, "in_use": 0}
+# FIX-POOL-MONITOR-OBSERVABILITY: expose partial/unknown reads instead of silently treating them as zero.
+def _read_pool_metrics(pool) -> Dict[str, Any]:
+    metrics: Dict[str, Any] = {
+        "max_size": 0, "current_size": 0, "idle_size": 0, "in_use": 0,
+        "status": "UNKNOWN", "read_errors": [],
+    }
     if pool is None:
         return metrics
-    try:
+
+    read_ok = {"max_size": False, "current_size": False, "idle_size": False}
+    readers = (
+        ("max_size", ("get_max_size", "_maxsize")),
+        ("current_size", ("get_size", "size")),
+        ("idle_size", ("get_idle_size", "freesize")),
+    )
+    for metric, (method_name, attr_name) in readers:
         try:
-            if hasattr(pool, "get_max_size") and callable(pool.get_max_size):
-                metrics["max_size"] = int(pool.get_max_size() or 0)
+            method = getattr(pool, method_name, None)
+            if callable(method):
+                value = method()
             else:
-                _m = getattr(pool, "_maxsize", None)
-                if _m is not None:
-                    metrics["max_size"] = int(_m)
-        except Exception:
-            pass
-        try:
-            if hasattr(pool, "get_size") and callable(pool.get_size):
-                metrics["current_size"] = int(pool.get_size() or 0)
-            else:
-                _s = getattr(pool, "size", None)
-                if _s is not None:
-                    if callable(_s):
-                        metrics["current_size"] = int(_s() or 0)
-                    else:
-                        metrics["current_size"] = int(_s)
-        except Exception:
-            pass
-        try:
-            if hasattr(pool, "get_idle_size") and callable(pool.get_idle_size):
-                metrics["idle_size"] = int(pool.get_idle_size() or 0)
-            else:
-                _i = getattr(pool, "freesize", None)
-                if _i is not None:
-                    if callable(_i):
-                        metrics["idle_size"] = int(_i() or 0)
-                    else:
-                        metrics["idle_size"] = int(_i)
-        except Exception:
-            pass
-        metrics["in_use"] = max(0, metrics["current_size"] - metrics["idle_size"])
-        if metrics["max_size"] > 0:
-            metrics["in_use"] = min(metrics["in_use"], metrics["max_size"])
-            metrics["current_size"] = min(metrics["current_size"], metrics["max_size"])
-            metrics["idle_size"] = min(metrics["idle_size"], metrics["max_size"])
-    except Exception:
-        pass
+                value = getattr(pool, attr_name, None)
+                if callable(value):
+                    value = value()
+            if value is None:
+                raise AttributeError(f"{metric} is not exposed by pool")
+            value = int(value)
+            if value < 0:
+                raise ValueError(f"{metric} is negative")
+            metrics[metric] = value
+            read_ok[metric] = True
+        except Exception as exc:
+            metrics["read_errors"].append(f"{metric}:{type(exc).__name__}")
+
+    if read_ok["current_size"] and read_ok["idle_size"]:
+        if metrics["idle_size"] > metrics["current_size"]:
+            metrics["read_errors"].append("idle_size_exceeds_current_size")
+        else:
+            metrics["in_use"] = metrics["current_size"] - metrics["idle_size"]
+    else:
+        metrics["read_errors"].append("in_use_unavailable")
+
+    if all(read_ok.values()) and not metrics["read_errors"]:
+        metrics["status"] = "VALID"
+    elif any(read_ok.values()):
+        metrics["status"] = "PARTIAL"
     return metrics
 
 
@@ -1066,6 +1067,7 @@ def _detect_active_db_source(db) -> Dict[str, Any]:
         "region": "unknown", "region_confidence": "low",
         "use_postgres": False, "use_mysql": False,
         "pool_size": 0, "pool_used": 0, "pool_idle": 0, "pool_current": 0,
+        "pool_metrics_status": "UNKNOWN",
     }
     if db is None:
         return out
@@ -1100,10 +1102,12 @@ def _detect_active_db_source(db) -> Dict[str, Any]:
                     _metrics["max_size"] = int(_fallback_max)
                 except Exception:
                     pass
-            out["pool_size"] = _metrics["max_size"]
-            out["pool_used"] = _metrics["in_use"]
-            out["pool_idle"] = _metrics["idle_size"]
-            out["pool_current"] = _metrics["current_size"]
+            out["pool_metrics_status"] = _metrics["status"]
+            if _metrics["status"] == "VALID":
+                out["pool_size"] = _metrics["max_size"]
+                out["pool_used"] = _metrics["in_use"]
+                out["pool_idle"] = _metrics["idle_size"]
+                out["pool_current"] = _metrics["current_size"]
         except Exception:
             pass
     if not is_sqlite_local:
@@ -1222,6 +1226,8 @@ def _get_multi_db_warnings(configured: List[Dict[str, Any]]) -> List[str]:
 
 
 def _format_pool_line(active: Dict[str, Any]) -> str:
+    if active.get("pool_metrics_status", "VALID") != "VALID":
+        return "🏊 Pool: ⚪ القياس غير مكتمل/غير متاح"
     max_size = active.get("pool_size", 0)
     in_use = active.get("pool_used", 0)
     idle = active.get("pool_idle", 0)
