@@ -36,8 +36,8 @@ def is_binary_file(path: Path) -> bool:
     return (
         header.startswith(b"\x7fELF")
         or header[:2] == b"MZ"
-        or header in {b"\xfe\\xed\\xfa\\xce", b"\xce\\xfa\\xed\\xfe", b"\xfe\\xed\\xfa\\xcf", b"\xcf\\xfa\\xed\\xfe"}
-        or header[:4] in {b"\xca\\xfe\\xba\\xbe", b"\xbe\\xba\\xfe\\xca"}
+        or header in {b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe"}
+        or header[:4] in {b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca"}
     )
 
 
