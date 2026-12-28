@@ -1381,13 +1381,34 @@ class CommandHandlers:
 
         _t = time.monotonic()
         user_data = {}
+
+        # Prefer the compact /start snapshot while retaining per-user
+        # single-flight loading and invalidation safety in UserDataCache.
         if user_cache is not None:
+            try:
+                loaded = await user_cache.get_start_data_or_load(user_id, DB)
+                if isinstance(loaded, dict) and loaded:
+                    user_data = loaded
+            except Exception as e:
+                logger.debug(f"[START] user_cache.get_start_data_or_load: {e}")
+        else:
+            try:
+                loaded = await DB.get_start_data(user_id)
+                if isinstance(loaded, dict) and loaded:
+                    user_data = loaded
+            except Exception as e:
+                logger.debug(f"[START] DB.get_start_data: {e}")
+
+        # Preserve the previous full-loader fallback if the compact snapshot
+        # is unavailable, so transient DB failures do not change behavior.
+        if (not isinstance(user_data, dict) or not user_data) and user_cache is not None:
             try:
                 loaded = await user_cache.get_or_load(user_id, DB)
                 if isinstance(loaded, dict):
                     user_data = loaded
             except Exception as e:
-                logger.debug(f"[START] user_cache.get_or_load: {e}")
+                logger.debug(f"[START] user_cache.get_or_load fallback: {e}")
+
         if not isinstance(user_data, dict):
             user_data = {}
         logger.info(

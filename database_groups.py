@@ -510,29 +510,54 @@ class GroupsMixin:
     async def count_user_groups(
         self, user_id: int, force_refresh: bool = False
     ) -> int:
-        """عدّ المجموعات بسرعة."""
+        """Count a user's groups without loading their full group rows."""
         if not isinstance(user_id, int) or user_id <= 0:
             return 0
 
         try:
-            if not force_refresh:
-                if self.CACHE_AVAILABLE:
-                    cached = await self.groups_cache.get(user_id)
-                    if cached is not None and isinstance(
-                            cached, (list, tuple)):
-                        return len(cached)
-                cached = await self.internal_cache.get(
-                    f"groups_{user_id}")
-                if cached is not None and isinstance(
-                        cached, (list, tuple)):
+            if not force_refresh and self.CACHE_AVAILABLE:
+                cached = await self.groups_cache.get(user_id)
+                if isinstance(cached, (list, tuple)):
                     return len(cached)
 
-            groups = await self.get_user_groups(
-                user_id, force_refresh=force_refresh
+            # Match get_user_groups() membership semantics, but aggregate in
+            # the database instead of fetching every bot_groups row. Do not
+            # use internal_cache["groups_*"] here: delete_group() invalidates
+            # the shared groups cache globally, while old per-user list keys
+            # may still exist.
+            # Keep bot_groups as a single table reference. Besides being simpler,
+            # this also works with MySQL connection-local temporary tables used
+            # by integration tests (MySQL cannot reopen the same temp table in
+            # one statement when it is referenced twice).
+            query = """
+                SELECT COUNT(DISTINCT bg.chat_id)
+                FROM bot_groups bg
+                WHERE bg.added_by = ?
+                   OR bg.chat_id IN (
+                        SELECT chat_id FROM user_groups_link
+                            WHERE user_id = ?
+                        UNION ALL
+                        SELECT chat_id FROM hidden_owner_groups
+                            WHERE owner_id = ?
+                        UNION ALL
+                        SELECT chat_id FROM hidden_admins
+                            WHERE admin_id = ?
+                        UNION ALL
+                        SELECT chat_id FROM group_admins
+                            WHERE user_id = ?
+                        UNION ALL
+                        SELECT chat_id FROM anonymous_admins
+                            WHERE user_id = ? OR anonymous_id = ?
+                   )
+            """
+            result = await self.fetchval(
+                self._prepare_query(query),
+                (user_id, user_id, user_id, user_id,
+                 user_id, user_id, user_id),
             )
-            if isinstance(groups, (list, tuple)):
-                return len(groups)
-            return 0
+            # get_user_groups() exposes at most 100 rows; preserve the
+            # same count semantics for callers of count_user_groups().
+            return min(100, max(0, int(result or 0)))
         except Exception as e:
             logger.debug(
                 f"count_user_groups({user_id}): {e}"

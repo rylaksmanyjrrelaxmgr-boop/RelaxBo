@@ -558,6 +558,7 @@ class UserDataCache:
     def __init__(self):
         self.cache = TTLCache(maxsize=1000, ttl=60)
         self._loading: Dict[int, asyncio.Event] = {}
+        self._start_loading: Dict[int, asyncio.Event] = {}
         self._generation: int = 0
         self._lock = asyncio.Lock()
 
@@ -574,11 +575,105 @@ class UserDataCache:
         async with self._lock:
             self._generation += 1
         await self.cache.delete(f"user_{user_id}")
+        await self.cache.delete(f"start_user_{user_id}")
 
     async def invalidate_all(self) -> None:
         async with self._lock:
             self._generation += 1
         await self.cache.clear()
+
+    async def get_start_data_or_load(
+        self, user_id: int, db, _retry: int = 1
+    ) -> Optional[Dict]:
+        """Load only the compact /start snapshot with per-user single-flight."""
+        full_cached = await self.get(user_id)
+        if full_cached is not None:
+            return full_cached
+
+        cache_key = f"start_user_{user_id}"
+        cached = await self.cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        my_event: Optional[asyncio.Event] = None
+        wait_event: Optional[asyncio.Event] = None
+        gen_at_start = 0
+
+        async with self._lock:
+            existing = self._loading.get(user_id) or self._start_loading.get(user_id)
+            if existing is not None:
+                wait_event = existing
+            else:
+                # Recheck after acquiring the coordination lock. A previous
+                # loader may have completed between the optimistic cache
+                # reads above and this critical section.
+                full_cached = await self.get(user_id)
+                if full_cached is not None:
+                    return full_cached
+                cached = await self.cache.get(cache_key)
+                if cached is not None:
+                    return cached
+                my_event = asyncio.Event()
+                self._start_loading[user_id] = my_event
+                gen_at_start = self._generation
+
+        if wait_event is not None:
+            try:
+                await asyncio.wait_for(
+                    wait_event.wait(), timeout=self._LOAD_TIMEOUT
+                )
+            except asyncio.TimeoutError:
+                cached = await self.cache.get(cache_key)
+                if cached is not None:
+                    return cached
+                if _retry > 0:
+                    return await self.get_start_data_or_load(
+                        user_id, db, _retry=_retry - 1
+                    )
+                raise RuntimeError(
+                    f"UserDataCache.get_start_data_or_load timeout "
+                    f"({self._LOAD_TIMEOUT}s) for user {user_id}"
+                )
+
+            if _retry > 0:
+                return await self.get_start_data_or_load(
+                    user_id, db, _retry=_retry - 1
+                )
+            cached = await self.cache.get(cache_key)
+            if cached is not None:
+                return cached
+            raise RuntimeError(
+                f"UserDataCache.get_start_data_or_load exhausted retries "
+                f"for user {user_id}"
+            )
+
+        try:
+            data = await db.get_start_data(user_id)
+            if not isinstance(data, dict) or not data:
+                return None
+
+            async with self._lock:
+                stale = self._generation != gen_at_start
+                if not stale:
+                    # Keep generation validation and cache write atomic with
+                    # invalidate(), so an older load cannot repopulate a
+                    # key after its invalidation has completed.
+                    await self.cache.set(cache_key, data)
+
+            if stale:
+                logger.debug(
+                    f"⚠️ start data for user {user_id}: invalidated أثناء "
+                    f"التحميل — تجاهل التخزين"
+                )
+            return data
+        finally:
+            try:
+                async with self._lock:
+                    if self._start_loading.get(user_id) is my_event:
+                        self._start_loading.pop(user_id, None)
+            finally:
+                if my_event is not None:
+                    my_event.set()
 
     async def get_or_load(
         self, user_id: int, db, _retry: int = 1
@@ -593,10 +688,14 @@ class UserDataCache:
         gen_at_start: int = 0
 
         async with self._lock:
-            existing = self._loading.get(user_id)
+            existing = self._loading.get(user_id) or self._start_loading.get(user_id)
             if existing is not None:
                 wait_event = existing
             else:
+                # Close the cache-check/loader-registration race.
+                cached = await self.get(user_id)
+                if cached is not None:
+                    return cached
                 my_event = asyncio.Event()
                 self._loading[user_id] = my_event
                 gen_at_start = self._generation
@@ -640,15 +739,16 @@ class UserDataCache:
 
             async with self._lock:
                 stale = self._generation != gen_at_start
+                if not stale:
+                    # Keep the generation check and cache write atomic with
+                    # invalidate(), just like the compact start-data loader.
+                    await self.cache.set(f"user_{user_id}", data)
 
             if stale:
                 logger.debug(
                     f"⚠️ user {user_id}: invalidated أثناء التحميل — "
                     f"تجاهل التخزين"
                 )
-                return data
-
-            await self.set(user_id, data)
             return data
         finally:
             try:
