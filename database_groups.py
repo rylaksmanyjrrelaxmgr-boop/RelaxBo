@@ -560,7 +560,9 @@ class GroupsMixin:
                 (user_id, user_id, user_id, user_id,
                  user_id, user_id, user_id),
             )
-            return max(0, int(result or 0))
+            # get_user_groups() exposes at most 100 rows; preserve the
+            # same count semantics for callers of count_user_groups().
+            return min(100, max(0, int(result or 0)))
         except Exception as e:
             logger.debug(
                 f"count_user_groups({user_id}): {e}"
