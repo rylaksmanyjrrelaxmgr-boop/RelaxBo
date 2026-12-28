@@ -1381,17 +1381,17 @@ class CommandHandlers:
 
         _t = time.monotonic()
         user_data = {}
+
+        # Prefer the compact /start snapshot while retaining per-user
+        # single-flight loading and invalidation safety in UserDataCache.
         if user_cache is not None:
             try:
-                cached = await user_cache.get(user_id)
-                if isinstance(cached, dict):
-                    user_data = cached
+                loaded = await user_cache.get_start_data_or_load(user_id, DB)
+                if isinstance(loaded, dict) and loaded:
+                    user_data = loaded
             except Exception as e:
-                logger.debug(f"[START] user_cache.get: {e}")
-
-        # /start only needs the compact start snapshot. Avoid loading the
-        # complete channels/groups lists on a cold user-cache miss.
-        if not isinstance(user_data, dict) or not user_data:
+                logger.debug(f"[START] user_cache.get_start_data_or_load: {e}")
+        else:
             try:
                 loaded = await DB.get_start_data(user_id)
                 if isinstance(loaded, dict) and loaded:
