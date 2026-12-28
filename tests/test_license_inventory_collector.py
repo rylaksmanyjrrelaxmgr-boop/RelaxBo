@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import importlib.util
+from email.message import Message
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 
@@ -50,6 +52,67 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
         self.assertIn("executable_mode", by_name["plain-executable"]["detection"])
         self.assertEqual(report["candidate_count"], 2)
         self.assertIn("does not prove", report["coverage_note"])
+
+    def test_debian_audit_distinguishes_source_and_copy_status(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            doc_root = Path(temporary)
+            (doc_root / "present").mkdir()
+            (doc_root / "present" / "copyright").write_text("license", encoding="utf-8")
+            records = collector.audit_debian_copyright_coverage(
+                ["present\\t1.0", "missing\\t2.0"],
+                doc_root,
+                {"debian-copyright/present.copyright"},
+            )
+
+        self.assertEqual(records[0]["source_status"], "found")
+        self.assertEqual(records[0]["copy_status"], "copied")
+        self.assertEqual(records[1]["source_status"], "missing")
+        self.assertEqual(records[1]["copy_status"], "not_applicable")
+
+        failed = collector.audit_debian_copyright_coverage(
+            ["present\\t1.0"], doc_root, set()
+        )
+        self.assertEqual(failed[0]["copy_status"], "copy_failed")
+
+    def test_sha256_file_hashes_file_contents(self) -> None:
+        import hashlib
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "evidence.txt"
+            path.write_bytes(b"RelaxBo license evidence")
+            expected = hashlib.sha256(b"RelaxBo license evidence").hexdigest()
+            self.assertEqual(collector.sha256_file(path), expected)
+
+    def test_collect_python_copies_declared_license_file(self) -> None:
+        class FakeDistribution:
+            def __init__(self, root: Path) -> None:
+                self.metadata = Message()
+                self.metadata["Name"] = "Example-Package"
+                self.metadata["Version"] = "1.2.3"
+                self.metadata["License"] = "MIT"
+                self.metadata["License-File"] = "LICENSE"
+                self.version = "1.2.3"
+                self.files = [Path("LICENSE")]
+                self.root = root
+
+            def locate_file(self, entry: Path) -> Path:
+                return self.root / str(entry)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "LICENSE").write_text("MIT license text", encoding="utf-8")
+            distribution = FakeDistribution(root)
+            output = root / "output"
+            with patch.object(collector.metadata, "distributions", return_value=[distribution]):
+                records, copied = collector.collect_python(output)
+
+            self.assertEqual(records[0]["license_file_metadata"], ["LICENSE"])
+            self.assertEqual(records[0]["matched_declared_license_files"], ["LICENSE"])
+            self.assertEqual(records[0]["missing_declared_license_files"], [])
+            self.assertEqual(len(copied), 1)
+            self.assertEqual(
+                (output / copied[0]).read_text(encoding="utf-8"), "MIT license text"
+            )
 
     def test_non_binary_regular_file_is_not_in_binary_inventory(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
