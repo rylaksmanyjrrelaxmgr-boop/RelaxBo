@@ -3998,16 +3998,37 @@ class CallbackHandlers:
                     "📁 <code>{name}</code>"),
                     name=backup_file.name)
                 send_ok = False
+                upload_started = time.monotonic()
+                upload_size = backup_file.stat().st_size
+                logger.info(
+                    "BACKUP-UPLOAD-START file=%s size_bytes=%d",
+                    backup_file.name, upload_size)
                 try:
                     with open(backup_file, 'rb') as f:
                         await context.bot.send_document(
                             chat_id=user_id, document=f,
-                            filename=backup_file.name)
+                            filename=backup_file.name,
+                            # Backup files can exceed the shared Bot API
+                            # request pool's 20s write timeout. Override only
+                            # this upload; leave global request pools unchanged.
+                            read_timeout=90.0,
+                            write_timeout=120.0,
+                            connect_timeout=30.0,
+                            pool_timeout=20.0)
                     send_ok = True
+                    logger.info(
+                        "BACKUP-UPLOAD-SUCCESS file=%s size_bytes=%d "
+                        "elapsed=%.2fs",
+                        backup_file.name, upload_size,
+                        time.monotonic() - upload_started)
                 except Exception as _se:
                     err_msg = str(_se)[:120]
                     logger.warning(
-                        f"send backup document: {err_msg}")
+                        "BACKUP-UPLOAD-FAILED file=%s size_bytes=%d "
+                        "elapsed=%.2fs error_type=%s error=%s",
+                        backup_file.name, upload_size,
+                        time.monotonic() - upload_started,
+                        type(_se).__name__, err_msg)
                     try:
                         await safe_send(context.bot, user_id,
                             _fmt(await _trans(
