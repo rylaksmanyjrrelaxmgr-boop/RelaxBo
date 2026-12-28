@@ -50,7 +50,7 @@
 
   "trial": "🎁 Prova",
   "trial_used": "❌ Hai già usato la prova gratuita",
-  "trial_activated": "🎉 Prova gratuita attivata! Durata: {days} giorni",
+  "trial_activated": "🎉 Prova gratuita attivata",
   "trial_failed": "❌ Attivazione prova fallita",
   "trial_already_longer": "ℹ️ Prova attivata, ma il tuo abbonamento attuale è più lungo.",
   "plan_selector": "💎 <b>Scegli il tuo piano:</b>",

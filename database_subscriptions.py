@@ -694,7 +694,7 @@ class SubscriptionMixin:
     async def activate_trial(self, user_id: int) -> int:
         """
         Returns:
-            30   : تم تفعيل التجربة
+            20   : تم تفعيل التجربة
             0    : فشل، أو المستخدم استخدم التجربة مسبقاً،
                    أو لا توجد خطة تجربة نشطة
             -1   : فُعّلت، لكن اشتراك المستخدم الحالي أطول
@@ -714,7 +714,7 @@ class SubscriptionMixin:
         try:
             async with await self._get_user_lock(user_id):
                 now = TimeUtils.utc_now()
-                trial_end = now + timedelta(days=30)
+                trial_end = now + timedelta(days=20)
                 async with self.transaction() as conn:
                     trial_used = await self._fetchval_with_conn(
                         conn,
@@ -744,7 +744,7 @@ class SubscriptionMixin:
                         days_granted = -1
                         new_end = current_end_dt
                     else:
-                        days_granted = 30
+                        days_granted = 20
                         new_end = trial_end
 
                     sql_upd = (

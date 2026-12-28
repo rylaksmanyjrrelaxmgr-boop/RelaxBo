@@ -50,7 +50,7 @@
 
   "trial": "🎁 Proef",
   "trial_used": "❌ Je hebt de gratis proef al gebruikt",
-  "trial_activated": "🎉 Gratis proef geactiveerd! Duur: {days} dagen",
+  "trial_activated": "🎉 Gratis proef geactiveerd",
   "trial_failed": "❌ Proef kon niet geactiveerd worden",
   "trial_already_longer": "ℹ️ Proef geactiveerd, maar je huidige abonnement is langer.",
   "plan_selector": "💎 <b>Kies je pakket:</b>",

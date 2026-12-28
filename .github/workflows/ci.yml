@@ -66,10 +66,10 @@ jobs:
         run: python -m unittest discover -s tests -p "test_region_diagnostics.py" -v
       - name: Test unsupported Telegram slow-mode API guard
         run: python -m unittest discover -s tests -p "test_slow_mode_unsupported_api.py" -v
-      - name: Test Render build-time patches
-        run: |
-          python3 fix_pool_headroom_v9738.py
-          python3 fix_trial_20days_v9740.py
+      - name: Test remaining pool build-time patch
+        run: python3 fix_pool_headroom_v9738.py
+      - name: Test trial activation consistency across 17 locales
+        run: python -m unittest discover -s tests -p "test_trial_activation_consistency.py" -v
       - name: Isolate SQLite migration test lifecycle
         run: timeout --signal=TERM --kill-after=5s 60s python -m unittest discover -s tests -p "test_sqlite_violation_counter_migration.py" -v
       - name: Test trial migration against SQLite

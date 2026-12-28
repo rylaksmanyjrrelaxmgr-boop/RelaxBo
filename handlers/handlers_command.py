@@ -1550,11 +1550,7 @@ class CommandHandlers:
 
         if days > 0:
             msg = await _trans('trial_activated', lang,
-                               "✅ تم تفعيل التجربة المجانية لمدة {days} يوم")
-            try:
-                msg = msg.format(days=days)
-            except (KeyError, IndexError):
-                pass
+                               "🎉 تم تفعيل التجربة المجانية")
         else:
             msg = await _trans('trial_failed', lang, "❌ تعذر تفعيل التجربة")
 

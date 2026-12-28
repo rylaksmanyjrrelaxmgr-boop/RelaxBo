@@ -50,7 +50,7 @@
 
   "trial": "🎁 체험",
   "trial_used": "❌ 이미 무료 체험을 사용했습니다",
-  "trial_activated": "🎉 무료 체험이 활성화되었습니다! 기간: {days}일",
+  "trial_activated": "🎉 무료 체험이 활성화되었습니다",
   "trial_failed": "❌ 체험 활성화 실패",
   "trial_already_longer": "ℹ️ 체험이 활성화되었지만 현재 구독이 더 깁니다.",
   "plan_selector": "💎 <b>요금제를 선택하세요:</b>",

@@ -50,7 +50,7 @@
 
   "trial": "🎁 Essai",
   "trial_used": "❌ Vous avez déjà utilisé l'essai gratuit",
-  "trial_activated": "🎉 Essai gratuit activé ! Durée : {days} jours",
+  "trial_activated": "🎉 Essai gratuit activé !",
   "trial_failed": "❌ Échec de l'activation de l'essai",
   "trial_already_longer": "ℹ️ Essai activé, mais votre abonnement actuel est plus long.",
   "plan_selector": "💎 <b>Choisissez votre forfait :</b>",

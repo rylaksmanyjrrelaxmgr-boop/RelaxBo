@@ -50,7 +50,7 @@
 
   "trial": "🎁 体験",
   "trial_used": "❌ 無料体験は既に使用済みです",
-  "trial_activated": "🎉 無料体験が有効化されました！期間: {days} 日",
+  "trial_activated": "🎉 無料体験が有効化されました！",
   "trial_failed": "❌ 体験の有効化に失敗しました",
   "trial_already_longer": "ℹ️ 体験が有効化されましたが、現在の購読の方が長いです。",
   "plan_selector": "💎 <b>プランを選択:</b>",

@@ -50,7 +50,7 @@
 
   "trial": "🎁 Deneme",
   "trial_used": "❌ Ücretsiz denemeyi zaten kullandınız",
-  "trial_activated": "🎉 Ücretsiz deneme etkinleştirildi! Süre: {days} gün",
+  "trial_activated": "🎉 Ücretsiz deneme etkinleştirildi",
   "trial_failed": "❌ Deneme etkinleştirilemedi",
   "trial_already_longer": "ℹ️ Deneme etkinleştirildi, ancak mevcut aboneliğiniz daha uzun.",
   "plan_selector": "💎 <b>Planınızı seçin:</b>",
