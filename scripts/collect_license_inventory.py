@@ -171,7 +171,7 @@ def collect_debian(output: Path) -> tuple[list[str], list[str]]:
                 record["ldd_error"] = str(exc)
         executable_evidence.append(record)
     (output / "system-executables.json").write_text(
-        json.dumps(executable_evidence, ensure_ascii=False, indent=2) + "\\n",
+        json.dumps(executable_evidence, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
     return packages, copied
