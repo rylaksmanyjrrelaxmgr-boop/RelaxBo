@@ -81,6 +81,14 @@ class TrialPlanMigrationTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await cursor.close()
 
+    async def test_fresh_bootstrap_creates_twenty_day_trial(self):
+        await self._bootstrap()
+        self.assertEqual(
+            await self._trial_row(),
+            (0, 20, "تجربة مجانية", 100, 200,
+             '{"auto_publish":true,"security":true}'),
+        )
+
     async def test_legacy_default_30_day_trial_migrates_and_keeps_owner_limits(self):
         await self._seed_trial(
             duration=30,
