@@ -144,18 +144,31 @@ def parse_debian_package_line(line: str) -> tuple[str, str]:
     return (fields[0].strip(), fields[1].strip()) if len(fields) == 2 else (line.strip(), "")
 
 
-def audit_debian_copyright_coverage(packages: list[str], doc_root: Path) -> list[dict]:
-    """Match each installed binary package to its Debian copyright file."""
+def audit_debian_copyright_coverage(
+    packages: list[str], doc_root: Path, copied_files: set[str] | None = None
+) -> list[dict]:
+    """Report source availability separately from successful evidence copying."""
     records = []
     for line in packages:
         package, version = parse_debian_package_line(line)
         doc_package = package.split(":", 1)[0]
         copyright_path = doc_root / doc_package / "copyright"
-        exists = copyright_path.is_file()
+        source_found = copyright_path.is_file()
+        copied = (
+            f"debian-copyright/{safe_component(doc_package)}.copyright" in copied_files
+            if copied_files is not None else None
+        )
         records.append({
             "package": package, "version": version,
-            "copyright_file": str(copyright_path) if exists else None,
-            "status": "found" if exists else "missing",
+            "copyright_file": str(copyright_path) if source_found else None,
+            "source_status": "found" if source_found else "missing",
+            "copy_status": (
+                "copied" if copied else "copy_failed"
+                if copied_files is not None and source_found
+                else "not_applicable" if copied_files is not None
+                else "not_checked"
+            ),
+            "status": "found" if source_found else "missing",
         })
     return records
 
@@ -239,12 +252,16 @@ def collect_debian(output: Path) -> tuple[list[str], list[str], list[dict]]:
                 continue
             copied.append(destination.relative_to(output).as_posix())
 
-    coverage = audit_debian_copyright_coverage(packages, doc_root)
+    coverage = audit_debian_copyright_coverage(
+        packages, doc_root, set(copied)
+    )
     (output / "debian-package-copyright-audit.json").write_text(
         json.dumps({
             "package_count": len(coverage),
-            "matched_package_count": sum(item["status"] == "found" for item in coverage),
-            "missing_package_count": sum(item["status"] == "missing" for item in coverage),
+            "matched_package_count": sum(item["source_status"] == "found" for item in coverage),
+            "missing_package_count": sum(item["source_status"] == "missing" for item in coverage),
+            "copied_package_count": sum(item["copy_status"] == "copied" for item in coverage),
+            "copy_failed_package_count": sum(item["copy_status"] == "copy_failed" for item in coverage),
             "packages": coverage,
         }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
@@ -301,8 +318,10 @@ def main() -> int:
         "python_license_files_copied": len(python_files),
         "debian_package_count": len(debian_packages),
         "debian_copyright_files_copied": len(debian_files),
-        "debian_packages_with_copyright": sum(item["status"] == "found" for item in debian_coverage),
-        "debian_packages_missing_copyright": sum(item["status"] == "missing" for item in debian_coverage),
+        "debian_packages_with_copyright": sum(item["source_status"] == "found" for item in debian_coverage),
+        "debian_packages_missing_copyright": sum(item["source_status"] == "missing" for item in debian_coverage),
+        "debian_copyright_files_copied_for_packages": sum(item["copy_status"] == "copied" for item in debian_coverage),
+        "debian_copyright_copy_failures": sum(item["copy_status"] == "copy_failed" for item in debian_coverage),
         "system_binary_candidate_count": len(system_binaries),
         "interpretation": (
             "Evidence inventory only. Missing metadata or files require manual "
