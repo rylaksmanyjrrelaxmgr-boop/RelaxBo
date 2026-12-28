@@ -35,6 +35,40 @@ class ManualBackupReportingTests(unittest.TestCase):
             and node.func.attr == "create_task"
             for node in ast.walk(method)))
 
+    def test_backup_document_upload_has_dedicated_timeouts_and_diagnostics(self):
+        source = (ROOT / "handlers" / "handlers_callback.py").read_text(
+            encoding="utf-8")
+        tree = ast.parse(source)
+        method = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.AsyncFunctionDef)
+            and node.name == "_do_backup")
+        send_calls = [
+            node for node in ast.walk(method)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "send_document"
+        ]
+        self.assertEqual(len(send_calls), 1)
+        timeout_values = {
+            kw.arg: kw.value.value
+            for kw in send_calls[0].keywords
+            if kw.arg in {
+                "read_timeout", "write_timeout",
+                "connect_timeout", "pool_timeout",
+            }
+            and isinstance(kw.value, ast.Constant)
+        }
+        self.assertEqual(timeout_values, {
+            "read_timeout": 90.0,
+            "write_timeout": 120.0,
+            "connect_timeout": 30.0,
+            "pool_timeout": 20.0,
+        })
+        self.assertIn("BACKUP-UPLOAD-START", source)
+        self.assertIn("BACKUP-UPLOAD-SUCCESS", source)
+        self.assertIn("BACKUP-UPLOAD-FAILED", source)
+
     def test_backup_worker_returns_false_when_disabled_or_failed(self):
         source = (ROOT / "utils.py").read_text(encoding="utf-8")
         tree = ast.parse(source)
