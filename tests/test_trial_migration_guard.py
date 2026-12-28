@@ -38,6 +38,17 @@ class TrialPlanMigrationTests(unittest.IsolatedAsyncioTestCase):
         # Exercise Database._init_default_data and Database._execute_with_conn
         # directly; a high threshold keeps test SQL out of slow-query logging.
         self.db._slow_query_log_threshold = 60.0
+        self.migration_updates = []
+        execute_with_conn = self.db._execute_with_conn
+
+        async def track_migration_updates(conn, query, *params):
+            result = await execute_with_conn(conn, query, *params)
+            if query.lstrip().upper().startswith("UPDATE PLANS SET"):
+                self.migration_updates.append((query, params, result))
+            return result
+
+        # Observe the real executor's affected-row count without replacing it.
+        self.db._execute_with_conn = track_migration_updates
 
     async def asyncTearDown(self):
         await self.conn.close()
@@ -101,6 +112,10 @@ class TrialPlanMigrationTests(unittest.IsolatedAsyncioTestCase):
         await self._bootstrap()
 
         self.assertEqual(
+            len(self.migration_updates), 2,
+            f"Expected both guarded UPDATEs to execute: {self.migration_updates!r}",
+        )
+        self.assertEqual(
             await self._trial_row(),
             (0, 20, "تجربة مجانية", 17, 431, '{"owner_feature":true}'),
         )
@@ -147,6 +162,10 @@ class TrialPlanMigrationTests(unittest.IsolatedAsyncioTestCase):
 
         await self._bootstrap()
 
+        self.assertEqual(
+            len(self.migration_updates), 2,
+            f"Expected both guarded UPDATEs to execute: {self.migration_updates!r}",
+        )
         self.assertEqual(
             await self._trial_row(),
             (0, 20, "وصف مخصص من المالك", 12, 345,
