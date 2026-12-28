@@ -1477,9 +1477,8 @@ class CallbackHandlers:
                 if days == -1:
                     text = await _trans('trial_already_longer', lang, "ℹ️")
                 elif days > 0:
-                    text = _fmt(
-                        await _trans('trial_activated', lang, "✅ {days}"),
-                        days=days)
+                    text = await _trans(
+                        'trial_activated', lang, "🎉 تم تفعيل التجربة المجانية")
                 else:
                     text = await _trans('trial_failed', lang, "❌")
                 await safe_edit(query, text, bot=context.bot)

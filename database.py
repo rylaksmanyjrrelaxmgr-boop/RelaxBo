@@ -5463,8 +5463,8 @@ class Database(
 
     async def _init_default_data(self, conn):
         default_plans = [
-            {"name": "تجربة", "description": "تجربة مجانية 30 يوم",
-             "price": 0, "duration_days": 30,
+            {"name": "تجربة", "description": "تجربة مجانية",
+             "price": 0, "duration_days": 20,
              "max_channels": 100, "max_posts": 200,
              "features": '{"auto_publish":true,"security":true}',
              "is_gift": 0},

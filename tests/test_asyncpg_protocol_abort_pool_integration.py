@@ -3,6 +3,12 @@
 This uses the CI-only PostgreSQL service. It deliberately aborts the underlying
 protocol, returns the connection through RelaxBo's normal release path, and
 proves the single-slot pool can acquire a replacement and execute SQL.
+
+The broad unittest discovery run intentionally skips this class because that
+step does not export RELAXBO_TEST_DATABASE_URL. The GitHub Actions workflow has
+a dedicated "Test PostgreSQL protocol-abort pool recovery" step that supplies
+the isolated CI PostgreSQL DSN and runs this file directly; the skip in the
+aggregate run is therefore not the final coverage result.
 """
 import asyncio
 import os

@@ -50,7 +50,7 @@
 
   "trial": "🎁 Trial",
   "trial_used": "❌ You already used the free trial",
-  "trial_activated": "🎉 Free trial activated! Duration: {days} days",
+  "trial_activated": "🎉 Free trial activated",
   "trial_failed": "❌ Failed to activate trial",
   "trial_already_longer": "ℹ️ Trial activated, but your current subscription is longer.",
   "plan_selector": "💎 <b>Choose your plan:</b>",

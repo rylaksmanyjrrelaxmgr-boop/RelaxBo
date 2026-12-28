@@ -48,7 +48,7 @@
   "not_admin": "ℹ️ 此用户不是管理员",
   "trial": "🎁 试用",
   "trial_used": "❌ 您已使用过免费试用",
-  "trial_activated": "🎉 免费试用已激活！时长: {days} 天",
+  "trial_activated": "🎉 免费试用已激活！",
   "trial_failed": "❌ 试用激活失败",
   "trial_already_longer": "ℹ️ 试用已激活，但您当前的订阅更长。",
   "plan_selector": "💎 <b>选择您的套餐:</b>",

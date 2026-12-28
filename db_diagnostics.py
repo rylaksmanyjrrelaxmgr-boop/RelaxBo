@@ -734,11 +734,11 @@ async def _inspect_plans_anomalies(db) -> None:
     zero_trial = await _safe_fetch(
         db,
         "SELECT id, name FROM plans "
-        "WHERE duration_days = 30 AND price = 0 AND is_active = 1 "
+        "WHERE duration_days IN (20, 30) AND price = 0 AND is_active = 1 "
         "AND is_gift = 0")
     if len(zero_trial) > 1:
         _warn(
-            f"{len(zero_trial)} باقات تجريبية (30 يوم بسعر 0) — "
+            f"{len(zero_trial)} باقات تجريبية بسعر 0 — "
             f"قد تسبب اختيار خاطئ")
 
 

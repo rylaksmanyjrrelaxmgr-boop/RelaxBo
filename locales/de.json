@@ -50,7 +50,7 @@
 
   "trial": "🎁 Test",
   "trial_used": "❌ Du hast den kostenlosen Test bereits genutzt",
-  "trial_activated": "🎉 Kostenloser Test aktiviert! Dauer: {days} Tage",
+  "trial_activated": "🎉 Kostenloser Test aktiviert",
   "trial_failed": "❌ Test konnte nicht aktiviert werden",
   "trial_already_longer": "ℹ️ Test aktiviert, aber dein aktuelles Abo ist länger.",
   "plan_selector": "💎 <b>Wähle deinen Tarif:</b>",

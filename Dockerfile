@@ -32,9 +32,9 @@ RUN pip install --no-cache-dir --upgrade pip && \
 
 COPY . .
 
-# All fix_*.py scripts have been merged into the core source code.
-# The patches (v5.7.31 → v9.7.37) are now permanently baked into the
-# committed .py files, so no build-time fix scripts are needed anymore.
+# Historical fixes are committed in the application source.
+# fix_pool_headroom_v9738.py remains a build-time patch for its separate PR;
+# trial duration and activation messages are now canonical in source files.
 
 # v9.7.38-PG-POOL-HEADROOM: (1) حدّ تجمّع asyncpg بلا أرضية مفروضة —
 # DB_POOL_SIZE أقل من 20 مسموح (موصى به 16 على Aiven max_connections=20)
@@ -43,12 +43,6 @@ COPY . .
 # bottleneck)، (3) توضيح DB_POOL_SIZE مقابل PG_MAX_CONNECTIONS في
 # pool_health_monitor + قراءة سقف الخادم الفعلي من pg_settings.
 RUN python3 fix_pool_headroom_v9738.py
-
-# v9.7.40 TRIAL-20D: التجربة المجانية 20 يوماً بدلاً من 30 + رسالة تفعيل
-# بلا ذكر المدة (locales/ar.json + نصوص fallback في المعالجين) + خطة
-# "تجربة" الافتراضية 20 يوماً للتثبيتات الجديدة + توافق فحص /db_errors
-# مع المدة القديمة والجديدة. السكربت idempotent — يُطبَّق عند build time.
-RUN python3 fix_trial_20days_v9740.py
 
 EXPOSE 10000
 
