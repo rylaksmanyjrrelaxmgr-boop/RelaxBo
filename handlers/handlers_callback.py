@@ -25,10 +25,22 @@ handlers_callback.py - معالج الأزرار (v9.7.32-BOT-KICKED-CLEANUP)
 =====================================================================
 """
 import asyncio, importlib, logging, json, time, shutil, os, re, gzip
+import zlib
 import html as _html, sys, inspect
 from datetime import timedelta, datetime, timezone
 from pathlib import Path
 from typing import Dict, Tuple, Set, List, Optional
+
+
+def _is_valid_gzip_backup(path: Path) -> bool:
+    """Read a gzip artifact to EOF so its trailer/CRC is verified."""
+    try:
+        with gzip.open(path, "rb") as stream:
+            while stream.read(1024 * 1024):
+                pass
+        return True
+    except (OSError, EOFError, zlib.error):
+        return False
 
 from telegram import (InlineKeyboardButton, InlineKeyboardMarkup,
                       LabeledPrice, ChatPermissions)
@@ -3994,11 +4006,29 @@ class CallbackHandlers:
                     logger.debug("cleanup old backups: %s", _ce)
                 # Prefer the gzip artifact produced by backup_database(compress=True).
                 # Keep the raw file as a compatibility fallback for older backends.
-                upload_file = backup_file.with_suffix(
+                compressed_file = backup_file.with_suffix(
                     backup_file.suffix + ".gz")
+                upload_file = backup_file
+                if (compressed_file.is_file()
+                        and compressed_file.stat().st_size > 0):
+                    gzip_valid = await asyncio.to_thread(
+                        _is_valid_gzip_backup, compressed_file)
+                    if gzip_valid:
+                        upload_file = compressed_file
+                    else:
+                        logger.error(
+                            "BACKUP-UPLOAD-GZIP-INVALID file=%s; "
+                            "falling back to raw backup",
+                            compressed_file.name)
                 if (not upload_file.is_file()
                         or upload_file.stat().st_size <= 0):
-                    upload_file = backup_file
+                    logger.error(
+                        "BACKUP-UPLOAD-NO-VALID-ARTIFACT raw=%s compressed=%s",
+                        backup_file.name, compressed_file.name)
+                    await safe_send(
+                        context.bot, user_id,
+                        "⚠️ تم إنشاء النسخة لكن تعذر التحقق من ملف الإرسال.")
+                    return
                 text = _fmt(await _trans(
                     'backup_success_full', lang,
                     "✅ <b>تم إنشاء نسخة احتياطية</b>\n"
