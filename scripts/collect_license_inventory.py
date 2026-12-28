@@ -89,7 +89,6 @@ def collect_python(output: Path) -> tuple[list[dict], list[str]]:
                 is_executable = bool(source.stat().st_mode & 0o111)
                 if is_executable:
                     executable_file_count += 1
-                try:
                 binary_like = (
                     is_binary_file(source)
                     or "flac" in rel.name.lower()
