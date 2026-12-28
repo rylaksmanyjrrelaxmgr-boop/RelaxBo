@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from cache import UserDataCache
+from cache import TTLCache, UserDataCache
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -247,15 +247,14 @@ class UserDataCacheStartSingleFlightTests(unittest.IsolatedAsyncioTestCase):
         cache = UserDataCache()
         entered_write = asyncio.Event()
         release_write = asyncio.Event()
-        original_set = cache.cache.set
+        class _DelayedTTLCache(TTLCache):
+            async def set(self, key, value, ttl=None):
+                if key == "user_7006":
+                    entered_write.set()
+                    await release_write.wait()
+                await super().set(key, value, ttl)
 
-        async def delayed_set(key, value, ttl=None):
-            if key == "user_7006":
-                entered_write.set()
-                await release_write.wait()
-            await original_set(key, value, ttl)
-
-        cache.cache.set = delayed_set
+        cache.cache = _DelayedTTLCache(maxsize=1000, ttl=60)
 
         async def get_start_data(user_id):
             return {"language": "ar", "groups_count": 1}
