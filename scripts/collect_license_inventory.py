@@ -17,6 +17,30 @@ from pathlib import Path, PurePosixPath
 from importlib import metadata
 
 
+def sha256_file(path: Path) -> str:
+    """Hash large files incrementally to keep memory use bounded."""
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def is_binary_file(path: Path) -> bool:
+    """Recognize common executable/object formats independent of filename suffix."""
+    try:
+        with path.open("rb") as stream:
+            header = stream.read(4)
+    except OSError:
+        return False
+    return (
+        header.startswith(b"\\x7fELF")
+        or header[:2] == b"MZ"
+        or header in {b"\\xfe\\xed\\xfa\\xce", b"\\xce\\xfa\\xed\\xfe", b"\\xfe\\xed\\xfa\\xcf", b"\\xcf\\xfa\\xed\\xfe"}
+        or header[:4] in {b"\\xca\\xfe\\xba\\xbe", b"\\xbe\\xba\\xfe\\xca"}
+    )
+
+
 def safe_component(value: str) -> str:
     value = re.sub(r"[^A-Za-z0-9._+-]+", "_", value).strip("._")
     return value[:120] or "unknown"
@@ -41,6 +65,11 @@ def collect_python(output: Path) -> tuple[list[dict], list[str]]:
         target = license_root / f"{safe_component(name)}-{safe_component(version)}"
         files: list[str] = []
         binary_candidates: list[dict] = []
+        declared_license_files = dist.metadata.get_all("License-File") or []
+        declared_license_files_normalized = {
+            PurePosixPath(item).as_posix() for item in declared_license_files
+        }
+        matched_declared_license_files: set[str] = set()
         package_file_count = 0
         executable_file_count = 0
         for entry in dist.files or ():
@@ -60,17 +89,27 @@ def collect_python(output: Path) -> tuple[list[dict], list[str]]:
                 is_executable = bool(source.stat().st_mode & 0o111)
                 if is_executable:
                     executable_file_count += 1
-                if ("flac" in rel.name.lower() or rel.suffix.lower() in {".so", ".dll", ".dylib"}
-                        or rel.name.lower() in {"ffmpeg", "tesseract"}):
+                try:
+                binary_like = (
+                    is_binary_file(source)
+                    or "flac" in rel.name.lower()
+                    or rel.suffix.lower() in {".so", ".dll", ".dylib", ".exe", ".pyd"}
+                    or rel.name.lower() in {"ffmpeg", "tesseract"}
+                )
+                if binary_like:
                     binary_candidates.append({
                         "path": rel.as_posix(),
                         "size_bytes": source.stat().st_size,
                         "executable": is_executable,
-                        "sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+                        "sha256": sha256_file(source),
+                        "detection": "binary_signature_or_filename",
                     })
             except OSError:
                 pass
-            if not (in_license_dir or looks_like_license):
+            except OSError:
+                pass
+            is_declared_license = rel.as_posix() in declared_license_files_normalized
+            if not (in_license_dir or looks_like_license or is_declared_license):
                 continue
             destination = target.joinpath(*[safe_component(part) for part in rel.parts])
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -81,6 +120,8 @@ def collect_python(output: Path) -> tuple[list[dict], list[str]]:
             relative = destination.relative_to(output).as_posix()
             files.append(relative)
             copied.append(relative)
+            if is_declared_license:
+                matched_declared_license_files.add(rel.as_posix())
 
         records.append(
             {
@@ -91,7 +132,9 @@ def collect_python(output: Path) -> tuple[list[dict], list[str]]:
                     item for item in (dist.metadata.get_all("Classifier") or [])
                     if item.startswith("License ::")
                 ],
-                "license_file_metadata": dist.metadata.get_all("License-File") or [],
+                "license_file_metadata": declared_license_files,
+                "matched_declared_license_files": sorted(matched_declared_license_files),
+                "missing_declared_license_files": sorted(declared_license_files_normalized - matched_declared_license_files),
                 "collected_license_files": sorted(files),
                 "package_file_count": package_file_count,
                 "executable_file_count": executable_file_count,
@@ -143,7 +186,7 @@ def collect_debian(output: Path) -> tuple[list[str], list[str]]:
         record = {"command": command, "path": str(binary)}
         try:
             record["size_bytes"] = binary.stat().st_size
-            record["sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
+            record["sha256"] = sha256_file(binary)
         except OSError as exc:
             record["hash_error"] = str(exc)
         try:
