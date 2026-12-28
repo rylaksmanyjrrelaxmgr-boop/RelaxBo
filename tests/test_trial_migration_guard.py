@@ -1,142 +1,175 @@
-import ast
-import sqlite3
+"""Behavioral tests for the real default-plan bootstrap and trial migration."""
 import unittest
-from pathlib import Path
+from unittest.mock import patch
+
+import aiosqlite
+import database
 
 
-DATABASE_SOURCE = Path(__file__).resolve().parents[1] / "database.py"
-
-
-def _sql_constant_with_prefix(prefix: str) -> str:
-    tree = ast.parse(DATABASE_SOURCE.read_text(encoding="utf-8"))
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        if not isinstance(node.func, ast.Attribute):
-            continue
-        if node.func.attr != "_execute_with_conn" or len(node.args) < 2:
-            continue
-        sql_node = node.args[1]
-        if isinstance(sql_node, ast.Constant) and isinstance(sql_node.value, str):
-            if sql_node.value.startswith(prefix):
-                return sql_node.value
-    raise AssertionError(f"SQL statement not found: {prefix}")
-
-
-class TrialPlanMigrationTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.duration_sql = _sql_constant_with_prefix(
-            "UPDATE plans SET duration_days = ?"
+class TrialPlanMigrationTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.backend_patch = patch.multiple(
+            database,
+            DB_TYPE="sqlite",
+            USE_POSTGRES=False,
+            USE_MYSQL=False,
         )
-        cls.description_sql = _sql_constant_with_prefix(
-            "UPDATE plans SET description = ?"
-        )
+        self.backend_patch.start()
+        self.addCleanup(self.backend_patch.stop)
 
-    def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.db.execute(
+        self.conn = await aiosqlite.connect(":memory:")
+        await self.conn.execute(
             """CREATE TABLE plans (
-                id INTEGER PRIMARY KEY,
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
+                description TEXT,
                 price NUMERIC NOT NULL,
+                currency TEXT,
                 duration_days INTEGER NOT NULL,
-                description TEXT
+                max_channels INTEGER NOT NULL,
+                max_posts INTEGER NOT NULL,
+                features TEXT,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                is_gift INTEGER NOT NULL DEFAULT 0,
+                created_at TIMESTAMP
             )"""
         )
+        self.db = database.Database.__new__(database.Database)
+        # Exercise Database._init_default_data and Database._execute_with_conn
+        # directly; a high threshold keeps test SQL out of slow-query logging.
+        self.db._slow_query_log_threshold = 60.0
 
-    def tearDown(self):
-        self.db.close()
+    async def asyncTearDown(self):
+        await self.conn.close()
 
-    def _migrate(self):
-        self.db.execute(self.duration_sql, (20, "تجربة"))
-        self.db.execute(
-            self.description_sql,
-            ("تجربة مجانية", "تجربة", "تجربة مجانية 30 يوم"),
+    async def _seed_trial(
+        self,
+        *,
+        duration=30,
+        description="تجربة مجانية 30 يوم",
+        price=0,
+        max_channels=100,
+        max_posts=200,
+        features='{"auto_publish":true,"security":true}',
+    ):
+        await self.conn.execute(
+            """INSERT INTO plans
+               (name, description, price, currency, duration_days,
+                max_channels, max_posts, features, is_active, is_gift,
+                created_at)
+               VALUES (?, ?, ?, 'XTR', ?, ?, ?, ?, 1, 0, CURRENT_TIMESTAMP)""",
+            (
+                "تجربة", description, price, duration, max_channels,
+                max_posts, features,
+            ),
         )
-        self.db.commit()
+        await self.conn.commit()
 
-    def _row(self, row_id=1):
-        return self.db.execute(
-            "SELECT name, price, duration_days, description "
-            "FROM plans WHERE id = ?",
-            (row_id,),
-        ).fetchone()
+    async def _bootstrap(self):
+        # This is the production bootstrap method, not a copied SQL fragment.
+        await self.db._init_default_data(self.conn)
+        await self.conn.commit()
 
-    def test_legacy_trial_is_migrated(self):
-        self.db.execute(
-            "INSERT INTO plans VALUES (1, ?, 0, 30, ?)",
-            ("تجربة", "تجربة مجانية 30 يوم"),
+    async def _trial_row(self):
+        cursor = await self.conn.execute(
+            """SELECT price, duration_days, description,
+                      max_channels, max_posts, features
+               FROM plans WHERE name = 'تجربة' ORDER BY id LIMIT 1"""
         )
-        self._migrate()
+        try:
+            return await cursor.fetchone()
+        finally:
+            await cursor.close()
+
+    async def test_legacy_default_30_day_trial_migrates_and_keeps_owner_limits(self):
+        await self._seed_trial(
+            duration=30,
+            description="تجربة مجانية 30 يوم",
+            max_channels=17,
+            max_posts=431,
+            features='{"owner_feature":true}',
+        )
+
+        await self._bootstrap()
+
         self.assertEqual(
-            self._row(),
-            ("تجربة", 0, 20, "تجربة مجانية"),
+            await self._trial_row(),
+            (0, 20, "تجربة مجانية", 17, 431, '{"owner_feature":true}'),
         )
 
-    def test_custom_trial_duration_is_preserved(self):
-        self.db.execute(
-            "INSERT INTO plans VALUES (1, ?, 0, 25, ?)",
-            ("تجربة", "وصف مخصص"),
+    async def test_already_migrated_20_day_trial_is_left_unchanged(self):
+        await self._seed_trial(
+            duration=20,
+            description="تجربة مجانية",
+            max_channels=23,
+            max_posts=777,
+            features='{"custom":1}',
         )
-        self._migrate()
+
+        await self._bootstrap()
+
         self.assertEqual(
-            self._row(),
-            ("تجربة", 0, 25, "وصف مخصص"),
+            await self._trial_row(),
+            (0, 20, "تجربة مجانية", 23, 777, '{"custom":1}'),
         )
 
-    def test_custom_description_is_preserved(self):
-        self.db.execute(
-            "INSERT INTO plans VALUES (1, ?, 0, 30, ?)",
-            ("تجربة", "وصف كتبه المالك"),
+    async def test_owner_custom_duration_and_description_are_preserved(self):
+        await self._seed_trial(
+            duration=25,
+            description="وصف كتبه المالك",
+            max_channels=31,
+            max_posts=999,
+            features='{"owner":true}',
         )
-        self._migrate()
+
+        await self._bootstrap()
+
         self.assertEqual(
-            self._row(),
-            ("تجربة", 0, 20, "وصف كتبه المالك"),
+            await self._trial_row(),
+            (0, 25, "وصف كتبه المالك", 31, 999, '{"owner":true}'),
         )
 
-    def test_paid_plan_is_untouched(self):
-        self.db.execute(
-            "INSERT INTO plans VALUES (1, ?, 75, 30, ?)",
-            ("شهر", "باقة 30 يوم"),
+    async def test_legacy_duration_migrates_without_overwriting_custom_description(self):
+        await self._seed_trial(
+            duration=30,
+            description="وصف مخصص من المالك",
+            max_channels=12,
+            max_posts=345,
         )
-        self._migrate()
+
+        await self._bootstrap()
+
         self.assertEqual(
-            self._row(),
-            ("شهر", 75, 30, "باقة 30 يوم"),
+            await self._trial_row(),
+            (0, 20, "وصف مخصص من المالك", 12, 345,
+             '{"auto_publish":true,"security":true}'),
         )
 
-    def test_bootstrap_does_not_overwrite_existing_plan_limits(self):
-        tree = ast.parse(DATABASE_SOURCE.read_text(encoding="utf-8"))
-        method = next(
-            node for node in ast.walk(tree)
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-            and node.name == "_init_default_data"
+    async def test_paid_plan_named_trial_is_not_migrated(self):
+        await self._seed_trial(
+            duration=30,
+            description="باقة مدفوعة مخصصة",
+            price=75,
+            max_channels=9,
+            max_posts=250,
         )
-        sql_literals = [
-            node.value
-            for node in ast.walk(method)
-            if isinstance(node, ast.Constant) and isinstance(node.value, str)
-        ]
-        self.assertTrue(any(
-            value.startswith("INSERT INTO plans") for value in sql_literals
-        ))
-        self.assertFalse(any(
-            value.startswith("UPDATE plans SET max_channels")
-            or value.startswith("UPDATE plans SET max_posts")
-            for value in sql_literals
-        ))
 
-    def test_migration_is_idempotent(self):
-        self.db.execute(
-            "INSERT INTO plans VALUES (1, ?, 0, 30, ?)",
-            ("تجربة", "تجربة مجانية 30 يوم"),
+        await self._bootstrap()
+
+        self.assertEqual(
+            await self._trial_row(),
+            (75, 30, "باقة مدفوعة مخصصة", 9, 250,
+             '{"auto_publish":true,"security":true}'),
         )
-        self._migrate()
-        first = self._row()
-        self._migrate()
-        self.assertEqual(self._row(), first)
+
+    async def test_bootstrap_migration_is_idempotent(self):
+        await self._seed_trial()
+        await self._bootstrap()
+        first = await self._trial_row()
+
+        await self._bootstrap()
+
+        self.assertEqual(await self._trial_row(), first)
 
 
 if __name__ == "__main__":
