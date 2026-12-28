@@ -20,7 +20,7 @@ class ManualBackupReportingTests(unittest.TestCase):
             if isinstance(node, ast.FunctionDef)
             and node.name == "_is_valid_gzip_backup")
         isolated = ast.Module(body=[helper], type_ignores=[])
-        namespace = {"gzip": gzip, "zlib": zlib}
+        namespace = {"gzip": gzip, "zlib": zlib, "Path": Path}
         exec(compile(isolated, "handlers_callback.py", "exec"), namespace)
         validate = namespace["_is_valid_gzip_backup"]
 
