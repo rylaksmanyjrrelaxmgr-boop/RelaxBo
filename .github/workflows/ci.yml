@@ -157,3 +157,30 @@ jobs:
         run: python -m unittest discover -s tests -p "test_asyncpg_protocol_abort_pool_integration.py" -v
       - name: Build production Docker image
         run: docker build --pull --tag relaxbo-ci:pr .
+      - name: Install pinned Syft for container inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          SYFT_VERSION="1.58.0"
+          ARCHIVE="syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          curl --fail --silent --show-error --location \
+            "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/${ARCHIVE}" \
+            --output "/tmp/${ARCHIVE}"
+          echo "8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8  /tmp/${ARCHIVE}" | sha256sum --check -
+          tar -xzf "/tmp/${ARCHIVE}" -C /tmp syft
+          sudo install -m 0755 /tmp/syft /usr/local/bin/syft
+          syft version
+      - name: Generate SPDX and CycloneDX SBOMs from production image
+        run: |
+          syft relaxbo-ci:pr \
+            -o spdx-json=relaxbo-container.spdx.json \
+            -o cyclonedx-json=relaxbo-container.cdx.json
+      - name: Upload container SBOM reports
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: relaxbo-container-sbom
+          path: |
+            relaxbo-container.spdx.json
+            relaxbo-container.cdx.json
+          if-no-files-found: error
+          retention-days: 14
