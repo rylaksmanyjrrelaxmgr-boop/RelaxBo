@@ -739,15 +739,16 @@ class UserDataCache:
 
             async with self._lock:
                 stale = self._generation != gen_at_start
+                if not stale:
+                    # Keep the generation check and cache write atomic with
+                    # invalidate(), just like the compact start-data loader.
+                    await self.cache.set(f"user_{user_id}", data)
 
             if stale:
                 logger.debug(
                     f"⚠️ user {user_id}: invalidated أثناء التحميل — "
                     f"تجاهل التخزين"
                 )
-                return data
-
-            await self.set(user_id, data)
             return data
         finally:
             try:
