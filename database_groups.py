@@ -553,7 +553,7 @@ class GroupsMixin:
             result = await self.fetchval(
                 self._prepare_query(query),
                 (user_id, user_id, user_id, user_id,
-                 user_id, user_id),
+                 user_id, user_id, user_id),
             )
             # get_user_groups() exposes at most 100 rows; preserve the
             # same count semantics for callers of count_user_groups().
