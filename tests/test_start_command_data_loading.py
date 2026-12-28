@@ -40,7 +40,8 @@ def _load_start_data_block(namespace):
         if isinstance(start.body[i], ast.Expr)
         and any(
             isinstance(child, ast.Constant)
-            and child.value == "[START] user_cache: "
+            and isinstance(child.value, str)
+            and "[START] user_cache:" in child.value
             for child in ast.walk(start.body[i])
         )
     )
