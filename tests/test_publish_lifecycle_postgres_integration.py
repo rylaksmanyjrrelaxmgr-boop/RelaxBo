@@ -102,6 +102,13 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
             max_size=3,
             server_settings={"search_path": self.schema},
         )
+        # This is deliberately a minimal, per-test schema: it creates only
+        # the publish/recycle tables below and intentionally omits the global
+        # application "settings" table. A shared optional-setting lookup may
+        # therefore produce PostgreSQL's "relation settings does not exist"
+        # in this isolated fixture. That log is expected only for this partial
+        # test schema; it is not evidence that the production schema is missing
+        # settings, and it must not be suppressed or worked around globally.
         async with self.pool.acquire() as conn:
             await conn.execute("""
                 CREATE TABLE users (
