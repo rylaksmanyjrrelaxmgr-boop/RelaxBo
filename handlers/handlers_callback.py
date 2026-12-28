@@ -4001,7 +4001,7 @@ class CallbackHandlers:
                     upload_file = backup_file
                 text = _fmt(await _trans(
                     'backup_success_full', lang,
-                    "✅ <b>تم إنشاء نسخة احتياطية</b>\\n"
+                    "✅ <b>تم إنشاء نسخة احتياطية</b>\n"
                     "📁 <code>{name}</code>"),
                     name=upload_file.name)
                 send_ok = False
