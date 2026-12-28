@@ -16,7 +16,7 @@ can vary between builds.
 
 | Component | Required version | Identified license | Notes |
 |---|---:|---|---|
-| [python-telegram-bot](https://pypi.org/project/python-telegram-bot/22.8/) | 22.8 | GPL-3.0-or-later OR LGPL-3.0-only | The exact installed distribution includes `LICENSE`, `LICENSE.lesser`, and `LICENSE.dual`; upstream explicitly permits choosing either GPLv3 or LGPLv3. Record and consistently apply the selected option in redistribution notices. |
+| [python-telegram-bot](https://pypi.org/project/python-telegram-bot/22.8/) | 22.8 | GPL-3.0-only OR LGPL-3.0-only | The exact installed distribution includes `LICENSE`, `LICENSE.lesser`, and `LICENSE.dual`; upstream explicitly permits choosing either GPLv3 or LGPLv3. Record and consistently apply the selected option in redistribution notices. |
 | [python-dotenv](https://pypi.org/project/python-dotenv/1.0.1/) | 1.0.1 | BSD-3-Clause | |
 | [nest-asyncio](https://pypi.org/project/nest-asyncio/1.6.0/) | 1.6.0 | BSD | |
 | [cachetools](https://pypi.org/project/cachetools/5.5.0/) | 5.5.0 | MIT | |
