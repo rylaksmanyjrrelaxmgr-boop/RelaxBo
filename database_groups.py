@@ -525,16 +525,15 @@ class GroupsMixin:
             # use internal_cache["groups_*"] here: delete_group() invalidates
             # the shared groups cache globally, while old per-user list keys
             # may still exist.
+            # Keep bot_groups as a single table reference. Besides being simpler,
+            # this also works with MySQL connection-local temporary tables used
+            # by integration tests (MySQL cannot reopen the same temp table in
+            # one statement when it is referenced twice).
             query = """
-                SELECT COUNT(DISTINCT group_rows.chat_id)
-                FROM (
-                    SELECT chat_id
-                    FROM bot_groups
-                    WHERE added_by = ?
-                    UNION ALL
-                    SELECT bg.chat_id
-                    FROM bot_groups bg
-                    WHERE bg.chat_id IN (
+                SELECT COUNT(DISTINCT bg.chat_id)
+                FROM bot_groups bg
+                WHERE bg.added_by = ?
+                   OR bg.chat_id IN (
                         SELECT chat_id FROM user_groups_link
                             WHERE user_id = ?
                         UNION ALL
@@ -552,8 +551,7 @@ class GroupsMixin:
                         UNION ALL
                         SELECT chat_id FROM anonymous_admins
                             WHERE anonymous_id = ?
-                    )
-                ) AS group_rows
+                   )
             """
             result = await self.fetchval(
                 self._prepare_query(query),
