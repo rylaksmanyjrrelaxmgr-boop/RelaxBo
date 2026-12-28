@@ -34,10 +34,10 @@ def is_binary_file(path: Path) -> bool:
     except OSError:
         return False
     return (
-        header.startswith(b"\\x7fELF")
+        header.startswith(b"\x7fELF")
         or header[:2] == b"MZ"
-        or header in {b"\\xfe\\xed\\xfa\\xce", b"\\xce\\xfa\\xed\\xfe", b"\\xfe\\xed\\xfa\\xcf", b"\\xcf\\xfa\\xed\\xfe"}
-        or header[:4] in {b"\\xca\\xfe\\xba\\xbe", b"\\xbe\\xba\\xfe\\xca"}
+        or header in {b"\xfe\\xed\\xfa\\xce", b"\xce\\xfa\\xed\\xfe", b"\xfe\\xed\\xfa\\xcf", b"\xcf\\xfa\\xed\\xfe"}
+        or header[:4] in {b"\xca\\xfe\\xba\\xbe", b"\xbe\\xba\\xfe\\xca"}
     )
 
 
@@ -103,8 +103,6 @@ def collect_python(output: Path) -> tuple[list[dict], list[str]]:
                         "sha256": sha256_file(source),
                         "detection": "binary_signature_or_filename",
                     })
-            except OSError:
-                pass
             except OSError:
                 pass
             is_declared_license = rel.as_posix() in declared_license_files_normalized
