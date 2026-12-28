@@ -217,7 +217,7 @@ def scan_system_binaries(
 
 def collect_debian(output: Path) -> tuple[list[str], list[str], list[dict]]:
     query = subprocess.run(
-        ["dpkg-query", "-W", "-f=\${binary:Package}\t\${Version}\n"],
+        ["dpkg-query", "-W", "-f=${binary:Package}\t${Version}\n"],
         check=True, capture_output=True, text=True,
     )
     packages = sorted(line for line in query.stdout.splitlines() if line.strip())
