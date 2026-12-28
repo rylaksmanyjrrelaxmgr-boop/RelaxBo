@@ -160,6 +160,49 @@ class UserDataCacheStartSingleFlightTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(calls, 1)
 
+    async def test_full_loader_waits_for_inflight_compact_start_load(self):
+        cache = UserDataCache()
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        calls = 0
+
+        async def get_start_data(user_id):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                entered.set()
+                await release.wait()
+            return {"language": "ar", "groups_count": 1}
+
+        async def get_user_channels(user_id):
+            return []
+
+        async def get_user_groups(user_id):
+            return []
+
+        db = SimpleNamespace(
+            get_start_data=get_start_data,
+            get_user_channels=get_user_channels,
+            get_user_groups=get_user_groups,
+        )
+        compact_task = asyncio.create_task(
+            cache.get_start_data_or_load(7004, db)
+        )
+        await asyncio.wait_for(entered.wait(), timeout=1)
+        full_task = asyncio.create_task(cache.get_or_load(7004, db))
+        await asyncio.sleep(0)
+
+        # The full loader must wait on the compact loader, not race it.
+        self.assertEqual(calls, 1)
+        release.set()
+        compact = await compact_task
+        full = await full_task
+
+        self.assertEqual(compact["language"], "ar")
+        self.assertEqual(full["language"], "ar")
+        self.assertEqual(full["groups"], [])
+        self.assertEqual(calls, 2)
+
     async def test_invalidation_during_load_prevents_stale_cache_write(self):
         cache = UserDataCache()
         entered = asyncio.Event()
