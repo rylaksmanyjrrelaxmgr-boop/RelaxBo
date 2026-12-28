@@ -92,6 +92,20 @@ class TrialPlanMigrationTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await cursor.close()
 
+    async def test_real_database_executor_updates_legacy_trial_row(self):
+        await self._seed_trial()
+        changed = await self.db._execute_with_conn(
+            self.conn,
+            "UPDATE plans SET duration_days = ? "
+            "WHERE name = ? AND price = 0 AND duration_days = 30",
+            20,
+            "تجربة",
+        )
+        await self.conn.commit()
+        self.assertEqual(changed, 1)
+        row = await self._trial_row()
+        self.assertEqual(row[1], 20)
+
     async def test_fresh_bootstrap_creates_twenty_day_trial(self):
         await self._bootstrap()
         self.assertEqual(
