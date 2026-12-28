@@ -6,7 +6,6 @@ import os
 import unittest
 from urllib.parse import unquote, urlparse
 
-import asyncmy
 
 from database_groups import GroupsMixin
 
@@ -41,6 +40,8 @@ class _MySQLGroupsHarness(GroupsMixin):
 )
 class CountUserGroupsMySQLIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        import asyncmy
+
         parsed = urlparse(os.environ["RELAXBO_TEST_MYSQL_URL"])
         self.connection = await asyncmy.connect(
             host=parsed.hostname or "127.0.0.1",
