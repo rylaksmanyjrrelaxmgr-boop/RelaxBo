@@ -70,11 +70,13 @@ notices are particularly relevant to functionality exposed through Python wrappe
   specific bundled copyright and license notices.
 - **FFmpeg** — the Debian FFmpeg package and the FFmpeg libraries bundled in the
   OpenCV wheel are distinct components. The OpenCV wheel's bundled FFmpeg is
-  identified upstream as LGPL-2.1. Debian's FFmpeg source package contains
-  components with multiple upstream licenses; its package-level copyright
-  metadata is not, by itself, proof that the installed executable was built with
-  GPL-enabled options. Consult the exact image's `/usr/share/doc/ffmpeg/copyright`
-  and build configuration before making a claim about enabled GPL features.
+  identified upstream as LGPL-2.1. The Debian copyright notice for the installed
+  FFmpeg package describes multiple upstream license families and states that
+  Debian's default build includes GPL-licensed components, making the resulting
+  package binary subject to GPL-2.0-or-later terms. Confirm the exact installed
+  package revision and its `ffmpeg -buildconf` output before documenting any
+  build-specific exception or configuration difference. The OpenCV wheel's
+  bundled FFmpeg must be assessed separately from the Debian executable.
 - **ZBar / libzbar0** — LGPL-2.1. The `pyzbar` Python wrapper is MIT; the native
   shared library has its own LGPL terms.
 - **Tesseract OCR** — Apache-2.0. Tesseract uses Leptonica, which is BSD-2-Clause.
@@ -111,8 +113,10 @@ notices are particularly relevant to functionality exposed through Python wrappe
 - The license-evidence artifact includes `debian-package-copyright-audit.json`,
   which matches each installed Debian binary package (including architecture-
   qualified package names) to its expected `/usr/share/doc/<package>/copyright`
-  file and reports missing matches explicitly. A missing file is an unresolved
-  review item, not evidence that the package is unlicensed.
+  file. It reports source availability and successful copying into the artifact
+  separately; a found source whose copy failed is explicitly marked
+  `copy_failed`. A missing file is an unresolved review item, not evidence that
+  the package is unlicensed.
 - The artifact also includes `system-binary-inventory.json`, a bounded scan of
   selected application and OS roots. It records executable-mode files, recognized
   binary signatures, known binary extensions, and selected tool names with paths,
