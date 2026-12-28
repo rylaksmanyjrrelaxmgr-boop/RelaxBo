@@ -25,6 +25,16 @@ _SAFE_TEST_DATABASE = (
     and _PARSED_DSN.path.lstrip("/") == "relaxbo_test"
 )
 
+# CI opts into strict mode so missing dependencies or a misconfigured DSN
+# fail the job instead of turning the integration suite into skipped tests.
+if os.getenv("RELAXBO_REQUIRE_PG_KEY_REPAIR_TESTS") == "1":
+    if asyncpg is None:
+        raise RuntimeError("asyncpg is required for PostgreSQL key-repair CI tests")
+    if not _DSN or not _SAFE_TEST_DATABASE:
+        raise RuntimeError(
+            "CI key-repair tests require localhost PostgreSQL database relaxbo_test"
+        )
+
 
 @unittest.skipUnless(
     asyncpg is not None and _DSN and _SAFE_TEST_DATABASE,
@@ -147,6 +157,72 @@ class PostgreSQLKeyRepairLiveIntegrationTests(unittest.IsolatedAsyncioTestCase):
             1,
         )
         self.assertFalse(await self._constraint_exists("users_pkey"))
+
+    
+    async def test_partial_unique_index_does_not_satisfy_full_unique_constraint(self):
+        await self.conn.execute(
+            "CREATE TABLE users (referral_code TEXT, active BOOLEAN, display_name TEXT)"
+        )
+        await self.conn.execute(
+            "CREATE UNIQUE INDEX users_active_referral_idx "
+            "ON users(referral_code) WHERE active"
+        )
+        await self.conn.execute(
+            """
+            INSERT INTO users VALUES
+                ('inactive-code', FALSE, 'same'),
+                ('inactive-code', FALSE, 'same'),
+                ('active-code', TRUE, 'active')
+            """
+        )
+
+        repaired = await self._repair("UNIQUE", ["referral_code"])
+
+        self.assertEqual(repaired, 1)
+        self.assertEqual(await self.conn.fetchval("SELECT count(*) FROM users"), 2)
+        self.assertTrue(
+            await self._constraint_exists("users_referral_code_key")
+        )
+
+    async def test_include_columns_are_not_treated_as_unique_key_columns(self):
+        await self.conn.execute(
+            "CREATE TABLE users (user_id INTEGER, display_name TEXT)"
+        )
+        await self.conn.execute(
+            "CREATE UNIQUE INDEX users_user_id_cover_idx "
+            "ON users(user_id) INCLUDE (display_name)"
+        )
+        await self.conn.execute(
+            "INSERT INTO users VALUES (1, 'Alice'), (2, 'Bob')"
+        )
+
+        repaired = await self._repair("UNIQUE", ["user_id"])
+
+        self.assertEqual(repaired, 0)
+        self.assertFalse(await self._constraint_exists("users_user_id_key"))
+        self.assertEqual(
+            await self.conn.fetchval(
+                "SELECT count(*) FROM pg_indexes "
+                "WHERE schemaname = current_schema() AND tablename = 'users'"
+            ),
+            1,
+        )
+
+    async def test_repair_is_idempotent_on_second_startup_pass(self):
+        await self.conn.execute(
+            "CREATE TABLE users (user_id INTEGER, display_name TEXT)"
+        )
+        await self.conn.execute(
+            "INSERT INTO users VALUES (9, 'same'), (9, 'same')"
+        )
+
+        first = await self._repair("PRIMARY KEY", ["user_id"])
+        second = await self._repair("PRIMARY KEY", ["user_id"])
+
+        self.assertEqual(first, 1)
+        self.assertEqual(second, 0)
+        self.assertEqual(await self.conn.fetchval("SELECT count(*) FROM users"), 1)
+        self.assertTrue(await self._constraint_exists("users_pkey"))
 
 
 if __name__ == "__main__":
