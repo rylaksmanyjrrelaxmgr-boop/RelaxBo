@@ -34,10 +34,10 @@ can vary between builds.
 | [python-multipart](https://pypi.org/project/python-multipart/0.0.17/) | 0.0.17 | Apache-2.0 | |
 | [Pillow](https://pypi.org/project/Pillow/13.0.0/) | 13.0.0 | MIT-CMU | |
 | [qrcode](https://pypi.org/project/qrcode/8.0/) | 8.0 | BSD | See the license file included with the exact upstream release. |
-| [opencv-python-headless](https://pypi.org/project/opencv-python-headless/4.10.0.84/) | 4.10.0.84 | MIT (wrapper); Apache-2.0 (OpenCV) | The wheel also bundles FFmpeg libraries under LGPL-2.1; see the upstream third-party notice. |
+| [opencv-python-headless](https://pypi.org/project/opencv-python-headless/4.10.0.84/) | 4.10.0.84 | MIT (wrapper); Apache-2.0 (OpenCV) | The wheel bundles FFmpeg under LGPL-2.1 and may contain other third-party binaries; retain and consult the wheel's `LICENSE-3RD-PARTY.txt` for the complete component notices. |
 | [pytesseract](https://pypi.org/project/pytesseract/0.3.13/) | 0.3.13 | Apache-2.0 | Python wrapper; native Tesseract is listed separately below. |
 | [pyzbar](https://pypi.org/project/pyzbar/0.1.9/) | 0.1.9 | MIT | The native ZBar shared library is LGPL-2.1; see below. |
-| [SpeechRecognition](https://pypi.org/project/SpeechRecognition/3.10.4/) | 3.10.4 | BSD | The distribution includes separate FLAC executable binaries under GPL-2.0; this does not change the library's BSD license. |
+| [SpeechRecognition](https://pypi.org/project/SpeechRecognition/3.10.4/) | 3.10.4 | BSD-3-Clause | The distribution also includes CMU Sphinx language/data files under BSD terms, PyAudio source/binaries under MIT, and separate FLAC executables under GPL-2.0. These component licenses do not change the SpeechRecognition library's BSD-3-Clause license; retain the bundled notices. |
 | [pydub](https://pypi.org/project/pydub/0.25.1/) | 0.25.1 | MIT | |
 | [pandas](https://pypi.org/project/pandas/2.2.3/) | 2.2.3 | BSD-3-Clause | |
 | [openpyxl](https://pypi.org/project/openpyxl/3.1.5/) | 3.1.5 | MIT | |
@@ -55,6 +55,17 @@ can vary between builds.
 The production Docker build also installs native/system packages. The following
 notices are particularly relevant to functionality exposed through Python wrappers:
 
+- **OpenCV wheel third-party binaries** — in addition to its MIT packaging scripts,
+  Apache-2.0 OpenCV code, and bundled LGPL-2.1 FFmpeg, the wheel may include other
+  third-party binaries. The upstream project identifies `LICENSE-3RD-PARTY.txt`
+  as the complete list; retain and review the copy included with the exact wheel
+  rather than assuming FFmpeg is its only bundled third-party component.
+- **SpeechRecognition bundled components** — the distribution includes BSD-licensed
+  CMU Sphinx language/data files, MIT-licensed PyAudio source/binaries, and separate
+  GPL-2.0 FLAC executables. The upstream project describes the FLAC executables as
+  separate programs; their GPL terms do not relicense the SpeechRecognition
+  library or the application using it. Retain the component-specific bundled
+  copyright and license notices.
 - **FFmpeg** — the Debian FFmpeg package and the FFmpeg libraries bundled in the
   OpenCV wheel are distinct components. The OpenCV wheel's bundled FFmpeg is
   identified upstream as LGPL-2.1. Debian's FFmpeg source package contains
