@@ -1,4 +1,5 @@
 """Behavioral tests for the real default-plan bootstrap and trial migration."""
+import os
 import unittest
 from unittest.mock import patch
 
@@ -6,6 +7,10 @@ import aiosqlite
 import database
 
 
+@unittest.skipUnless(
+    os.getenv("RELAXBO_RUN_TRIAL_MIGRATION_TESTS") == "1",
+    "run in the dedicated isolated SQLite migration CI step",
+)
 class TrialPlanMigrationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.backend_patch = patch.multiple(
