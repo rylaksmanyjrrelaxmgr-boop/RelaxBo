@@ -600,7 +600,7 @@ class UserDataCache:
         gen_at_start = 0
 
         async with self._lock:
-            existing = self._start_loading.get(user_id)
+            existing = self._loading.get(user_id) or self._start_loading.get(user_id)
             if existing is not None:
                 wait_event = existing
             else:
@@ -679,7 +679,7 @@ class UserDataCache:
         gen_at_start: int = 0
 
         async with self._lock:
-            existing = self._loading.get(user_id)
+            existing = self._loading.get(user_id) or self._start_loading.get(user_id)
             if existing is not None:
                 wait_event = existing
             else:
