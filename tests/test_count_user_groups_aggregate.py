@@ -2,7 +2,6 @@
 
 import sqlite3
 import unittest
-from unittest.mock import AsyncMock
 
 from database_groups import GroupsMixin
 
@@ -123,6 +122,19 @@ class CountUserGroupsAggregateTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result, 1)
         self.assertEqual(len(db.fetchval_calls), 1)
+
+    async def test_preserves_existing_100_group_display_limit(self):
+        db = _SQLiteGroupsHarness()
+        self.addCleanup(db.close)
+        db.connection.executemany(
+            "INSERT INTO bot_groups(chat_id, added_by) VALUES (?, ?)",
+            [(chat_id, 502) for chat_id in range(1, 106)],
+        )
+        db.connection.commit()
+
+        result = await db.count_user_groups(502)
+
+        self.assertEqual(result, 100)
 
     async def test_invalid_user_id_returns_zero_without_query(self):
         db = _SQLiteGroupsHarness()
