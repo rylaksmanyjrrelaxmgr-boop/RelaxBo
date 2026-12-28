@@ -54,33 +54,34 @@ class CountUserGroupsMySQLIntegrationTests(unittest.IsolatedAsyncioTestCase):
         # Temporary tables are isolated to this connection and disappear
         # automatically when the test closes it; no shared CI/production
         # tables are created or modified.
-        await self.connection.cursor().execute(
-            """
-            CREATE TEMPORARY TABLE bot_groups (
-                chat_id BIGINT PRIMARY KEY,
-                added_by BIGINT
+        async with self.connection.cursor() as cursor:
+            await cursor.execute(
+                """
+                CREATE TEMPORARY TABLE bot_groups (
+                    chat_id BIGINT PRIMARY KEY,
+                    added_by BIGINT
+                )
+                """
             )
-            """
-        )
-        for table, owner_column in (
-            ("user_groups_link", "user_id"),
-            ("hidden_owner_groups", "owner_id"),
-            ("hidden_admins", "admin_id"),
-            ("group_admins", "user_id"),
-        ):
-            await self.connection.cursor().execute(
-                f"CREATE TEMPORARY TABLE {table} "
-                f"({owner_column} BIGINT, chat_id BIGINT)"
+            for table, owner_column in (
+                ("user_groups_link", "user_id"),
+                ("hidden_owner_groups", "owner_id"),
+                ("hidden_admins", "admin_id"),
+                ("group_admins", "user_id"),
+            ):
+                await cursor.execute(
+                    f"CREATE TEMPORARY TABLE {table} "
+                    f"({owner_column} BIGINT, chat_id BIGINT)"
+                )
+            await cursor.execute(
+                """
+                CREATE TEMPORARY TABLE anonymous_admins (
+                    user_id BIGINT,
+                    anonymous_id BIGINT,
+                    chat_id BIGINT
+                )
+                """
             )
-        await self.connection.cursor().execute(
-            """
-            CREATE TEMPORARY TABLE anonymous_admins (
-                user_id BIGINT,
-                anonymous_id BIGINT,
-                chat_id BIGINT
-            )
-            """
-        )
         self.db = _MySQLGroupsHarness(self.connection)
 
     async def asyncTearDown(self):
