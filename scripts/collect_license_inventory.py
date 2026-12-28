@@ -7,6 +7,7 @@ redistribution or deployment complies with any license.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import shutil
@@ -39,6 +40,9 @@ def collect_python(output: Path) -> tuple[list[dict], list[str]]:
         version = dist.version or "unknown"
         target = license_root / f"{safe_component(name)}-{safe_component(version)}"
         files: list[str] = []
+        binary_candidates: list[dict] = []
+        package_file_count = 0
+        executable_file_count = 0
         for entry in dist.files or ():
             rel = PurePosixPath(str(entry))
             upper_name = rel.name.upper()
@@ -46,12 +50,27 @@ def collect_python(output: Path) -> tuple[list[dict], list[str]]:
             looks_like_license = upper_name.startswith(
                 ("LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT")
             )
-            if not (in_license_dir or looks_like_license):
-                continue
             if any(part in {"..", "."} for part in rel.parts):
                 continue
             source = Path(dist.locate_file(entry))
             if not source.is_file():
+                continue
+            package_file_count += 1
+            try:
+                is_executable = bool(source.stat().st_mode & 0o111)
+                if is_executable:
+                    executable_file_count += 1
+                if ("flac" in rel.name.lower() or rel.suffix.lower() in {".so", ".dll", ".dylib"}
+                        or rel.name.lower() in {"ffmpeg", "tesseract"}):
+                    binary_candidates.append({
+                        "path": rel.as_posix(),
+                        "size_bytes": source.stat().st_size,
+                        "executable": is_executable,
+                        "sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+                    })
+            except OSError:
+                pass
+            if not (in_license_dir or looks_like_license):
                 continue
             destination = target.joinpath(*[safe_component(part) for part in rel.parts])
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -74,6 +93,9 @@ def collect_python(output: Path) -> tuple[list[dict], list[str]]:
                 ],
                 "license_file_metadata": dist.metadata.get_all("License-File") or [],
                 "collected_license_files": sorted(files),
+                "package_file_count": package_file_count,
+                "executable_file_count": executable_file_count,
+                "binary_candidates": binary_candidates,
             }
         )
 
