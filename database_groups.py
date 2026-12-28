@@ -547,16 +547,13 @@ class GroupsMixin:
                             WHERE user_id = ?
                         UNION ALL
                         SELECT chat_id FROM anonymous_admins
-                            WHERE user_id = ?
-                        UNION ALL
-                        SELECT chat_id FROM anonymous_admins
-                            WHERE anonymous_id = ?
+                            WHERE user_id = ? OR anonymous_id = ?
                    )
             """
             result = await self.fetchval(
                 self._prepare_query(query),
                 (user_id, user_id, user_id, user_id,
-                 user_id, user_id, user_id),
+                 user_id, user_id),
             )
             # get_user_groups() exposes at most 100 rows; preserve the
             # same count semantics for callers of count_user_groups().
