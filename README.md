@@ -18,6 +18,14 @@
 2. إعداد ملف `.env`
 3. تشغيل البوت: `python bot.py`
 
-## الترخيص
+## الترخيص (License)
 
-هذا المشروع مرخّص بموجب رخصة MIT. راجع ملف `LICENSE` للنص الكامل.
+هذا المشروع مرخّص بموجب **رخصة MIT**.
+
+- نص الرخصة الكامل: [LICENSE](./LICENSE)
+- حقوق النشر: Copyright (c) 2026 RelaxBo contributors
+
+تم تطوير وتجميع المشروع بمساعدة أدوات الذكاء الاصطناعي (AI)،
+مع مراجعة وتوجيه بشريين.
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
