@@ -28,10 +28,14 @@ class _MySQLGroupsHarness(GroupsMixin):
         return query.replace("?", "%s")
 
     async def fetchval(self, query, params):
-        async with self.connection.cursor() as cursor:
-            await cursor.execute(query, params)
-            row = await cursor.fetchone()
-            return row[0] if row else None
+        try:
+            async with self.connection.cursor() as cursor:
+                await cursor.execute(query, params)
+                row = await cursor.fetchone()
+                return row[0] if row else None
+        except Exception as exc:
+            self.last_error = repr(exc)
+            raise
 
 
 @unittest.skipUnless(
@@ -84,6 +88,7 @@ class CountUserGroupsMySQLIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 """
             )
         self.db = _MySQLGroupsHarness(self.connection)
+        self.db.last_error = None
 
     async def asyncTearDown(self):
         if getattr(self, "connection", None) is not None:
@@ -133,7 +138,8 @@ class CountUserGroupsMySQLIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
         # Seven distinct groups across all membership sources, including
         # overlapping memberships that must be counted only once.
-        self.assertEqual(await self.db.count_user_groups(user_id), 7)
+        actual = await self.db.count_user_groups(user_id)
+        self.assertEqual(actual, 7, f"MySQL query error: {self.db.last_error}")
 
 
 if __name__ == "__main__":
