@@ -61,7 +61,11 @@ class TrialActivationConsistencyTests(unittest.TestCase):
 
     def test_all_seventeen_locales_omit_trial_duration_placeholder(self):
         locale_dir = ROOT / "locales"
-        locale_files = sorted(locale_dir.glob("*.json"))
+        # translations.json is a shared translation catalog, not a locale.
+        locale_files = sorted(
+            path for path in locale_dir.glob("*.json")
+            if path.stem in EXPECTED_LOCALES
+        )
         self.assertEqual({path.stem for path in locale_files}, EXPECTED_LOCALES)
         for path in locale_files:
             with self.subTest(locale=path.stem):
