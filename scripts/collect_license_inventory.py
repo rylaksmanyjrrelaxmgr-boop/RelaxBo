@@ -134,6 +134,46 @@ def collect_debian(output: Path) -> tuple[list[str], list[str]]:
             except OSError:
                 continue
             copied.append(destination.relative_to(output).as_posix())
+    executable_evidence = []
+    for command in ("flac", "ffmpeg", "tesseract"):
+        executable = shutil.which(command)
+        if not executable:
+            continue
+        binary = Path(executable).resolve()
+        record = {"command": command, "path": str(binary)}
+        try:
+            record["size_bytes"] = binary.stat().st_size
+            record["sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
+        except OSError as exc:
+            record["hash_error"] = str(exc)
+        try:
+            version = subprocess.run(
+                [executable, "--version"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            record["version_output"] = (version.stdout + version.stderr)[:12000]
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            record["version_error"] = str(exc)
+        if command == "ffmpeg" and shutil.which("ldd"):
+            try:
+                linked = subprocess.run(
+                    ["ldd", executable],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+                record["linked_libraries"] = (linked.stdout + linked.stderr)[:20000]
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                record["ldd_error"] = str(exc)
+        executable_evidence.append(record)
+    (output / "system-executables.json").write_text(
+        json.dumps(executable_evidence, ensure_ascii=False, indent=2) + "\\n",
+        encoding="utf-8",
+    )
     return packages, copied
 
 
