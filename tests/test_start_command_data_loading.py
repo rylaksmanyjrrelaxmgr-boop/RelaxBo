@@ -203,6 +203,46 @@ class UserDataCacheStartSingleFlightTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(full["groups"], [])
         self.assertEqual(calls, 2)
 
+    async def test_compact_loader_reuses_inflight_full_loader_result(self):
+        cache = UserDataCache()
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        calls = 0
+
+        async def get_start_data(user_id):
+            nonlocal calls
+            calls += 1
+            entered.set()
+            await release.wait()
+            return {"language": "ar", "groups_count": 1}
+
+        async def get_user_channels(user_id):
+            return []
+
+        async def get_user_groups(user_id):
+            return [{"chat_id": -1001}]
+
+        db = SimpleNamespace(
+            get_start_data=get_start_data,
+            get_user_channels=get_user_channels,
+            get_user_groups=get_user_groups,
+        )
+        full_task = asyncio.create_task(cache.get_or_load(7005, db))
+        await asyncio.wait_for(entered.wait(), timeout=1)
+        compact_task = asyncio.create_task(
+            cache.get_start_data_or_load(7005, db)
+        )
+        await asyncio.sleep(0)
+
+        self.assertEqual(calls, 1)
+        release.set()
+        full = await full_task
+        compact = await compact_task
+
+        self.assertEqual(full["groups"], [{"chat_id": -1001}])
+        self.assertEqual(compact["groups"], [{"chat_id": -1001}])
+        self.assertEqual(calls, 1)
+
     async def test_invalidation_during_load_prevents_stale_cache_write(self):
         cache = UserDataCache()
         entered = asyncio.Event()
