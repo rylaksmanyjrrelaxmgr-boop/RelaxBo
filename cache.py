@@ -604,6 +604,15 @@ class UserDataCache:
             if existing is not None:
                 wait_event = existing
             else:
+                # Recheck after acquiring the coordination lock. A previous
+                # loader may have completed between the optimistic cache
+                # reads above and this critical section.
+                full_cached = await self.get(user_id)
+                if full_cached is not None:
+                    return full_cached
+                cached = await self.cache.get(cache_key)
+                if cached is not None:
+                    return cached
                 my_event = asyncio.Event()
                 self._start_loading[user_id] = my_event
                 gen_at_start = self._generation
@@ -683,6 +692,10 @@ class UserDataCache:
             if existing is not None:
                 wait_event = existing
             else:
+                # Close the cache-check/loader-registration race.
+                cached = await self.get(user_id)
+                if cached is not None:
+                    return cached
                 my_event = asyncio.Event()
                 self._loading[user_id] = my_event
                 gen_at_start = self._generation
