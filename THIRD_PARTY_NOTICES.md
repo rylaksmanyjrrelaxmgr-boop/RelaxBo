@@ -16,7 +16,7 @@ can vary between builds.
 
 | Component | Required version | Identified license | Notes |
 |---|---:|---|---|
-| [python-telegram-bot](https://pypi.org/project/python-telegram-bot/22.8/) | 22.8 | LGPL-3.0-only | Library license; see the upstream LGPL-3.0 license and notices. |
+| [python-telegram-bot](https://pypi.org/project/python-telegram-bot/22.8/) | 22.8 | GPL-3.0-or-later OR LGPL-3.0-only | The exact installed distribution includes `LICENSE`, `LICENSE.lesser`, and `LICENSE.dual`; upstream explicitly permits choosing either GPLv3 or LGPLv3. Record and consistently apply the selected option in redistribution notices. |
 | [python-dotenv](https://pypi.org/project/python-dotenv/1.0.1/) | 1.0.1 | BSD-3-Clause | |
 | [nest-asyncio](https://pypi.org/project/nest-asyncio/1.6.0/) | 1.6.0 | BSD | |
 | [cachetools](https://pypi.org/project/cachetools/5.5.0/) | 5.5.0 | MIT | |
@@ -48,7 +48,7 @@ can vary between builds.
 | [Jinja2](https://pypi.org/project/Jinja2/3.1.4/) | 3.1.4 | BSD | |
 | [deep-translator](https://pypi.org/project/deep-translator/1.11.4/) | 1.11.4 | MIT | |
 | [python-whois](https://pypi.org/project/python-whois/0.9.5/) | 0.9.5 | MIT | |
-| [regex](https://pypi.org/project/regex/) | >=2024.5.15 | Apache-2.0 AND CNRI-Python | The requirement is a lower bound, not an exact pin; verify the resolved version and its included license files for each release. |
+| [regex](https://pypi.org/project/regex/) | >=2024.5.15 | Apache-2.0 AND CNRI-Python | The requirement is a lower bound, not an exact pin. The collected production-image evidence resolved version 2026.12.31; its bundled license file states that additions/alterations use Apache-2.0 while derived CPython material retains CNRI Python 1.6 terms. Recheck each build. |
 
 ## Native and system components
 
@@ -64,8 +64,10 @@ notices are particularly relevant to functionality exposed through Python wrappe
   CMU Sphinx language/data files, MIT-licensed PyAudio source/binaries, and separate
   GPL-2.0 FLAC executables. The upstream project describes the FLAC executables as
   separate programs; their GPL terms do not relicense the SpeechRecognition
-  library or the application using it. Retain the component-specific bundled
-  copyright and license notices.
+  library or the application using it. The production-image evidence collector
+  now records package paths, executable bits, sizes, and SHA-256 hashes for FLAC
+  candidates so their actual presence can be confirmed. Retain the component-
+  specific bundled copyright and license notices.
 - **FFmpeg** — the Debian FFmpeg package and the FFmpeg libraries bundled in the
   OpenCV wheel are distinct components. The OpenCV wheel's bundled FFmpeg is
   identified upstream as LGPL-2.1. Debian's FFmpeg source package contains
