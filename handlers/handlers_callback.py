@@ -25,10 +25,22 @@ handlers_callback.py - معالج الأزرار (v9.7.32-BOT-KICKED-CLEANUP)
 =====================================================================
 """
 import asyncio, importlib, logging, json, time, shutil, os, re, gzip
+import zlib
 import html as _html, sys, inspect
 from datetime import timedelta, datetime, timezone
 from pathlib import Path
 from typing import Dict, Tuple, Set, List, Optional
+
+
+def _is_valid_gzip_backup(path: Path) -> bool:
+    """Read a gzip artifact to EOF so its trailer/CRC is verified."""
+    try:
+        with gzip.open(path, "rb") as stream:
+            while stream.read(1024 * 1024):
+                pass
+        return True
+    except (OSError, EOFError, zlib.error):
+        return False
 
 from telegram import (InlineKeyboardButton, InlineKeyboardMarkup,
                       LabeledPrice, ChatPermissions)
@@ -3992,22 +4004,68 @@ class CallbackHandlers:
                             _removed)
                 except Exception as _ce:
                     logger.debug("cleanup old backups: %s", _ce)
+                # Prefer the gzip artifact produced by backup_database(compress=True).
+                # Keep the raw file as a compatibility fallback for older backends.
+                compressed_file = backup_file.with_suffix(
+                    backup_file.suffix + ".gz")
+                upload_file = backup_file
+                if (compressed_file.is_file()
+                        and compressed_file.stat().st_size > 0):
+                    gzip_valid = await asyncio.to_thread(
+                        _is_valid_gzip_backup, compressed_file)
+                    if gzip_valid:
+                        upload_file = compressed_file
+                    else:
+                        logger.error(
+                            "BACKUP-UPLOAD-GZIP-INVALID file=%s; "
+                            "falling back to raw backup",
+                            compressed_file.name)
+                if (not upload_file.is_file()
+                        or upload_file.stat().st_size <= 0):
+                    logger.error(
+                        "BACKUP-UPLOAD-NO-VALID-ARTIFACT raw=%s compressed=%s",
+                        backup_file.name, compressed_file.name)
+                    await safe_send(
+                        context.bot, user_id,
+                        "⚠️ تم إنشاء النسخة لكن تعذر التحقق من ملف الإرسال.")
+                    return
                 text = _fmt(await _trans(
                     'backup_success_full', lang,
                     "✅ <b>تم إنشاء نسخة احتياطية</b>\n"
                     "📁 <code>{name}</code>"),
-                    name=backup_file.name)
+                    name=upload_file.name)
                 send_ok = False
+                upload_started = time.monotonic()
+                upload_size = upload_file.stat().st_size
+                logger.info(
+                    "BACKUP-UPLOAD-START file=%s size_bytes=%d compressed=%s",
+                    upload_file.name, upload_size,
+                    upload_file.suffix == ".gz")
                 try:
-                    with open(backup_file, 'rb') as f:
+                    with open(upload_file, 'rb') as f:
                         await context.bot.send_document(
                             chat_id=user_id, document=f,
-                            filename=backup_file.name)
+                            filename=upload_file.name,
+                            # Override the shared 20s write timeout for this
+                            # large upload only; leave global request pools intact.
+                            read_timeout=90.0,
+                            write_timeout=120.0,
+                            connect_timeout=30.0,
+                            pool_timeout=20.0)
                     send_ok = True
+                    logger.info(
+                        "BACKUP-UPLOAD-SUCCESS file=%s size_bytes=%d "
+                        "elapsed=%.2fs",
+                        upload_file.name, upload_size,
+                        time.monotonic() - upload_started)
                 except Exception as _se:
                     err_msg = str(_se)[:120]
                     logger.warning(
-                        f"send backup document: {err_msg}")
+                        "BACKUP-UPLOAD-FAILED file=%s size_bytes=%d "
+                        "elapsed=%.2fs error_type=%s error=%s",
+                        upload_file.name, upload_size,
+                        time.monotonic() - upload_started,
+                        type(_se).__name__, err_msg)
                     try:
                         await safe_send(context.bot, user_id,
                             _fmt(await _trans(
