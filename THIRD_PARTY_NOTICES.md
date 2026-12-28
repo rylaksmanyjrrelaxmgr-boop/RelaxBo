@@ -1,0 +1,111 @@
+# Third-Party Notices
+
+This file records the licenses identified for the direct Python dependencies declared
+in `requirements.txt`, plus selected native/system components installed by the
+production Docker image. It is an index of notices, not a replacement for the
+upstream license texts or the complete machine-readable software inventory.
+
+RelaxBo's own source code is licensed under the MIT License in [LICENSE](./LICENSE).
+That license does not replace or relicense third-party components listed below.
+
+## Direct Python dependencies
+
+Versions below match the pins in `requirements.txt`. The `regex` requirement is
+not exactly pinned; its constraint is `regex>=2024.5.15`, so the selected version
+can vary between builds.
+
+| Component | Required version | Identified license | Notes |
+|---|---:|---|---|
+| [python-telegram-bot](https://pypi.org/project/python-telegram-bot/22.8/) | 22.8 | LGPL-3.0-only | Library license; see the upstream LGPL-3.0 license and notices. |
+| [python-dotenv](https://pypi.org/project/python-dotenv/1.0.1/) | 1.0.1 | BSD-3-Clause | |
+| [nest-asyncio](https://pypi.org/project/nest-asyncio/1.6.0/) | 1.6.0 | BSD | |
+| [cachetools](https://pypi.org/project/cachetools/5.5.0/) | 5.5.0 | MIT | |
+| [psutil](https://pypi.org/project/psutil/6.1.0/) | 6.1.0 | BSD-3-Clause | |
+| [cryptography](https://pypi.org/project/cryptography/43.0.3/) | 43.0.3 | Apache-2.0 OR BSD-3-Clause | Upstream offers the alternative licenses. |
+| [asyncpg](https://pypi.org/project/asyncpg/0.32.0/) | 0.32.0 | Apache-2.0 | |
+| [asyncmy](https://pypi.org/project/asyncmy/0.3.0/) | 0.3.0 | Apache-2.0 | |
+| [aiosqlite](https://pypi.org/project/aiosqlite/0.20.0/) | 0.20.0 | MIT | |
+| [aiohttp](https://pypi.org/project/aiohttp/3.10.10/) | 3.10.10 | Apache-2.0 | |
+| [aiofiles](https://pypi.org/project/aiofiles/24.1.0/) | 24.1.0 | Apache-2.0 | |
+| [requests](https://pypi.org/project/requests/2.32.3/) | 2.32.3 | Apache-2.0 | |
+| [urllib3](https://pypi.org/project/urllib3/2.2.3/) | 2.2.3 | MIT | |
+| [chardet](https://pypi.org/project/chardet/5.2.0/) | 5.2.0 | LGPL-2.1-or-later | |
+| [charset-normalizer](https://pypi.org/project/charset-normalizer/3.4.0/) | 3.4.0 | MIT | |
+| [python-multipart](https://pypi.org/project/python-multipart/0.0.17/) | 0.0.17 | Apache-2.0 | |
+| [Pillow](https://pypi.org/project/Pillow/13.0.0/) | 13.0.0 | MIT-CMU | |
+| [qrcode](https://pypi.org/project/qrcode/8.0/) | 8.0 | BSD | See the license file included with the exact upstream release. |
+| [opencv-python-headless](https://pypi.org/project/opencv-python-headless/4.10.0.84/) | 4.10.0.84 | MIT (wrapper); Apache-2.0 (OpenCV) | The wheel bundles FFmpeg under LGPL-2.1 and may contain other third-party binaries; retain and consult the wheel's `LICENSE-3RD-PARTY.txt` for the complete component notices. |
+| [pytesseract](https://pypi.org/project/pytesseract/0.3.13/) | 0.3.13 | Apache-2.0 | Python wrapper; native Tesseract is listed separately below. |
+| [pyzbar](https://pypi.org/project/pyzbar/0.1.9/) | 0.1.9 | MIT | The native ZBar shared library is LGPL-2.1; see below. |
+| [SpeechRecognition](https://pypi.org/project/SpeechRecognition/3.10.4/) | 3.10.4 | BSD-3-Clause | The distribution also includes CMU Sphinx language/data files under BSD terms, PyAudio source/binaries under MIT, and separate FLAC executables under GPL-2.0. These component licenses do not change the SpeechRecognition library's BSD-3-Clause license; retain the bundled notices. |
+| [pydub](https://pypi.org/project/pydub/0.25.1/) | 0.25.1 | MIT | |
+| [pandas](https://pypi.org/project/pandas/2.2.3/) | 2.2.3 | BSD-3-Clause | |
+| [openpyxl](https://pypi.org/project/openpyxl/3.1.5/) | 3.1.5 | MIT | |
+| [plotly](https://pypi.org/project/plotly/5.24.1/) | 5.24.1 | MIT | |
+| [ReportLab](https://pypi.org/project/reportlab/4.2.5/) | 4.2.5 | BSD | See the upstream `license.txt` for the full terms and copyright notices. |
+| [Markdown](https://pypi.org/project/Markdown/3.7/) | 3.7 | BSD-3-Clause | |
+| [bleach](https://pypi.org/project/bleach/6.1.0/) | 6.1.0 | Apache-2.0 | |
+| [Jinja2](https://pypi.org/project/Jinja2/3.1.4/) | 3.1.4 | BSD | |
+| [deep-translator](https://pypi.org/project/deep-translator/1.11.4/) | 1.11.4 | MIT | |
+| [python-whois](https://pypi.org/project/python-whois/0.9.5/) | 0.9.5 | MIT | |
+| [regex](https://pypi.org/project/regex/) | >=2024.5.15 | Apache-2.0 AND CNRI-Python | The requirement is a lower bound, not an exact pin; verify the resolved version and its included license files for each release. |
+
+## Native and system components
+
+The production Docker build also installs native/system packages. The following
+notices are particularly relevant to functionality exposed through Python wrappers:
+
+- **OpenCV wheel third-party binaries** — in addition to its MIT packaging scripts,
+  Apache-2.0 OpenCV code, and bundled LGPL-2.1 FFmpeg, the wheel may include other
+  third-party binaries. The upstream project identifies `LICENSE-3RD-PARTY.txt`
+  as the complete list; retain and review the copy included with the exact wheel
+  rather than assuming FFmpeg is its only bundled third-party component.
+- **SpeechRecognition bundled components** — the distribution includes BSD-licensed
+  CMU Sphinx language/data files, MIT-licensed PyAudio source/binaries, and separate
+  GPL-2.0 FLAC executables. The upstream project describes the FLAC executables as
+  separate programs; their GPL terms do not relicense the SpeechRecognition
+  library or the application using it. Retain the component-specific bundled
+  copyright and license notices.
+- **FFmpeg** — the Debian FFmpeg package and the FFmpeg libraries bundled in the
+  OpenCV wheel are distinct components. The OpenCV wheel's bundled FFmpeg is
+  identified upstream as LGPL-2.1. Debian's FFmpeg source package contains
+  components with multiple upstream licenses; its package-level copyright
+  metadata is not, by itself, proof that the installed executable was built with
+  GPL-enabled options. Consult the exact image's `/usr/share/doc/ffmpeg/copyright`
+  and build configuration before making a claim about enabled GPL features.
+- **ZBar / libzbar0** — LGPL-2.1. The `pyzbar` Python wrapper is MIT; the native
+  shared library has its own LGPL terms.
+- **Tesseract OCR** — Apache-2.0. Tesseract uses Leptonica, which is BSD-2-Clause.
+  Installed language-data packages are separate artifacts and retain their
+  respective notices.
+- **PostgreSQL client** — the Debian PostgreSQL client package contains PostgreSQL
+  code and third-party components with their respective notices. Consult the
+  package's Debian copyright file; do not treat the package as having only one
+  uniform license.
+- **Debian base image and apt dependencies** — the image includes additional
+  operating-system packages, each governed by its own license. Their notices are
+  available in the corresponding package copyright files under
+  `/usr/share/doc/<package>/copyright`.
+
+## Inventory scope and verification
+
+- The Python table covers the 33 direct requirements currently declared in
+  `requirements.txt`; it is not a complete list of transitive Python packages.
+- The production-image SBOM generated by CI inventories the resolved image,
+  including transitive Python packages and Debian packages. The CI artifact is
+  named `relaxbo-container-sbom` and contains SPDX JSON and CycloneDX JSON reports.
+  Refer to the artifact from the relevant GitHub Actions run for the exact image
+  build it describes.
+- SBOM tools may report `NOASSERTION` when license metadata cannot be concluded.
+  That value does not mean that a component is unlicensed; consult the component's
+  upstream license and the installed package's copyright files.
+- Windows-only launcher/codec files may appear in a Linux image inventory because
+  they are included in cross-platform Python distributions. Their presence in an
+  inventory does not establish that the Linux service executes them.
+- Package versions and the resolved dependency graph can change between builds.
+  Re-run the image SBOM and review the corresponding upstream notices when
+  dependencies or the Docker base image change.
+
+This document is a technical inventory aid, not a legal opinion or a certification
+of license compliance. Each third-party component remains subject to its own
+license and applicable notice requirements.
