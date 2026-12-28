@@ -49,6 +49,16 @@ class TrialPlanMigrationTests(unittest.IsolatedAsyncioTestCase):
 
         # Observe the real executor's affected-row count without replacing it.
         self.db._execute_with_conn = track_migration_updates
+        self.executed_sql = []
+        execute_with_logging = self.db._execute_with_logging
+
+        async def track_sql(query, params, conn, executor, skip_explain=False):
+            self.executed_sql.append((query, params))
+            return await execute_with_logging(
+                query, params, conn, executor, skip_explain=skip_explain
+            )
+
+        self.db._execute_with_logging = track_sql
 
     async def asyncTearDown(self):
         await self.conn.close()
@@ -94,6 +104,23 @@ class TrialPlanMigrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_real_database_executor_updates_legacy_trial_row(self):
         await self._seed_trial()
+        cursor = await self.conn.execute(
+            "SELECT name, price, duration_days, name = ?, price = 0, "
+            "duration_days = 30 FROM plans",
+            ("تجربة",),
+        )
+        try:
+            before = await cursor.fetchone()
+        finally:
+            await cursor.close()
+        self.assertEqual(
+            before, ("تجربة", 0, 30, 1, 1, 1),
+            f"Legacy row does not match the guarded migration: {before!r}",
+        )
+        self.assertEqual(database.DB_TYPE, "sqlite")
+        self.assertFalse(database.USE_POSTGRES)
+        self.assertFalse(database.USE_MYSQL)
+
         changed = await self.db._execute_with_conn(
             self.conn,
             "UPDATE plans SET duration_days = ? "
@@ -102,7 +129,10 @@ class TrialPlanMigrationTests(unittest.IsolatedAsyncioTestCase):
             "تجربة",
         )
         await self.conn.commit()
-        self.assertEqual(changed, 1)
+        self.assertEqual(
+            changed, 1,
+            f"Executor did not update the matching row; SQL={self.executed_sql!r}",
+        )
         row = await self._trial_row()
         self.assertEqual(row[1], 20)
 
