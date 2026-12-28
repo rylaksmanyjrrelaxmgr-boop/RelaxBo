@@ -59,7 +59,7 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
             (doc_root / "present").mkdir()
             (doc_root / "present" / "copyright").write_text("license", encoding="utf-8")
             records = collector.audit_debian_copyright_coverage(
-                ["present\\t1.0", "missing\\t2.0"],
+                ["present\t1.0", "missing\t2.0"],
                 doc_root,
                 {"debian-copyright/present.copyright"},
             )
@@ -70,7 +70,7 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
         self.assertEqual(records[1]["copy_status"], "not_applicable")
 
         failed = collector.audit_debian_copyright_coverage(
-            ["present\\t1.0"], doc_root, set()
+            ["present\t1.0"], doc_root, set()
         )
         self.assertEqual(failed[0]["copy_status"], "copy_failed")
 
