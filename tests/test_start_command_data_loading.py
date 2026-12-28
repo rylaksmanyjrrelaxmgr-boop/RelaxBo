@@ -243,6 +243,48 @@ class UserDataCacheStartSingleFlightTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(compact["groups"], [{"chat_id": -1001}])
         self.assertEqual(calls, 1)
 
+    async def test_full_loader_write_is_atomic_with_invalidation(self):
+        cache = UserDataCache()
+        entered_write = asyncio.Event()
+        release_write = asyncio.Event()
+        original_set = cache.cache.set
+
+        async def delayed_set(key, value, ttl=None):
+            if key == "user_7006":
+                entered_write.set()
+                await release_write.wait()
+            await original_set(key, value, ttl)
+
+        cache.cache.set = delayed_set
+
+        async def get_start_data(user_id):
+            return {"language": "ar", "groups_count": 1}
+
+        async def get_user_channels(user_id):
+            return []
+
+        async def get_user_groups(user_id):
+            return []
+
+        db = SimpleNamespace(
+            get_start_data=get_start_data,
+            get_user_channels=get_user_channels,
+            get_user_groups=get_user_groups,
+        )
+        load_task = asyncio.create_task(cache.get_or_load(7006, db))
+        await asyncio.wait_for(entered_write.wait(), timeout=1)
+
+        invalidate_task = asyncio.create_task(cache.invalidate(7006))
+        # Give invalidation a scheduling turn. It must wait for the in-flight
+        # atomic cache write, then delete that entry before returning.
+        await asyncio.sleep(0)
+        release_write.set()
+
+        await load_task
+        await invalidate_task
+
+        self.assertIsNone(await cache.get(7006))
+
     async def test_invalidation_during_load_prevents_stale_cache_write(self):
         cache = UserDataCache()
         entered = asyncio.Event()
