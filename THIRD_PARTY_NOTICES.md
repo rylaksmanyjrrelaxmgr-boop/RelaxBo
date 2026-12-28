@@ -109,3 +109,41 @@ notices are particularly relevant to functionality exposed through Python wrappe
 This document is a technical inventory aid, not a legal opinion or a certification
 of license compliance. Each third-party component remains subject to its own
 license and applicable notice requirements.
+
+## Required legal review before claiming full compliance
+
+The inventory above is not a compliance approval. In particular, the following
+items require review against the exact artifacts in the deployed image and the
+way RelaxBo is delivered to users or service providers:
+
+- **LGPL components** — review the applicable notices and relinking/replacement
+  requirements for python-telegram-bot, chardet, ZBar/libzbar, and any LGPL
+  libraries bundled by OpenCV. Confirm the exact versions and preserve their
+  license texts and copyright notices.
+- **SpeechRecognition bundled FLAC executables** — verify whether the installed
+  distribution actually contains and ships these executables in the production
+  image. If they are conveyed, review the exact GPL-2.0 obligations and the
+  corresponding-source requirements. Do not assume that the BSD license of
+  SpeechRecognition covers those separate executables.
+- **OpenCV wheel** — retain and review the exact wheel's
+  `LICENSE-3RD-PARTY.txt` and all bundled component notices, not only the
+  FFmpeg entry.
+- **Debian packages** — review the exact package versions and their individual
+  `/usr/share/doc/<package>/copyright` files. A package name or package-level
+  label alone is not enough to establish the licenses of all included material.
+- **Unresolved SBOM metadata** — every `NOASSERTION`, missing license expression,
+  or missing notice must be investigated against the corresponding upstream
+  release. It must not be silently treated as permissive or unlicensed.
+- **Non-code assets and project contributions** — separately verify ownership
+  and permission for fonts, images, icons, model/data files, copied snippets,
+  and contributions before distributing them.
+
+CI creates a `relaxbo-license-evidence` artifact from the exact production
+Docker image. It contains resolved Python distribution metadata, discovered
+Python license files, Debian package versions, and available Debian copyright
+files. Review this artifact together with the matching SBOM for each release.
+
+Do not mark the project as fully license-compliant until each applicable item
+has a documented disposition and all required license texts, notices, and
+source/relinking materials are supplied where the relevant license requires
+them. This document is a technical review checklist, not legal advice.
