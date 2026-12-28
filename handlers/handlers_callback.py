@@ -3992,25 +3992,32 @@ class CallbackHandlers:
                             _removed)
                 except Exception as _ce:
                     logger.debug("cleanup old backups: %s", _ce)
+                # Prefer the gzip artifact produced by backup_database(compress=True).
+                # Keep the raw file as a compatibility fallback for older backends.
+                upload_file = backup_file.with_suffix(
+                    backup_file.suffix + ".gz")
+                if (not upload_file.is_file()
+                        or upload_file.stat().st_size <= 0):
+                    upload_file = backup_file
                 text = _fmt(await _trans(
                     'backup_success_full', lang,
-                    "✅ <b>تم إنشاء نسخة احتياطية</b>\n"
+                    "✅ <b>تم إنشاء نسخة احتياطية</b>\\n"
                     "📁 <code>{name}</code>"),
-                    name=backup_file.name)
+                    name=upload_file.name)
                 send_ok = False
                 upload_started = time.monotonic()
-                upload_size = backup_file.stat().st_size
+                upload_size = upload_file.stat().st_size
                 logger.info(
-                    "BACKUP-UPLOAD-START file=%s size_bytes=%d",
-                    backup_file.name, upload_size)
+                    "BACKUP-UPLOAD-START file=%s size_bytes=%d compressed=%s",
+                    upload_file.name, upload_size,
+                    upload_file.suffix == ".gz")
                 try:
-                    with open(backup_file, 'rb') as f:
+                    with open(upload_file, 'rb') as f:
                         await context.bot.send_document(
                             chat_id=user_id, document=f,
-                            filename=backup_file.name,
-                            # Backup files can exceed the shared Bot API
-                            # request pool's 20s write timeout. Override only
-                            # this upload; leave global request pools unchanged.
+                            filename=upload_file.name,
+                            # Override the shared 20s write timeout for this
+                            # large upload only; leave global request pools intact.
                             read_timeout=90.0,
                             write_timeout=120.0,
                             connect_timeout=30.0,
@@ -4019,14 +4026,14 @@ class CallbackHandlers:
                     logger.info(
                         "BACKUP-UPLOAD-SUCCESS file=%s size_bytes=%d "
                         "elapsed=%.2fs",
-                        backup_file.name, upload_size,
+                        upload_file.name, upload_size,
                         time.monotonic() - upload_started)
                 except Exception as _se:
                     err_msg = str(_se)[:120]
                     logger.warning(
                         "BACKUP-UPLOAD-FAILED file=%s size_bytes=%d "
                         "elapsed=%.2fs error_type=%s error=%s",
-                        backup_file.name, upload_size,
+                        upload_file.name, upload_size,
                         time.monotonic() - upload_started,
                         type(_se).__name__, err_msg)
                     try:
