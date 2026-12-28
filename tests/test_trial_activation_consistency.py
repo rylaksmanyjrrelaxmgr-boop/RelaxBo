@@ -238,6 +238,9 @@ class TrialActivationConsistencyTests(unittest.IsolatedAsyncioTestCase):
             expected_end.strftime("%Y-%m-%d %H:%M:%S"),
         )
 
+    # This regression test covers both no-shortening and no-extension: when a 30-day
+    # subscription already exists, trial activation must leave its end date unchanged
+    # and must not insert a second trial subscription.
     async def test_real_activate_trial_does_not_shorten_existing_thirty_day_subscription(self):
         now = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
         existing_end = now + timedelta(days=30)
