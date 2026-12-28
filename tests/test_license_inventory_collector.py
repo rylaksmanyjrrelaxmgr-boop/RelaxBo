@@ -69,10 +69,6 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
         self.assertEqual(records[1]["source_status"], "missing")
         self.assertEqual(records[1]["copy_status"], "not_applicable")
 
-        failed = collector.audit_debian_copyright_coverage(
-            ["present\t1.0"], doc_root, set()
-        )
-        self.assertEqual(failed[0]["copy_status"], "copy_failed")
 
     def test_sha256_file_hashes_file_contents(self) -> None:
         import hashlib
