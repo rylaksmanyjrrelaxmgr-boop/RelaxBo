@@ -3,6 +3,7 @@ import json
 import re
 import unicodedata
 import unittest
+from types import SimpleNamespace
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -12,6 +13,8 @@ import database_subscriptions
 from database_subscriptions import SubscriptionMixin
 from handlers.handlers_callback_base import _trans as callback_trial_translation
 from handlers.handlers_command import _trans as command_trial_translation
+import handlers.handlers_callback as callback_handlers_module
+import handlers.handlers_command as command_handlers_module
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,19 +26,19 @@ EXPECTED_LOCALES = {
 # Reject both the new duration and the legacy duration. Normalize Unicode
 # digits first so Arabic/Persian numerals cannot bypass the assertion.
 _NUMERIC_DURATION = re.compile(
-    r"(?:20|30)\s*(?:days?|días?|jours?|tage|giorni|dagen|dni|dias?|"
+    r"(?:20|30)[\s-]*(?:days?|días?|jours?|tage|giorni|dagen|dni|dias?|"
     r"дн(?:я|ей|и)?|gün|روز|دن|يوم(?:اً|ا|ًا)?|दिन|日|天|일)",
     re.IGNORECASE,
 )
 _WRITTEN_DURATION = re.compile(
     r"(?:twenty|zwanzig|veinte|vingt|venti|twintig|dwadzieścia|"
-    r"vinte|двадцать|yirmi)\s*(?:days?|tage|días?|jours?|giorni|"
+    r"vinte|двадцать|yirmi)[\s-]*(?:days?|tage|días?|jours?|giorni|"
     r"dagen|dni|dias?|дней|gün)",
     re.IGNORECASE,
 )
 _OTHER_WRITTEN_DURATION = (
-    "عشرين يوم", "عشرون يوما", "بیست روز", "بیس دن", "बीस दिन",
-    "二十日", "二十天", "스무 일",
+    "عشرين يوم", "عشرون يوما", "عشرون يومًا", "عشرين يوماً",
+    "بیست روز", "بیس دن", "बीस दिन", "二十日", "二十天", "스무 일",
 )
 
 
@@ -44,6 +47,7 @@ def _normalized_message(value):
     return "".join(
         str(unicodedata.digit(char)) if char.isdigit() else char
         for char in value
+        if unicodedata.category(char) != "Mn"
     )
 
 
@@ -144,6 +148,67 @@ class TrialActivationConsistencyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(callback_message, fallback)
         _assert_no_trial_duration(self, command_message)
         _assert_no_trial_duration(self, callback_message)
+
+    async def test_actual_command_handler_sends_duration_free_activation_message_for_all_locales(self):
+        fake_db = SimpleNamespace(
+            has_used_trial=AsyncMock(return_value=False),
+            activate_trial=AsyncMock(return_value=20),
+            invalidate_subscription_cache=AsyncMock(),
+        )
+        user = SimpleNamespace(id=801, username="trial_user", first_name="Trial")
+        update = SimpleNamespace(effective_user=user)
+        context = SimpleNamespace()
+
+        with (
+            patch.object(command_handlers_module, "DB", fake_db),
+            patch.object(command_handlers_module, "_get_lang", new=AsyncMock()) as get_lang,
+            patch.object(command_handlers_module, "_safe_edit_or_send", new=AsyncMock()) as send,
+            patch.object(command_handlers_module, "_spawn_notify_dev_log"),
+            patch.object(command_handlers_module, "user_cache",
+                         SimpleNamespace(invalidate=AsyncMock())),
+            patch.object(command_handlers_module.TimeUtils, "mecca_iso",
+                         return_value="2026-12-28T12:00:00+03:00"),
+        ):
+            for locale in sorted(EXPECTED_LOCALES):
+                with self.subTest(locale=locale):
+                    get_lang.return_value = locale
+                    send.reset_mock()
+                    await command_handlers_module.CommandHandlers.trial(update, context)
+                    self.assertTrue(send.await_args.args[2].strip())
+                    _assert_no_trial_duration(self, send.await_args.args[2])
+
+    async def test_actual_callback_handler_sends_duration_free_activation_message_for_all_locales(self):
+        fake_db = SimpleNamespace(
+            get_user_language=AsyncMock(return_value="ar"),
+            has_used_trial=AsyncMock(return_value=False),
+            activate_trial=AsyncMock(return_value=20),
+            invalidate_subscription_cache=AsyncMock(),
+        )
+        user = SimpleNamespace(id=802)
+        query = SimpleNamespace(from_user=user, data=callback_handlers_module.CB.TRIAL)
+        update = SimpleNamespace(callback_query=query)
+        context = SimpleNamespace(user_data={}, bot_data={}, bot=object())
+
+        with (
+            patch.object(callback_handlers_module, "DB", fake_db),
+            patch.object(callback_handlers_module.CallbackHandlers,
+                         "_handle_parameterized", new=AsyncMock(return_value=False)),
+            patch.object(callback_handlers_module, "_safe_answer", new=AsyncMock()),
+            patch.object(callback_handlers_module, "_ensure_bot_start_time"),
+            patch.object(callback_handlers_module, "safe_edit", new=AsyncMock()) as edit,
+            patch.object(callback_handlers_module, "invalidate_user_cache", new=AsyncMock()),
+            patch.object(callback_handlers_module, "_metrics_inc"),
+            patch.object(callback_handlers_module, "_metrics_top_cb"),
+            patch.object(callback_handlers_module, "_get_lang", new=AsyncMock(return_value="ar")),
+        ):
+            for locale in sorted(EXPECTED_LOCALES):
+                with self.subTest(locale=locale):
+                    fake_db.get_user_language.return_value = locale
+                    edit.reset_mock()
+                    context.user_data.clear()
+                    await callback_handlers_module.CallbackHandlers.handle(update, context)
+                    self.assertTrue(edit.await_args.args[1].strip())
+                    _assert_no_trial_duration(self, edit.await_args.args[1])
 
     async def test_real_activate_trial_returns_twenty_and_sets_twenty_day_end(self):
         now = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
