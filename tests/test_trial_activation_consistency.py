@@ -199,7 +199,6 @@ class TrialActivationConsistencyTests(unittest.IsolatedAsyncioTestCase):
             patch.object(callback_handlers_module, "invalidate_user_cache", new=AsyncMock()),
             patch.object(callback_handlers_module, "_metrics_inc"),
             patch.object(callback_handlers_module, "_metrics_top_cb"),
-            patch.object(callback_handlers_module, "_get_lang", new=AsyncMock(return_value="ar")),
         ):
             for locale in sorted(EXPECTED_LOCALES):
                 with self.subTest(locale=locale):
