@@ -2623,11 +2623,14 @@ async def _repair_missing_key_constraints_postgres(conn, logger) -> int:
                    i.indisprimary AS is_pk,
                    i.indisunique AS is_uniq,
                    i.indisvalid AS is_valid,
+                   (i.indpred IS NOT NULL) AS is_partial,
+                   (i.indexprs IS NOT NULL) AS has_expressions,
                    c.relname AS idx_name,
                    (SELECT string_agg(a.attname, ',' ORDER BY k.ord)
                       FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
                       JOIN pg_attribute a
                         ON a.attrelid = t.oid AND a.attnum = k.attnum
+                     WHERE k.ord <= i.indnkeyatts
                    ) AS cols
             FROM pg_index i
             JOIN pg_class c ON c.oid = i.indexrelid
@@ -2648,6 +2651,8 @@ async def _repair_missing_key_constraints_postgres(conn, logger) -> int:
             "is_pk": bool(r["is_pk"]),
             "is_uniq": bool(r["is_uniq"]),
             "is_valid": bool(r["is_valid"]),
+            "is_partial": bool(r["is_partial"]),
+            "has_expressions": bool(r["has_expressions"]),
             "name": r["idx_name"],
             "cols": cols,
         })
@@ -2672,6 +2677,8 @@ async def _repair_missing_key_constraints_postgres(conn, logger) -> int:
         matches = [
             entry for entry in existing.get(table, [])
             if set(entry["cols"]) == want
+            and not entry["is_partial"]
+            and not entry["has_expressions"]
             and (
                 entry["is_pk"]
                 if kind == "PRIMARY KEY"
