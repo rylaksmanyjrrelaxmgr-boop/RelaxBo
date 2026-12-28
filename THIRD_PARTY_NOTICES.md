@@ -108,6 +108,17 @@ notices are particularly relevant to functionality exposed through Python wrappe
   Re-run the image SBOM and review the corresponding upstream notices when
   dependencies or the Docker base image change.
 
+- The license-evidence artifact includes `debian-package-copyright-audit.json`,
+  which matches each installed Debian binary package (including architecture-
+  qualified package names) to its expected `/usr/share/doc/<package>/copyright`
+  file and reports missing matches explicitly. A missing file is an unresolved
+  review item, not evidence that the package is unlicensed.
+- The artifact also includes `system-binary-inventory.json`, a bounded scan of
+  selected application and OS roots. It records executable-mode files, recognized
+  binary signatures, known binary extensions, and selected tool names with paths,
+  sizes, and SHA-256 hashes. The scan is a discovery aid, not a guarantee that
+  every binary or dynamically loaded component in the image has been found.
+
 This document is a technical inventory aid, not a legal opinion or a certification
 of license compliance. Each third-party component remains subject to its own
 license and applicable notice requirements.
