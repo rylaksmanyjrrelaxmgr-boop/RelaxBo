@@ -1,5 +1,8 @@
 """Regression guards for manual backup result reporting."""
 import ast
+import gzip
+import tempfile
+import zlib
 from pathlib import Path
 import unittest
 
@@ -8,6 +11,35 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ManualBackupReportingTests(unittest.TestCase):
+    def test_gzip_backup_validator_checks_full_stream_and_crc(self):
+        source = (ROOT / "handlers" / "handlers_callback.py").read_text(
+            encoding="utf-8")
+        tree = ast.parse(source)
+        helper = next(
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_is_valid_gzip_backup")
+        isolated = ast.Module(body=[helper], type_ignores=[])
+        namespace = {"gzip": gzip, "zlib": zlib}
+        exec(compile(isolated, "handlers_callback.py", "exec"), namespace)
+        validate = namespace["_is_valid_gzip_backup"]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            valid = Path(tmp) / "valid.gz"
+            with gzip.open(valid, "wb") as stream:
+                stream.write(b"backup payload" * 100)
+            self.assertTrue(validate(valid))
+
+            truncated = Path(tmp) / "truncated.gz"
+            truncated.write_bytes(valid.read_bytes()[:-5])
+            self.assertFalse(validate(truncated))
+
+            bad_crc = Path(tmp) / "bad-crc.gz"
+            damaged = bytearray(valid.read_bytes())
+            damaged[-8] ^= 0xFF
+            bad_crc.write_bytes(damaged)
+            self.assertFalse(validate(bad_crc))
+
     def test_manual_backup_waits_for_real_backup_result(self):
         source = (ROOT / "handlers" / "handlers_command.py").read_text(
             encoding="utf-8")
