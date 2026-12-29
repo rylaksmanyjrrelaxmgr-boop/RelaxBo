@@ -121,6 +121,7 @@ def collect_python(output: Path) -> tuple[list[dict], list[str]]:
         records.append({
             "name": name, "version": version,
             "license_expression_or_text": dist.metadata.get("License"),
+            "license_expression_spdx": dist.metadata.get("License-Expression"),
             "license_classifiers": [
                 item for item in (dist.metadata.get_all("Classifier") or [])
                 if item.startswith("License ::")
