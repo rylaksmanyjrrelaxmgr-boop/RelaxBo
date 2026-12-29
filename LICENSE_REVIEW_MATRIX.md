@@ -1,0 +1,67 @@
+# License Review Matrix
+
+**Status: technical review in progress — not a legal approval.**
+
+This matrix tracks the direct requirements in `requirements.txt` and the native components installed by the production Dockerfile. License identifiers below reproduce the current identifications in `THIRD_PARTY_NOTICES.md`; they are not independent legal conclusions. A pinned requirement is not proof of the version resolved in every image. Use the matching CI evidence and SBOM for each release.
+
+## Direct Python requirements
+
+| Component | Requirement | Currently identified license | Review status / next action |
+|---|---:|---|---|
+| python-telegram-bot | 22.8 | GPL-3.0-only OR LGPL-3.0-only | **Open — decision required.** Select and consistently document the permitted option; review distribution/relinking implications. |
+| python-dotenv | 1.0.1 | BSD-3-Clause | Pending: verify exact image metadata and preserve notice. |
+| nest-asyncio | 1.6.0 | BSD | Pending: verify exact image metadata and preserve notice. |
+| cachetools | 5.5.0 | MIT | Pending: verify exact image metadata and preserve notice. |
+| psutil | 6.1.0 | BSD-3-Clause | Pending: verify exact image metadata and preserve notice. |
+| cryptography | 43.0.3 | Apache-2.0 OR BSD-3-Clause | Pending: confirm selected notice set from exact release. |
+| asyncpg | 0.32.0 | Apache-2.0 | Pending: verify exact image metadata and preserve notice. |
+| asyncmy | 0.3.0 | Apache-2.0 | Pending: verify exact image metadata and preserve notice. |
+| aiosqlite | 0.20.0 | MIT | Pending: verify exact image metadata and preserve notice. |
+| aiohttp | 3.10.10 | Apache-2.0 | Pending: verify exact image metadata and preserve notice. |
+| aiofiles | 24.1.0 | Apache-2.0 | Pending: verify exact image metadata and preserve notice. |
+| requests | 2.32.3 | Apache-2.0 | Pending: verify exact image metadata and preserve notice. |
+| urllib3 | 2.2.3 | MIT | Pending: verify exact image metadata and preserve notice. |
+| chardet | 5.2.0 | LGPL-2.1-or-later | **Open — copyleft review.** Confirm exact license text and applicable obligations. |
+| charset-normalizer | 3.4.0 | MIT | Pending: verify exact image metadata and preserve notice. |
+| python-multipart | 0.0.17 | Apache-2.0 | Pending: verify exact image metadata and preserve notice. |
+| Pillow | 13.0.0 | MIT-CMU | Pending: verify exact image metadata and preserve notice. |
+| qrcode | 8.0 | BSD | Pending: verify exact release license file and notices. |
+| opencv-python-headless | 4.10.0.84 | MIT wrapper; Apache-2.0 OpenCV | **Open — bundled components.** Review the exact wheel's `LICENSE-3RD-PARTY.txt`, bundled binaries and notices separately. |
+| pytesseract | 0.3.13 | Apache-2.0 | Pending: verify exact image metadata and preserve notice. |
+| pyzbar | 0.1.9 | MIT | **Open — native linkage.** Review the separate LGPL-2.1 ZBar library. |
+| SpeechRecognition | 3.10.4 | BSD-3-Clause | **Open — bundled files.** Determine whether FLAC executables and other bundled assets are present in the production image; review their separate licenses. |
+| pydub | 0.25.1 | MIT | Pending: verify exact image metadata and preserve notice. |
+| pandas | 2.2.3 | BSD-3-Clause | Pending: verify exact image metadata and preserve notice. |
+| openpyxl | 3.1.5 | MIT | Pending: verify exact image metadata and preserve notice. |
+| plotly | 5.24.1 | MIT | Pending: verify exact image metadata and preserve notice. |
+| reportlab | 4.2.5 | BSD | Pending: verify exact release license file and notices. |
+| markdown | 3.7 | BSD-3-Clause | Pending: verify exact image metadata and preserve notice. |
+| bleach | 6.1.0 | Apache-2.0 | Pending: verify exact image metadata and preserve notice. |
+| jinja2 | 3.1.4 | BSD | Pending: verify exact image metadata and preserve notice. |
+| deep-translator | 1.11.4 | MIT | Pending: verify exact image metadata and preserve notice. |
+| python-whois | 0.9.5 | MIT | Pending: verify exact image metadata and preserve notice. |
+| regex | >=2024.5.15 | Apache-2.0 AND CNRI-Python | **Open — floating version.** Resolve exact image version and review both bundled license terms for that build. |
+
+## Native and operating-system components
+
+| Component | Current identification / evidence target | Review status / next action |
+|---|---|---|
+| Debian FFmpeg | Debian package copyright describes GPL-enabled default build; exact package version and `ffmpeg -buildconf` are build-specific | **Open — high priority.** Match package version, build configuration and linked libraries to the exact image; determine applicable distribution obligations. |
+| OpenCV bundled FFmpeg and other third-party binaries | Wheel-level `LICENSE-3RD-PARTY.txt` | **Open — high priority.** Review all entries in the exact installed wheel, not only FFmpeg. |
+| ZBar / `libzbar0` | LGPL-2.1 native library | **Open — copyleft review.** Preserve notices and assess how the native library is linked/used and delivered. |
+| FLAC executables (if present) | GPL-2.0 separate programs | **Open — presence not assumed.** Use image inventory paths/hashes to establish presence before deciding what obligations apply. |
+| Tesseract and Leptonica | Apache-2.0 and BSD-2-Clause respectively | Pending: match installed package versions and Debian copyright files. |
+| Tesseract language data | Separate language-data packages | Pending: review each installed package's copyright metadata and upstream terms. |
+| PostgreSQL client 18 | Debian package with multiple upstream components/notices | Pending: review exact package copyright file and bundled components. |
+| Debian base image and apt packages | Per-package licenses in `/usr/share/doc/*/copyright` | **Open — broad inventory.** Resolve missing/copy-failed package notices from the exact image. |
+| Fonts, icons, images, model/data files, copied snippets | Not fully represented by Python dependency metadata | **Open — asset provenance.** Record origin, owner, license/permission and required attribution for each distributed asset. |
+
+## Release evidence and acceptance gates
+
+For every release candidate, retain the matching SBOM and license-evidence artifact and record the image/commit identity. Do not reuse evidence from a different commit or image.
+
+A row may be marked **reviewed** only when the exact resolved component/version is identified, the upstream license text and notices are checked, required notices are included, and any applicable source/relinking or other distribution requirements are addressed. Missing metadata, `NOASSERTION`, missing files, and copy failures remain unresolved; they do not establish that a component is unlicensed.
+
+The service's delivery model matters. Assess separately what is conveyed to customers, administrators, hosting providers, or other recipients versus what is only operated as a hosted service. Obtain qualified legal review for unresolved GPL/LGPL and distribution questions before making a compliance claim.
+
+**No compliance certification is made by this matrix.** This is a tracking document for technical evidence and legal review.
