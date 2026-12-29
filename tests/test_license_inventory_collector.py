@@ -112,6 +112,39 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
                 (output / copied[0]).read_text(encoding="utf-8"), "MIT license text"
             )
 
+    def test_collect_python_reports_declared_license_copy_failure(self) -> None:
+        class FakeDistribution:
+            def __init__(self, root: Path) -> None:
+                self.metadata = Message()
+                self.metadata["Name"] = "Example-Package"
+                self.metadata["Version"] = "1.2.3"
+                self.metadata["License-File"] = "LICENSE"
+                self.version = "1.2.3"
+                self.files = [Path("LICENSE")]
+                self.root = root
+
+            def locate_file(self, entry: Path) -> Path:
+                return self.root / str(entry)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "LICENSE").write_text("license text", encoding="utf-8")
+            output = root / "output"
+            distribution = FakeDistribution(root)
+            with patch.object(collector.metadata, "distributions", return_value=[distribution]):
+                with patch.object(collector.shutil, "copyfile", side_effect=OSError("read-only")):
+                    records, copied = collector.collect_python(output)
+
+        audit = records[0]["declared_license_file_audit"]
+        self.assertEqual(audit, [{
+            "path": "LICENSE",
+            "source_status": "found",
+            "copy_status": "copy_failed",
+        }])
+        self.assertEqual(records[0]["missing_declared_license_files"], [])
+        self.assertEqual(records[0]["failed_license_file_copies"], ["LICENSE"])
+        self.assertEqual(copied, [])
+
     def test_non_binary_regular_file_is_not_in_binary_inventory(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
