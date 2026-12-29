@@ -82,26 +82,29 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
             (doc_root / "pkg").mkdir(parents=True)
             (doc_root / "pkg" / "copyright").write_text("license", encoding="utf-8")
             copyright_root.mkdir(parents=True)
-            errors = []
-            try:
-                with patch.object(collector.shutil, "copyfile", side_effect=PermissionError("permission denied")):
-                    source = doc_root / "pkg" / "copyright"
-                    try:
-                        collector.shutil.copyfile(source, copyright_root / "pkg.copyright")
-                    except OSError as exc:
-                        errors.append({
-                            "path": str(source), "stage": "copyright_copy",
-                            "errno": exc.errno, "error": str(exc),
-                        })
-            finally:
-                records = collector.audit_debian_copyright_coverage(
-                    ["pkg\t1.0"], doc_root, set(),
-                    {"pkg": errors[0]} if errors else {},
+            with patch.object(collector.shutil, "copyfile", side_effect=PermissionError("permission denied")):
+                copied, errors = collector.copy_debian_copyright_files(
+                    doc_root, copyright_root, output
                 )
+            records = collector.audit_debian_copyright_coverage(
+                ["pkg\t1.0"], doc_root, set(copied), {"pkg": errors[0]}
+            )
 
+        self.assertEqual(copied, [])
         self.assertEqual(errors[0]["stage"], "copyright_copy")
+        self.assertEqual(errors[0]["error"], "permission denied")
         self.assertEqual(records[0]["copy_status"], "copy_failed")
         self.assertEqual(records[0]["copy_error"], "permission denied")
+
+    def test_debian_copy_missing_root_is_recorded(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            copied, errors = collector.copy_debian_copyright_files(
+                root / "missing-doc-root", root / "output", root
+            )
+        self.assertEqual(copied, [])
+        self.assertEqual(errors[0]["stage"], "root_check")
+        self.assertEqual(errors[0]["errno"], collector.errno.ENOENT)
 
     def test_sha256_file_hashes_file_contents(self) -> None:
         import hashlib
