@@ -185,7 +185,8 @@ def parse_debian_package_line(line: str) -> tuple[str, str]:
 
 
 def audit_debian_copyright_coverage(
-    packages: list[str], doc_root: Path, copied_files: set[str] | None = None
+    packages: list[str], doc_root: Path, copied_files: set[str] | None = None,
+    copy_errors: dict[str, dict] | None = None,
 ) -> list[dict]:
     """Report source availability separately from successful evidence copying."""
     records = []
@@ -197,6 +198,7 @@ def audit_debian_copyright_coverage(
         suffix = hashlib.sha256(doc_package.encode("utf-8")).hexdigest()[:10]
         copied_name = f"debian-copyright/{safe_component(doc_package)}-{suffix}.copyright"
         copied = copied_name in copied_files if copied_files is not None else None
+        copy_error = (copy_errors or {}).get(doc_package)
         records.append({
             "package": package, "version": version,
             "copyright_file": str(copyright_path) if source_found else None,
@@ -207,6 +209,7 @@ def audit_debian_copyright_coverage(
                 else "not_applicable" if copied_files is not None
                 else "not_checked"
             ),
+            "copy_error": copy_error.get("error") if copy_error else None,
             "status": "found" if source_found else "missing",
         })
     return records
@@ -289,21 +292,48 @@ def collect_debian(output: Path) -> tuple[list[str], list[str], list[dict]]:
     copyright_root.mkdir(parents=True, exist_ok=True)
     doc_root = Path("/usr/share/doc")
     copied: list[str] = []
-    if doc_root.exists():
-        for source in sorted(doc_root.glob("*/copyright")):
-            if not source.is_file():
-                continue
-            package_doc_name = source.parent.name
-            suffix = hashlib.sha256(package_doc_name.encode("utf-8")).hexdigest()[:10]
-            destination = copyright_root / f"{safe_component(package_doc_name)}-{suffix}.copyright"
+    debian_scan_errors: list[dict] = []
+    if not doc_root.exists():
+        debian_scan_errors.append({
+            "path": str(doc_root), "stage": "root_check",
+            "errno": errno.ENOENT, "error": "Debian copyright root does not exist",
+        })
+    else:
+        try:
+            sources = sorted(doc_root.glob("*/copyright"))
+        except OSError as exc:
+            sources = []
+            debian_scan_errors.append({
+                "path": str(doc_root), "stage": "copyright_discovery",
+                "errno": exc.errno, "error": str(exc),
+            })
+        for source in sources:
             try:
+                if not source.is_file():
+                    continue
+                package_doc_name = source.parent.name
+                suffix = hashlib.sha256(package_doc_name.encode("utf-8")).hexdigest()[:10]
+                destination = copyright_root / f"{safe_component(package_doc_name)}-{suffix}.copyright"
                 shutil.copyfile(source, destination)
-            except OSError:
-                continue
-            copied.append(destination.relative_to(output).as_posix())
+                copied.append(destination.relative_to(output).as_posix())
+            except OSError as exc:
+                debian_scan_errors.append({
+                    "path": str(source), "stage": "copyright_copy",
+                    "errno": exc.errno, "error": str(exc),
+                })
 
+    (output / "debian-scan-errors.json").write_text(
+        json.dumps({
+            "scan_error_count": len(debian_scan_errors),
+            "scan_errors": debian_scan_errors,
+        }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    copy_errors_by_package = {
+        Path(item["path"]).parent.name: item
+        for item in debian_scan_errors if item["stage"] == "copyright_copy"
+    }
     coverage = audit_debian_copyright_coverage(
-        packages, doc_root, set(copied)
+        packages, doc_root, set(copied), copy_errors_by_package
     )
     (output / "debian-package-copyright-audit.json").write_text(
         json.dumps({
@@ -365,6 +395,9 @@ def main() -> int:
     system_binary_report = json.loads(
         (output / "system-binary-inventory.json").read_text(encoding="utf-8")
     )
+    debian_scan_report = json.loads(
+        (output / "debian-scan-errors.json").read_text(encoding="utf-8")
+    )
     summary = {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "source_commit": os.environ.get("GITHUB_SHA") or os.environ.get("RELAXBO_GIT_COMMIT"),
@@ -383,7 +416,11 @@ def main() -> int:
         "debian_copyright_copy_failures": sum(item["copy_status"] == "copy_failed" for item in debian_coverage),
         "system_binary_candidate_count": len(system_binaries),
         "system_binary_scan_error_count": system_binary_report["scan_error_count"],
-        "total_scan_error_count": len(python_scan_errors) + system_binary_report["scan_error_count"],
+        "debian_scan_error_count": debian_scan_report["scan_error_count"],
+        "total_scan_error_count": (
+            len(python_scan_errors) + debian_scan_report["scan_error_count"]
+            + system_binary_report["scan_error_count"]
+        ),
         "interpretation": (
             "Evidence inventory only. Missing metadata or files require manual "
             "upstream review; binary scanning is bounded to listed roots and "
