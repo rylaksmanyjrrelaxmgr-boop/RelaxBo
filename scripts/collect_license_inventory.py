@@ -241,8 +241,8 @@ def scan_system_binaries(
                 try:
                     if not path.is_file():
                         continue
-                    stat = path.stat()
-                    executable = bool(stat.st_mode & 0o111)
+                    file_stat = path.stat()
+                    executable = bool(file_stat.st_mode & 0o111)
                     suffix_match = path.suffix.lower() in BINARY_SUFFIXES
                     signature_match = binary_signature(path)
                     name_match = filename.lower() in {"ffmpeg", "flac", "tesseract"}
@@ -252,7 +252,7 @@ def scan_system_binaries(
                     if key in candidates:
                         continue
                     candidates[key] = {
-                        "path": key, "size_bytes": stat.st_size,
+                        "path": key, "size_bytes": file_stat.st_size,
                         "executable": executable, "sha256": sha256_file(path),
                         "detection": [
                             label for matched, label in (
