@@ -52,6 +52,8 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
         self.assertIn("executable_mode", by_name["plain-executable"]["detection"])
         self.assertEqual(report["candidate_count"], 2)
         self.assertIn("does not prove", report["coverage_note"])
+        self.assertEqual(report["scan_error_count"], 0)
+        self.assertEqual(report["scan_errors"], [])
 
     def test_debian_audit_distinguishes_source_and_copy_status(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -144,6 +146,45 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
         self.assertEqual(records[0]["missing_declared_license_files"], [])
         self.assertEqual(records[0]["failed_license_file_copies"], ["LICENSE"])
         self.assertEqual(copied, [])
+
+    def test_binary_scan_records_missing_roots(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output = root / "output"
+            output.mkdir()
+            collector.scan_system_binaries(output, (root / "missing",))
+            report = json.loads((output / "system-binary-inventory.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["scan_error_count"], 1)
+        self.assertEqual(report["scan_errors"][0]["stage"], "root_check")
+        self.assertEqual(report["scan_errors"][0]["errno"], collector.errno.ENOENT)
+
+    def test_safe_component_collisions_do_not_overwrite_python_license_files(self) -> None:
+        class FakeDistribution:
+            def __init__(self, root: Path, name: str, license_text: str) -> None:
+                self.metadata = Message()
+                self.metadata["Name"] = name
+                self.metadata["Version"] = "1.0"
+                self.metadata["License-File"] = "LICENSE"
+                self.version = "1.0"
+                self.files = [Path("LICENSE")]
+                self.root = root
+                self.license_text = license_text
+
+            def locate_file(self, entry: Path) -> Path:
+                path = self.root / self.license_text
+                path.write_text(self.license_text, encoding="utf-8")
+                return path
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output = root / "output"
+            first = FakeDistribution(root, "A/B", "license-one")
+            second = FakeDistribution(root, "A_B", "license-two")
+            with patch.object(collector.metadata, "distributions", return_value=[first, second]):
+                records, copied = collector.collect_python(output)
+            contents = {Path(item).read_text(encoding="utf-8") for item in copied}
+        self.assertEqual(contents, {"license-one", "license-two"})
+        self.assertEqual(len(copied), 2)
 
     def test_non_binary_regular_file_is_not_in_binary_inventory(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
