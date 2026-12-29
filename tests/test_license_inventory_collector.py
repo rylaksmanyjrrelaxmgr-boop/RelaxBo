@@ -211,6 +211,21 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
         self.assertEqual(contents, {"license-one", "license-two"})
         self.assertEqual(len(copied), 2)
 
+    def test_binary_signature_read_errors_are_recorded_by_system_scan(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output = root / "output"
+            output.mkdir()
+            binary = root / "candidate.bin"
+            binary.write_bytes(b"candidate")
+            with patch.object(collector, "binary_signature", side_effect=OSError("read denied")):
+                collector.scan_system_binaries(output, (root,))
+            report = json.loads((output / "system-binary-inventory.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(report["scan_error_count"], 1)
+        self.assertEqual(report["scan_errors"][0]["stage"], "file_scan")
+        self.assertEqual(report["scan_errors"][0]["path"], str(binary))
+
     def test_non_binary_regular_file_is_not_in_binary_inventory(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
