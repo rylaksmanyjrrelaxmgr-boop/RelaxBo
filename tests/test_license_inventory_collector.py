@@ -106,6 +106,18 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
         self.assertEqual(errors[0]["stage"], "root_check")
         self.assertEqual(errors[0]["errno"], collector.errno.ENOENT)
 
+    def test_debian_copy_non_directory_root_is_recorded(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            not_a_directory = root / "not-a-directory"
+            not_a_directory.write_text("file", encoding="utf-8")
+            copied, errors = collector.copy_debian_copyright_files(
+                not_a_directory, root / "output", root
+            )
+        self.assertEqual(copied, [])
+        self.assertEqual(errors[0]["stage"], "root_check")
+        self.assertEqual(errors[0]["errno"], collector.errno.ENOTDIR)
+
     def test_sha256_file_hashes_file_contents(self) -> None:
         import hashlib
 
@@ -181,6 +193,42 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
         self.assertEqual(records[0]["failed_license_file_copies"], ["LICENSE"])
         self.assertEqual(copied, [])
 
+    def test_collect_python_records_license_directory_creation_failure(self) -> None:
+        class FakeDistribution:
+            def __init__(self, root: Path) -> None:
+                self.metadata = Message()
+                self.metadata["Name"] = "Example-Package"
+                self.metadata["Version"] = "1.2.3"
+                self.metadata["License-File"] = "LICENSE"
+                self.version = "1.2.3"
+                self.files = [Path("LICENSE")]
+                self.root = root
+
+            def locate_file(self, entry: Path) -> Path:
+                return self.root / str(entry)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "LICENSE").write_text("license text", encoding="utf-8")
+            output = root / "output"
+            distribution = FakeDistribution(root)
+            original_mkdir = Path.mkdir
+
+            def fail_package_directory(path: Path, *args, **kwargs):
+                if path.name.startswith("Example-Package-1.2.3-"):
+                    raise PermissionError("directory creation denied")
+                return original_mkdir(path, *args, **kwargs)
+
+            with patch.object(collector.metadata, "distributions", return_value=[distribution]):
+                with patch.object(Path, "mkdir", fail_package_directory):
+                    records, copied, scan_errors = collector.collect_python(output)
+
+        self.assertEqual(copied, [])
+        self.assertEqual(records[0]["declared_license_file_audit"][0]["copy_status"], "copy_failed")
+        self.assertEqual(records[0]["failed_license_file_copies"], ["LICENSE"])
+        self.assertEqual(scan_errors[0]["stage"], "license_copy")
+        self.assertEqual(scan_errors[0]["error"], "directory creation denied")
+
     def test_collect_python_records_unreadable_package_files(self) -> None:
         class FakeDistribution:
             def __init__(self) -> None:
@@ -216,6 +264,19 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
         self.assertEqual(report["scan_error_count"], 1)
         self.assertEqual(report["scan_errors"][0]["stage"], "root_check")
         self.assertEqual(report["scan_errors"][0]["errno"], collector.errno.ENOENT)
+
+    def test_binary_scan_records_non_directory_roots(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output = root / "output"
+            output.mkdir()
+            not_a_directory = root / "not-a-directory"
+            not_a_directory.write_text("file", encoding="utf-8")
+            collector.scan_system_binaries(output, (not_a_directory,))
+            report = json.loads((output / "system-binary-inventory.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["scan_error_count"], 1)
+        self.assertEqual(report["scan_errors"][0]["stage"], "root_check")
+        self.assertEqual(report["scan_errors"][0]["errno"], collector.errno.ENOTDIR)
 
     def test_safe_component_collisions_do_not_overwrite_python_license_files(self) -> None:
         class FakeDistribution:
