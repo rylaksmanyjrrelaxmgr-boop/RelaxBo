@@ -175,7 +175,7 @@ def audit_debian_copyright_coverage(
         copyright_path = doc_root / doc_package / "copyright"
         source_found = copyright_path.is_file()
         copied = (
-            f"debian-copyright/{safe_component(doc_package)}.copyright" in copied_files
+            f"debian-copyright/{safe_component(doc_package)}-{hashlib.sha256(doc_package.encode(\"utf-8\")).hexdigest()[:10]}.copyright" in copied_files
             if copied_files is not None else None
         )
         records.append({
