@@ -61,6 +61,7 @@ def safe_component(value: str) -> str:
 def collect_python(output: Path) -> tuple[list[dict], list[str]]:
     records: list[dict] = []
     copied: list[str] = []
+    scan_errors: list[dict] = []
     license_root = output / "python-license-files"
     license_root.mkdir(parents=True, exist_ok=True)
     distributions = sorted(
@@ -89,7 +90,15 @@ def collect_python(output: Path) -> tuple[list[dict], list[str]]:
             looks_like_license = upper_name.startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT"))
             if any(part in {"..", "."} for part in rel.parts):
                 continue
-            source = Path(dist.locate_file(entry))
+            try:
+                source = Path(dist.locate_file(entry))
+                source_stat = source.stat()
+            except OSError as exc:
+                scan_errors.append({
+                    "package": package_key, "path": rel.as_posix(),
+                    "stage": "source_stat", "errno": exc.errno, "error": str(exc),
+                })
+                continue
             if not source.is_file():
                 continue
             package_file_count += 1
@@ -107,8 +116,11 @@ def collect_python(output: Path) -> tuple[list[dict], list[str]]:
                         "executable": is_executable, "sha256": sha256_file(source),
                         "detection": "binary_signature_or_filename_or_extension",
                     })
-            except OSError:
-                pass
+            except OSError as exc:
+                scan_errors.append({
+                    "package": package_key, "path": rel.as_posix(),
+                    "stage": "binary_inspection", "errno": exc.errno, "error": str(exc),
+                })
             is_declared = rel.as_posix() in declared_normalized
             if is_declared:
                 found_declared.add(rel.as_posix())
@@ -118,8 +130,12 @@ def collect_python(output: Path) -> tuple[list[dict], list[str]]:
             destination.parent.mkdir(parents=True, exist_ok=True)
             try:
                 shutil.copyfile(source, destination)
-            except OSError:
+            except OSError as exc:
                 failed_license_copies.append(rel.as_posix())
+                scan_errors.append({
+                    "package": package_key, "path": rel.as_posix(),
+                    "stage": "license_copy", "errno": exc.errno, "error": str(exc),
+                })
                 continue
             relative = destination.relative_to(output).as_posix()
             files.append(relative)
@@ -159,7 +175,11 @@ def collect_python(output: Path) -> tuple[list[dict], list[str]]:
     (output / "python-packages.json").write_text(
         json.dumps(records, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
-    return records, copied
+    (output / "python-scan-errors.json").write_text(
+        json.dumps({"scan_error_count": len(scan_errors), "scan_errors": scan_errors},
+                   ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    return records, copied, scan_errors
 
 
 def parse_debian_package_line(line: str) -> tuple[str, str]:
@@ -342,7 +362,7 @@ def main() -> int:
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    python_records, python_files = collect_python(output)
+    python_records, python_files, python_scan_errors = collect_python(output)
     debian_packages, debian_files, debian_coverage = collect_debian(output)
     system_binaries = scan_system_binaries(output)
     system_binary_report = json.loads(
@@ -357,6 +377,7 @@ def main() -> int:
         "docker_image_id": os.environ.get("RELAXBO_IMAGE_ID"),
         "python_distribution_count": len(python_records),
         "python_license_files_copied": len(python_files),
+        "python_scan_error_count": len(python_scan_errors),
         "debian_package_count": len(debian_packages),
         "debian_copyright_files_copied": len(debian_files),
         "debian_packages_with_copyright": sum(item["source_status"] == "found" for item in debian_coverage),
@@ -365,6 +386,7 @@ def main() -> int:
         "debian_copyright_copy_failures": sum(item["copy_status"] == "copy_failed" for item in debian_coverage),
         "system_binary_candidate_count": len(system_binaries),
         "system_binary_scan_error_count": system_binary_report["scan_error_count"],
+        "total_scan_error_count": len(python_scan_errors) + system_binary_report["scan_error_count"],
         "interpretation": (
             "Evidence inventory only. Missing metadata or files require manual "
             "upstream review; binary scanning is bounded to listed roots and "
