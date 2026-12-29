@@ -279,6 +279,41 @@ def scan_system_binaries(
     return result
 
 
+def copy_debian_copyright_files(
+    doc_root: Path, copyright_root: Path, output: Path
+) -> tuple[list[str], list[dict]]:
+    """Copy Debian copyright files and preserve discovery/copy errors."""
+    copied: list[str] = []
+    scan_errors: list[dict] = []
+    if not doc_root.exists():
+        return copied, [{
+            "path": str(doc_root), "stage": "root_check",
+            "errno": errno.ENOENT, "error": "Debian copyright root does not exist",
+        }]
+    try:
+        sources = sorted(doc_root.glob("*/copyright"))
+    except OSError as exc:
+        return copied, [{
+            "path": str(doc_root), "stage": "copyright_discovery",
+            "errno": exc.errno, "error": str(exc),
+        }]
+    for source in sources:
+        try:
+            if not source.is_file():
+                continue
+            package_doc_name = source.parent.name
+            suffix = hashlib.sha256(package_doc_name.encode("utf-8")).hexdigest()[:10]
+            destination = copyright_root / f"{safe_component(package_doc_name)}-{suffix}.copyright"
+            shutil.copyfile(source, destination)
+            copied.append(destination.relative_to(output).as_posix())
+        except OSError as exc:
+            scan_errors.append({
+                "path": str(source), "stage": "copyright_copy",
+                "errno": exc.errno, "error": str(exc),
+            })
+    return copied, scan_errors
+
+
 def collect_debian(output: Path) -> tuple[list[str], list[str], list[dict]]:
     query = subprocess.run(
         ["dpkg-query", "-W", "-f=${binary:Package}\t${Version}\n"],
@@ -291,36 +326,9 @@ def collect_debian(output: Path) -> tuple[list[str], list[str], list[dict]]:
     copyright_root = output / "debian-copyright"
     copyright_root.mkdir(parents=True, exist_ok=True)
     doc_root = Path("/usr/share/doc")
-    copied: list[str] = []
-    debian_scan_errors: list[dict] = []
-    if not doc_root.exists():
-        debian_scan_errors.append({
-            "path": str(doc_root), "stage": "root_check",
-            "errno": errno.ENOENT, "error": "Debian copyright root does not exist",
-        })
-    else:
-        try:
-            sources = sorted(doc_root.glob("*/copyright"))
-        except OSError as exc:
-            sources = []
-            debian_scan_errors.append({
-                "path": str(doc_root), "stage": "copyright_discovery",
-                "errno": exc.errno, "error": str(exc),
-            })
-        for source in sources:
-            try:
-                if not source.is_file():
-                    continue
-                package_doc_name = source.parent.name
-                suffix = hashlib.sha256(package_doc_name.encode("utf-8")).hexdigest()[:10]
-                destination = copyright_root / f"{safe_component(package_doc_name)}-{suffix}.copyright"
-                shutil.copyfile(source, destination)
-                copied.append(destination.relative_to(output).as_posix())
-            except OSError as exc:
-                debian_scan_errors.append({
-                    "path": str(source), "stage": "copyright_copy",
-                    "errno": exc.errno, "error": str(exc),
-                })
+    copied, debian_scan_errors = copy_debian_copyright_files(
+        doc_root, copyright_root, output
+    )
 
     (output / "debian-scan-errors.json").write_text(
         json.dumps({
