@@ -103,7 +103,7 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
             distribution = FakeDistribution(root)
             output = root / "output"
             with patch.object(collector.metadata, "distributions", return_value=[distribution]):
-                records, copied = collector.collect_python(output)
+                records, copied, scan_errors = collector.collect_python(output)
 
             self.assertEqual(records[0]["license_file_metadata"], ["LICENSE"])
             self.assertEqual(records[0]["license_expression_spdx"], "MIT")
@@ -135,7 +135,7 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
             distribution = FakeDistribution(root)
             with patch.object(collector.metadata, "distributions", return_value=[distribution]):
                 with patch.object(collector.shutil, "copyfile", side_effect=OSError("read-only")):
-                    records, copied = collector.collect_python(output)
+                    records, copied, scan_errors = collector.collect_python(output)
 
         audit = records[0]["declared_license_file_audit"]
         self.assertEqual(audit, [{
@@ -146,6 +146,31 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
         self.assertEqual(records[0]["missing_declared_license_files"], [])
         self.assertEqual(records[0]["failed_license_file_copies"], ["LICENSE"])
         self.assertEqual(copied, [])
+
+    def test_collect_python_records_unreadable_package_files(self) -> None:
+        class FakeDistribution:
+            def __init__(self) -> None:
+                self.metadata = Message()
+                self.metadata["Name"] = "Unreadable-Package"
+                self.metadata["Version"] = "1.0"
+                self.metadata["License-File"] = "LICENSE"
+                self.version = "1.0"
+                self.files = [Path("LICENSE")]
+
+            def locate_file(self, entry: Path) -> Path:
+                return Path("/definitely-missing-relaxbo-license-file")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "output"
+            with patch.object(collector.metadata, "distributions", return_value=[FakeDistribution()]):
+                records, copied, scan_errors = collector.collect_python(output)
+            report = json.loads((output / "python-scan-errors.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(copied, [])
+        self.assertEqual(len(scan_errors), 1)
+        self.assertEqual(scan_errors[0]["stage"], "source_stat")
+        self.assertEqual(report["scan_error_count"], 1)
+        self.assertEqual(records[0]["missing_declared_license_files"], ["LICENSE"])
 
     def test_binary_scan_records_missing_roots(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
