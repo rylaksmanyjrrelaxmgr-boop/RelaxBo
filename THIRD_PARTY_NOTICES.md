@@ -48,7 +48,7 @@ can vary between builds.
 | [Jinja2](https://pypi.org/project/Jinja2/3.1.4/) | 3.1.4 | BSD | |
 | [deep-translator](https://pypi.org/project/deep-translator/1.11.4/) | 1.11.4 | MIT | |
 | [python-whois](https://pypi.org/project/python-whois/0.9.5/) | 0.9.5 | MIT | |
-| [regex](https://pypi.org/project/regex/) | >=2024.5.15 | Apache-2.0 AND CNRI-Python | The requirement is a lower bound, not an exact pin. The collected production-image evidence resolved version 2026.12.31; its bundled license file states that additions/alterations use Apache-2.0 while derived CPython material retains CNRI Python 1.6 terms. Recheck each build. |
+| [regex](https://pypi.org/project/regex/) | >=2024.5.15 | Apache-2.0 AND CNRI-Python | The requirement is a lower bound, not an exact pin. The exact version resolved by each production build must be read from that build's evidence artifact. Review the installed distribution's bundled license file for the applicable Apache-2.0 and CNRI Python 1.6 terms; do not infer the resolved version from this requirements constraint. |
 
 ## Native and system components
 
