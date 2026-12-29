@@ -158,9 +158,20 @@ jobs:
       - name: Build production Docker image
         run: docker build --pull --tag relaxbo-ci:pr .
       - name: Collect license evidence from the production image
+        env:
+          RELAXBO_GIT_COMMIT: ${{ github.sha }}
+          RELAXBO_GITHUB_RUN_ID: ${{ github.run_id }}
+          RELAXBO_GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          RELAXBO_IMAGE_REFERENCE: relaxbo-ci:pr
         run: |
           mkdir -p license-audit
+          IMAGE_ID="$(docker image inspect --format '{{.Id}}' relaxbo-ci:pr)"
           docker run --rm \
+            --env RELAXBO_GIT_COMMIT \
+            --env RELAXBO_GITHUB_RUN_ID \
+            --env RELAXBO_GITHUB_RUN_ATTEMPT \
+            --env RELAXBO_IMAGE_REFERENCE \
+            --env "RELAXBO_IMAGE_ID=$IMAGE_ID" \
             --volume "$PWD/license-audit:/audit" \
             --entrypoint python \
             relaxbo-ci:pr \
