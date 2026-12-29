@@ -345,6 +345,9 @@ def main() -> int:
     python_records, python_files = collect_python(output)
     debian_packages, debian_files, debian_coverage = collect_debian(output)
     system_binaries = scan_system_binaries(output)
+    system_binary_report = json.loads(
+        (output / "system-binary-inventory.json").read_text(encoding="utf-8")
+    )
     summary = {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "source_commit": os.environ.get("GITHUB_SHA") or os.environ.get("RELAXBO_GIT_COMMIT"),
@@ -361,7 +364,7 @@ def main() -> int:
         "debian_copyright_files_copied_for_packages": sum(item["copy_status"] == "copied" for item in debian_coverage),
         "debian_copyright_copy_failures": sum(item["copy_status"] == "copy_failed" for item in debian_coverage),
         "system_binary_candidate_count": len(system_binaries),
-        "system_binary_scan_error_count": len(scan_errors) if False else len(json.loads((output / "system-binary-inventory.json").read_text(encoding="utf-8"))["scan_errors"]),
+        "system_binary_scan_error_count": system_binary_report["scan_error_count"],
         "interpretation": (
             "Evidence inventory only. Missing metadata or files require manual "
             "upstream review; binary scanning is bounded to listed roots and "
