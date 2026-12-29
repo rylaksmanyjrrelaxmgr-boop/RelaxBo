@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import errno
+import stat
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from importlib import metadata
@@ -96,11 +97,11 @@ def collect_python(output: Path) -> tuple[list[dict], list[str], list[dict]]:
                     "stage": "source_stat", "errno": exc.errno, "error": str(exc),
                 })
                 continue
-            if not source.is_file():
+            if not stat.S_ISREG(source_stat.st_mode):
                 continue
             package_file_count += 1
             try:
-                is_executable = bool(source.stat().st_mode & 0o111)
+                is_executable = bool(source_stat.st_mode & 0o111)
                 executable_file_count += int(is_executable)
                 binary_like = (
                     binary_signature(source) or "flac" in rel.name.lower()
@@ -109,7 +110,7 @@ def collect_python(output: Path) -> tuple[list[dict], list[str], list[dict]]:
                 )
                 if binary_like:
                     binary_candidates.append({
-                        "path": rel.as_posix(), "size_bytes": source.stat().st_size,
+                        "path": rel.as_posix(), "size_bytes": source_stat.st_size,
                         "executable": is_executable, "sha256": sha256_file(source),
                         "detection": "binary_signature_or_filename_or_extension",
                     })
@@ -124,8 +125,8 @@ def collect_python(output: Path) -> tuple[list[dict], list[str], list[dict]]:
             if not (in_license_dir or looks_like_license or is_declared):
                 continue
             destination = target.joinpath(*[safe_component(part) for part in rel.parts])
-            destination.parent.mkdir(parents=True, exist_ok=True)
             try:
+                destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, destination)
             except OSError as exc:
                 failed_license_copies.append(rel.as_posix())
@@ -226,8 +227,12 @@ def scan_system_binaries(
         scan_errors.append({"path": getattr(exc, "filename", None), "stage": "walk", "errno": exc.errno, "error": str(exc)})
 
     for root in roots:
-        if not root.exists():
-            scan_errors.append({"path": str(root), "stage": "root_check", "errno": errno.ENOENT, "error": "scan root does not exist"})
+        try:
+            root_stat = root.stat()
+            if not stat.S_ISDIR(root_stat.st_mode):
+                raise NotADirectoryError(errno.ENOTDIR, "scan root is not a directory", str(root))
+        except OSError as exc:
+            scan_errors.append({"path": str(root), "stage": "root_check", "errno": exc.errno, "error": str(exc)})
             continue
         for current, dirs, filenames in os.walk(root, followlinks=False, onerror=record_walk_error):
             dirs[:] = sorted(name for name in dirs if name not in {".git", "__pycache__", "node_modules"})
@@ -285,10 +290,14 @@ def copy_debian_copyright_files(
     """Copy Debian copyright files and preserve discovery/copy errors."""
     copied: list[str] = []
     scan_errors: list[dict] = []
-    if not doc_root.exists():
+    try:
+        doc_stat = doc_root.stat()
+        if not stat.S_ISDIR(doc_stat.st_mode):
+            raise NotADirectoryError(errno.ENOTDIR, "Debian copyright root is not a directory", str(doc_root))
+    except OSError as exc:
         return copied, [{
             "path": str(doc_root), "stage": "root_check",
-            "errno": errno.ENOENT, "error": "Debian copyright root does not exist",
+            "errno": exc.errno, "error": str(exc),
         }]
     try:
         sources = sorted(doc_root.glob("*/copyright"))
