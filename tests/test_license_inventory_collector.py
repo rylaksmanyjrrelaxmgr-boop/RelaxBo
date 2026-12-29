@@ -63,7 +63,7 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
             records = collector.audit_debian_copyright_coverage(
                 ["present\t1.0", "missing\t2.0"],
                 doc_root,
-                {"debian-copyright/present.copyright"},
+                {f"debian-copyright/present-{__import__('hashlib').sha256(b'present').hexdigest()[:10]}.copyright"},
             )
 
         self.assertEqual(records[0]["source_status"], "found")
@@ -182,7 +182,7 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
             second = FakeDistribution(root, "A_B", "license-two")
             with patch.object(collector.metadata, "distributions", return_value=[first, second]):
                 records, copied = collector.collect_python(output)
-            contents = {Path(item).read_text(encoding="utf-8") for item in copied}
+            contents = {(output / item).read_text(encoding="utf-8") for item in copied}
         self.assertEqual(contents, {"license-one", "license-two"})
         self.assertEqual(len(copied), 2)
 
