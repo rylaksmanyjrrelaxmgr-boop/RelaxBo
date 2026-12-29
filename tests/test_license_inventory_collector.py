@@ -86,6 +86,7 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
                 self.metadata["Name"] = "Example-Package"
                 self.metadata["Version"] = "1.2.3"
                 self.metadata["License"] = "MIT"
+                self.metadata["License-Expression"] = "MIT"
                 self.metadata["License-File"] = "LICENSE"
                 self.version = "1.2.3"
                 self.files = [Path("LICENSE")]
@@ -103,6 +104,7 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
                 records, copied = collector.collect_python(output)
 
             self.assertEqual(records[0]["license_file_metadata"], ["LICENSE"])
+            self.assertEqual(records[0]["license_expression_spdx"], "MIT")
             self.assertEqual(records[0]["matched_declared_license_files"], ["LICENSE"])
             self.assertEqual(records[0]["missing_declared_license_files"], [])
             self.assertEqual(len(copied), 1)
