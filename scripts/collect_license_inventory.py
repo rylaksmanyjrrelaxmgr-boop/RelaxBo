@@ -37,11 +37,8 @@ def sha256_file(path: Path) -> str:
 
 def binary_signature(path: Path) -> bool:
     """Recognize common executable/object formats independent of filename suffix."""
-    try:
-        with path.open("rb") as stream:
-            header = stream.read(4)
-    except OSError:
-        return False
+    with path.open("rb") as stream:
+        header = stream.read(4)
     return (
         header.startswith(b"\x7fELF")
         or header[:2] == b"MZ"
@@ -58,7 +55,7 @@ def safe_component(value: str) -> str:
     return value[:120] or "unknown"
 
 
-def collect_python(output: Path) -> tuple[list[dict], list[str]]:
+def collect_python(output: Path) -> tuple[list[dict], list[str], list[dict]]:
     records: list[dict] = []
     copied: list[str] = []
     scan_errors: list[dict] = []
