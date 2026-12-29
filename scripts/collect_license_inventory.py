@@ -86,7 +86,12 @@ def collect_python(output: Path) -> tuple[list[dict], list[str], list[dict]]:
             upper_name = rel.name.upper()
             in_license_dir = any(part.lower() in {"licenses", "license"} for part in rel.parts[:-1])
             looks_like_license = upper_name.startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT"))
-            if any(part in {"..", "."} for part in rel.parts):
+            if rel.is_absolute() or any(part in {"..", "."} for part in rel.parts):
+                scan_errors.append({
+                    "package": package_key, "path": rel.as_posix(),
+                    "stage": "invalid_package_path",
+                    "error": "absolute paths and parent-directory traversal are not allowed",
+                })
                 continue
             try:
                 source = Path(dist.locate_file(entry))
