@@ -206,7 +206,7 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
             first = FakeDistribution(root, "A/B", "license-one")
             second = FakeDistribution(root, "A_B", "license-two")
             with patch.object(collector.metadata, "distributions", return_value=[first, second]):
-                records, copied = collector.collect_python(output)
+                records, copied, scan_errors = collector.collect_python(output)
             contents = {(output / item).read_text(encoding="utf-8") for item in copied}
         self.assertEqual(contents, {"license-one", "license-two"})
         self.assertEqual(len(copied), 2)
