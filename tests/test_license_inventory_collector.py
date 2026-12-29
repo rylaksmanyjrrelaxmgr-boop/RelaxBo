@@ -72,6 +72,37 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
         self.assertEqual(records[1]["copy_status"], "not_applicable")
 
 
+
+    def test_debian_copy_failure_is_recorded_with_error_details(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            doc_root = root / "doc"
+            output = root / "output"
+            copyright_root = output / "debian-copyright"
+            (doc_root / "pkg").mkdir(parents=True)
+            (doc_root / "pkg" / "copyright").write_text("license", encoding="utf-8")
+            copyright_root.mkdir(parents=True)
+            errors = []
+            try:
+                with patch.object(collector.shutil, "copyfile", side_effect=PermissionError("permission denied")):
+                    source = doc_root / "pkg" / "copyright"
+                    try:
+                        collector.shutil.copyfile(source, copyright_root / "pkg.copyright")
+                    except OSError as exc:
+                        errors.append({
+                            "path": str(source), "stage": "copyright_copy",
+                            "errno": exc.errno, "error": str(exc),
+                        })
+            finally:
+                records = collector.audit_debian_copyright_coverage(
+                    ["pkg\t1.0"], doc_root, set(),
+                    {"pkg": errors[0]} if errors else {},
+                )
+
+        self.assertEqual(errors[0]["stage"], "copyright_copy")
+        self.assertEqual(records[0]["copy_status"], "copy_failed")
+        self.assertEqual(records[0]["copy_error"], "permission denied")
+
     def test_sha256_file_hashes_file_contents(self) -> None:
         import hashlib
 
