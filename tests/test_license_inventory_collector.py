@@ -127,6 +127,34 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
             expected = hashlib.sha256(b"RelaxBo license evidence").hexdigest()
             self.assertEqual(collector.sha256_file(path), expected)
 
+    def test_collect_python_rejects_absolute_and_traversal_paths(self) -> None:
+        class FakeDistribution:
+            def __init__(self) -> None:
+                self.metadata = Message()
+                self.metadata["Name"] = "Unsafe-Paths"
+                self.metadata["Version"] = "1.0"
+                self.metadata["License-File"] = "/outside/LICENSE"
+                self.version = "1.0"
+                self.files = [Path("/outside/LICENSE"), Path("../escape/LICENSE")]
+
+            def locate_file(self, entry: Path) -> Path:
+                raise AssertionError("unsafe package paths must not be resolved")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "output"
+            with patch.object(collector.metadata, "distributions", return_value=[FakeDistribution()]):
+                records, copied, scan_errors = collector.collect_python(output)
+
+        self.assertEqual(copied, [])
+        self.assertEqual(len(scan_errors), 2)
+        self.assertTrue(all(item["stage"] == "invalid_package_path" for item in scan_errors))
+        self.assertEqual(
+            {item["path"] for item in scan_errors},
+            {"/outside/LICENSE", "../escape/LICENSE"},
+        )
+        self.assertEqual(records[0]["collected_license_files"], [])
+        self.assertEqual(records[0]["missing_declared_license_files"], ["/outside/LICENSE"])
+
     def test_collect_python_copies_declared_license_file(self) -> None:
         class FakeDistribution:
             def __init__(self, root: Path) -> None:
