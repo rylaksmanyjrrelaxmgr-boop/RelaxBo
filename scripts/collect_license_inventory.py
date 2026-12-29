@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import errno
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from importlib import metadata
@@ -69,7 +70,9 @@ def collect_python(output: Path) -> tuple[list[dict], list[str]]:
     for dist in distributions:
         name = dist.metadata.get("Name") or "unknown"
         version = dist.version or "unknown"
-        target = license_root / f"{safe_component(name)}-{safe_component(version)}"
+        package_key = f"{name}=={version}"
+        package_suffix = hashlib.sha256(package_key.encode("utf-8")).hexdigest()[:10]
+        target = license_root / f"{safe_component(name)}-{safe_component(version)}-{package_suffix}"
         files: list[str] = []
         binary_candidates: list[dict] = []
         declared = dist.metadata.get_all("License-File") or []
@@ -198,10 +201,16 @@ def scan_system_binaries(
 ) -> list[dict]:
     """Inventory binaries under selected roots; this is intentionally bounded."""
     candidates: dict[str, dict] = {}
+    scan_errors: list[dict] = []
+
+    def record_walk_error(exc: OSError) -> None:
+        scan_errors.append({"path": getattr(exc, "filename", None), "stage": "walk", "errno": exc.errno, "error": str(exc)})
+
     for root in roots:
         if not root.exists():
+            scan_errors.append({"path": str(root), "stage": "root_check", "errno": errno.ENOENT, "error": "scan root does not exist"})
             continue
-        for current, dirs, filenames in os.walk(root, followlinks=False):
+        for current, dirs, filenames in os.walk(root, followlinks=False, onerror=record_walk_error):
             dirs[:] = sorted(name for name in dirs if name not in {".git", "__pycache__", "node_modules"})
             for filename in filenames:
                 path = Path(current) / filename
@@ -230,13 +239,16 @@ def scan_system_binaries(
                             ) if matched
                         ],
                     }
-                except OSError:
+                except OSError as exc:
+                    scan_errors.append({"path": str(path), "stage": "file_scan", "errno": exc.errno, "error": str(exc)})
                     continue
     result = sorted(candidates.values(), key=lambda item: item["path"])
     (output / "system-binary-inventory.json").write_text(
         json.dumps({
             "scan_roots": [str(root) for root in roots],
             "candidate_count": len(result),
+            "scan_error_count": len(scan_errors),
+            "scan_errors": scan_errors,
             "coverage_note": (
                 "Candidates are executable-mode files, recognized binary signatures, "
                 "known binary extensions, or selected tool names. This bounded scan "
@@ -265,7 +277,9 @@ def collect_debian(output: Path) -> tuple[list[str], list[str], list[dict]]:
         for source in sorted(doc_root.glob("*/copyright")):
             if not source.is_file():
                 continue
-            destination = copyright_root / f"{safe_component(source.parent.name)}.copyright"
+            package_doc_name = source.parent.name
+            suffix = hashlib.sha256(package_doc_name.encode("utf-8")).hexdigest()[:10]
+            destination = copyright_root / f"{safe_component(package_doc_name)}-{suffix}.copyright"
             try:
                 shutil.copyfile(source, destination)
             except OSError:
@@ -334,6 +348,11 @@ def main() -> int:
     system_binaries = scan_system_binaries(output)
     summary = {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "source_commit": os.environ.get("GITHUB_SHA") or os.environ.get("RELAXBO_GIT_COMMIT"),
+        "github_run_id": os.environ.get("GITHUB_RUN_ID") or os.environ.get("RELAXBO_GITHUB_RUN_ID"),
+        "github_run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT") or os.environ.get("RELAXBO_GITHUB_RUN_ATTEMPT"),
+        "docker_image_reference": os.environ.get("RELAXBO_IMAGE_REFERENCE"),
+        "docker_image_id": os.environ.get("RELAXBO_IMAGE_ID"),
         "python_distribution_count": len(python_records),
         "python_license_files_copied": len(python_files),
         "debian_package_count": len(debian_packages),
@@ -343,6 +362,7 @@ def main() -> int:
         "debian_copyright_files_copied_for_packages": sum(item["copy_status"] == "copied" for item in debian_coverage),
         "debian_copyright_copy_failures": sum(item["copy_status"] == "copy_failed" for item in debian_coverage),
         "system_binary_candidate_count": len(system_binaries),
+        "system_binary_scan_error_count": len(scan_errors) if False else len(json.loads((output / "system-binary-inventory.json").read_text(encoding="utf-8"))["scan_errors"]),
         "interpretation": (
             "Evidence inventory only. Missing metadata or files require manual "
             "upstream review; binary scanning is bounded to listed roots and "
