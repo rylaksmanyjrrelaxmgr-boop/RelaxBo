@@ -75,6 +75,8 @@ def collect_python(output: Path) -> tuple[list[dict], list[str]]:
         declared = dist.metadata.get_all("License-File") or []
         declared_normalized = {PurePosixPath(item).as_posix() for item in declared}
         matched_declared: set[str] = set()
+        found_declared: set[str] = set()
+        failed_license_copies: list[str] = []
         package_file_count = 0
         executable_file_count = 0
         for entry in dist.files or ():
@@ -105,6 +107,8 @@ def collect_python(output: Path) -> tuple[list[dict], list[str]]:
             except OSError:
                 pass
             is_declared = rel.as_posix() in declared_normalized
+            if is_declared:
+                found_declared.add(rel.as_posix())
             if not (in_license_dir or looks_like_license or is_declared):
                 continue
             destination = target.joinpath(*[safe_component(part) for part in rel.parts])
@@ -112,6 +116,7 @@ def collect_python(output: Path) -> tuple[list[dict], list[str]]:
             try:
                 shutil.copyfile(source, destination)
             except OSError:
+                failed_license_copies.append(rel.as_posix())
                 continue
             relative = destination.relative_to(output).as_posix()
             files.append(relative)
@@ -128,7 +133,21 @@ def collect_python(output: Path) -> tuple[list[dict], list[str]]:
             ],
             "license_file_metadata": declared,
             "matched_declared_license_files": sorted(matched_declared),
-            "missing_declared_license_files": sorted(declared_normalized - matched_declared),
+            "declared_license_file_audit": [
+                {
+                    "path": item,
+                    "source_status": "found" if item in found_declared else "missing",
+                    "copy_status": (
+                        "copied" if item in matched_declared
+                        else "copy_failed" if item in failed_license_copies
+                        else "not_applicable" if item not in found_declared
+                        else "not_copied"
+                    ),
+                }
+                for item in sorted(declared_normalized)
+            ],
+            "missing_declared_license_files": sorted(declared_normalized - found_declared),
+            "failed_license_file_copies": sorted(failed_license_copies),
             "collected_license_files": sorted(files),
             "package_file_count": package_file_count,
             "executable_file_count": executable_file_count,
