@@ -328,6 +328,21 @@ def copy_debian_copyright_files(
     return copied, scan_errors
 
 
+def capture_ffmpeg_build_configuration(executable: str) -> dict:
+    """Capture the exact FFmpeg build flags from the image under review."""
+    try:
+        result = subprocess.run(
+            [executable, "-buildconf"], capture_output=True, text=True,
+            timeout=10, check=False,
+        )
+        return {
+            "build_configuration_output": (result.stdout + result.stderr)[:20000],
+            "build_configuration_returncode": result.returncode,
+        }
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"build_configuration_error": str(exc)}
+
+
 def collect_debian(output: Path) -> tuple[list[str], list[str], list[dict]]:
     query = subprocess.run(
         ["dpkg-query", "-W", "-f=${binary:Package}\t${Version}\n"],
@@ -388,6 +403,8 @@ def collect_debian(output: Path) -> tuple[list[str], list[str], list[dict]]:
             record["version_output"] = (version.stdout + version.stderr)[:12000]
         except (OSError, subprocess.TimeoutExpired) as exc:
             record["version_error"] = str(exc)
+        if command == "ffmpeg":
+            record.update(capture_ffmpeg_build_configuration(executable))
         if command == "ffmpeg" and shutil.which("ldd"):
             try:
                 linked = subprocess.run(
