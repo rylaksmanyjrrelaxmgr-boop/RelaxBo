@@ -2215,6 +2215,11 @@ class CallbackHandlers:
                 return True
             return False
         except BadRequest as e:
+            # Telegram may raise BadRequest while sending an invoice or while
+            # displaying the fallback error. Keep purchase callbacks retryable
+            # rather than acknowledging a possibly undelivered invoice.
+            if data.startswith(("buy_sub_", "buy_gift:")):
+                _mark_purchase_callback_failure(update, e)
             if "query is too old" not in str(e).lower():
                 logger.error(f"❌ param BadRequest: {e}", exc_info=True)
             return True
