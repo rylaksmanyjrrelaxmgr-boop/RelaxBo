@@ -88,7 +88,11 @@ def collect_python(output: Path) -> tuple[list[dict], list[str], list[dict]]:
             upper_name = rel.name.upper()
             in_license_dir = any(part.lower() in {"licenses", "license"} for part in rel.parts[:-1])
             in_dist_info_dir = any(part.lower().endswith(".dist-info") for part in rel.parts[:-1])
-            looks_like_license = upper_name.startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT"))
+            non_text_code_suffixes = {".py", ".pyc", ".pyo"}
+            looks_like_license = (
+                upper_name.startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT"))
+                and rel.suffix.lower() not in non_text_code_suffixes
+            )
             unsafe_relative_path = rel.is_absolute() or any(
                 part in {"..", "."} for part in rel.parts
             )
@@ -161,7 +165,7 @@ def collect_python(output: Path) -> tuple[list[dict], list[str], list[dict]]:
                 found_declared.update(matched_metadata_items)
             if not (
                 is_declared or looks_like_license
-                or (in_license_dir and rel.suffix.lower() not in {".pyc", ".pyo"})
+                or (in_license_dir and rel.suffix.lower() not in non_text_code_suffixes)
             ):
                 continue
             destination = target.joinpath(*[safe_component(part) for part in rel.parts])
