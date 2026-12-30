@@ -73,10 +73,13 @@ notices are particularly relevant to functionality exposed through Python wrappe
 - **FFmpeg** — the Debian FFmpeg executable and the FFmpeg libraries bundled in
   the OpenCV wheel are distinct components. For the exact CI image inspected,
   Debian FFmpeg is `5.1.9-0+deb12u1`; its captured build configuration includes
-  `--enable-gpl`, `--enable-libx264`, `--enable-libx265`, `--enable-libflac`,
-  and `--enable-pocketsphinx`. Its linked-library report includes
+  `--enable-gpl`, `--enable-libx264`, `--enable-libx265`, and
+  `--enable-pocketsphinx` (no `--enable-libflac` flag was reported). Its
+  linked-library report includes
   `libx264.so.164`, `libx265.so.199`, `libFLAC.so.12`, and
-  `libpocketsphinx.so.3`. This confirms a GPL-enabled build; the exact legal
+  `libpocketsphinx.so.3`. The `libFLAC` dependency is recorded without
+  assuming it was enabled through FFmpeg's external `libflac` option. This
+  confirms a GPL-enabled build; the exact legal
   obligations and delivery implications require review of the package notices,
   linked components, and actual distribution model. The OpenCV wheel's bundled
   FFmpeg is identified separately in its third-party notices and must not be
