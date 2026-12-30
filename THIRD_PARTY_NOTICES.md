@@ -144,6 +144,9 @@ This document is a technical inventory aid, not a legal opinion or a certificati
 of license compliance. Each third-party component remains subject to its own
 license and applicable notice requirements.
 
+
+Latest matching CI evidence (run #1176, run ID `52786962638`, PR head `75aec3fbc8b3a3ff87ed57fc41514b5efc271cb4`, workflow merge commit `bb5a2e327a4a6152882c7a6f9f8462c507057f52`, image `sha256:1a5c0064bc3549714c710ecba081246be48bbe9c25b993d32637b5e09e4696c1`): license-evidence artifact `18254299552` (SHA-256 `3e5b8d41949e161d5b4215ed1f5c6a731608f5e861bc9dbe39e8696b3ce3237b`) and SBOM artifact `18254678877` (SHA-256 `af91a65845419c8f55af76b6b7d38dedcaf67c21eee4a92432ef36cf6914c07d`). The evidence bundle confirms 62 Python distributions, 148 Python license files, 342/342 Debian copyright files, 2,312 binary candidates, and zero scan/copy errors. This is an inventory of the tested CI image, not proof of complete binary discovery or legal compliance.
+
 ## Required legal review before claiming full compliance
 
 The inventory above is not a compliance approval. In particular, the following
@@ -181,9 +184,9 @@ way RelaxBo is delivered to users or service providers:
   and permission for fonts, images, icons, model/data files, copied snippets,
   and contributions before distributing them.
 
-The SBOM generated in CI #1162 records 417 SPDX packages and 7,319 CycloneDX components. Its SPDX data contains 98 packages with `licenseDeclared=NOASSERTION` and 329 packages whose `licenseConcluded` is absent or `NOASSERTION` (10 packages have both fields unresolved). These values require upstream review; they do not mean those components are unlicensed. The SBOM reports Debian FFmpeg `5.1.9-0+deb12u1` separately from an OpenCV-associated FFmpeg `5.1.4` entry.
+The SBOM generated in CI #1176 records 417 SPDX packages and 7,319 CycloneDX components. Its SPDX data contains 98 packages with `licenseDeclared=NOASSERTION` and 329 packages whose `licenseConcluded` is absent or `NOASSERTION` (10 packages have both fields unresolved). These values require upstream review; they do not mean those components are unlicensed. The SBOM reports Debian FFmpeg `5.1.9-0+deb12u1` separately from an OpenCV-associated FFmpeg `5.1.4` entry. The ten packages with both fields unresolved include the OpenCV-associated FFmpeg `5.1.4`, `flac-win32` (a bundled cross-platform SpeechRecognition executable), Python 3.12.16, the `relaxbo-ci` image package, and six repeated `Simple Launcher` entries. Confirm each item's provenance and whether it is actually conveyed; do not infer a missing license from `NOASSERTION` alone.
 
-CI creates `relaxbo-license-evidence` and `relaxbo-container-sbom` artifacts
+CI #1176 creates `relaxbo-license-evidence` and `relaxbo-container-sbom` artifacts
 from the same exact production Docker image in one workflow run. Both artifacts
 are retained by GitHub Actions for 90 days only. For each release, archive both
 from that same run in the GitHub Release or approved durable compliance archive
