@@ -423,5 +423,71 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
         self.assertEqual(candidates, [])
 
 
+    def test_binary_scan_does_not_follow_symlinked_files_or_directories(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            scan_root = root / "scan"
+            outside = root / "outside"
+            scan_root.mkdir()
+            outside.mkdir()
+            external_file = outside / "external-tool"
+            external_file.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+            external_file.chmod(0o755)
+            external_dir_link = scan_root / "linked-dir"
+            external_dir_link.symlink_to(outside, target_is_directory=True)
+            external_file_link = scan_root / "linked-tool"
+            external_file_link.symlink_to(external_file)
+            output = root / "output"
+            output.mkdir()
+
+            candidates = collector.scan_system_binaries(output, (scan_root,))
+
+        self.assertEqual(candidates, [])
+
+    def test_debian_copy_rejects_symlinked_copyright_file(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            doc_root = root / "doc"
+            package_root = doc_root / "pkg"
+            package_root.mkdir(parents=True)
+            outside = root / "outside-copyright"
+            outside.write_text("outside license text", encoding="utf-8")
+            (package_root / "copyright").symlink_to(outside)
+            output = root / "output"
+            copyright_root = output / "debian-copyright"
+            copyright_root.mkdir(parents=True)
+
+            copied, errors = collector.copy_debian_copyright_files(
+                doc_root, copyright_root, output
+            )
+
+        self.assertEqual(copied, [])
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(errors[0]["stage"], "unsafe_copyright_path")
+        self.assertIn("symbolic links", errors[0]["error"])
+
+    def test_debian_copy_rejects_symlinked_package_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            doc_root = root / "doc"
+            doc_root.mkdir()
+            outside_package = root / "outside-package"
+            outside_package.mkdir()
+            (outside_package / "copyright").write_text("outside", encoding="utf-8")
+            (doc_root / "pkg").symlink_to(outside_package, target_is_directory=True)
+            output = root / "output"
+            copyright_root = output / "debian-copyright"
+            copyright_root.mkdir(parents=True)
+
+            copied, errors = collector.copy_debian_copyright_files(
+                doc_root, copyright_root, output
+            )
+
+        self.assertEqual(copied, [])
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(errors[0]["stage"], "unsafe_copyright_path")
+        self.assertIn("symbolic links", errors[0]["error"])
+
+
 if __name__ == "__main__":
     unittest.main()
