@@ -544,6 +544,8 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
                 self.root = root
 
             def locate_file(self, entry: Path) -> Path:
+                if not str(entry):
+                    return self.root
                 path = self.root / str(entry)
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(str(entry), encoding="utf-8")
@@ -575,6 +577,8 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
                 self.root = root
 
             def locate_file(self, entry: Path) -> Path:
+                if not str(entry):
+                    return self.root
                 path = self.root / str(entry)
                 path.write_text("fixture text", encoding="utf-8")
                 return path
