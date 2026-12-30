@@ -690,6 +690,8 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
         self.assertIn("ARG PYTHON_BASE_IMAGE=python:3.12-slim-bookworm", dockerfile)
         self.assertIn("FROM ${PYTHON_BASE_IMAGE}", dockerfile)
         self.assertIn('docker build --build-arg "PYTHON_BASE_IMAGE=$BASE_IMAGE_DIGEST"', workflow)
+        self.assertIn("grep -m 1 'python@sha256:'", workflow)
+        self.assertIn("sed -E", workflow)
         self.assertIn('RELAXBO_BASE_IMAGE_REFERENCE=$BASE_IMAGE_DIGEST', workflow)
 
 
