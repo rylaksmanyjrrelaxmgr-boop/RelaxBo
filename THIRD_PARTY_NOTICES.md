@@ -160,12 +160,20 @@ way RelaxBo is delivered to users or service providers:
   requirements for python-telegram-bot, chardet, ZBar/libzbar, and any LGPL
   libraries bundled by OpenCV. Confirm the exact versions and preserve their
   license texts and copyright notices.
-- **SpeechRecognition bundled FLAC executables** — the Linux FLAC executable
-  is confirmed in the production image and its separate `LICENSE-FLAC.txt` is
-  collected. The SBOM also contains a `flac-win32` entry with unresolved license
-  metadata. Resolve the exact provenance and distribution status of both files;
-  if conveyed, review the GPL-2.0 obligations and corresponding-source
-  requirements. Do not assume SpeechRecognition's BSD license covers them.
+- **SpeechRecognition bundled FLAC executables** — the production image contains
+  `speech_recognition/flac-linux-x86`, `flac-linux-x86_64`, `flac-mac`, and
+  `flac-win32.exe`. Their SHA-256 values in that order are
+  `14e524f8c026a8ed75cfb1a64f84f21c82674596835d968156c879c9f3f593c8`,
+  `d24ebe8bd5ccdafc64f522a62ae2fed3fb74011adfeedb3d3deaa6bb4611df84`,
+  `d8bc906291f3d102465a6fdd9cd7c9a08398b03b0f23c6fe270640567b38a3a1`, and
+  `0fcc96b4c0dc7990ab0c39dbfbc82faed366c5888f0f4a33f464ea3b79b7f085`.
+  The separate `LICENSE-FLAC.txt` is collected. The SBOM's `flac-win32` entry
+  maps to `speech_recognition/flac-win32.exe`; it is a bundled Windows binary,
+  not an unidentified standalone package. The Linux x86_64 executable is the
+  platform-relevant binary for this image; the other platform files remain
+  included cross-platform assets. Review GPL-2.0 notice/source obligations for
+  the actual conveyance model. SpeechRecognition's BSD license does not replace
+  the separate FLAC license.
 - **OpenCV wheel** — retain and review the exact wheel's
   `LICENSE-3RD-PARTY.txt` and all bundled component notices, not only the
   FFmpeg entry.
