@@ -213,7 +213,7 @@ jobs:
           set -euo pipefail
           BASE_IMAGE_REF="python:3.12-slim-bookworm"
           docker run --rm --entrypoint sh relaxbo-ci:pr -ec \
-            'printf "%s\\n%s\\n" "$PYTHON_VERSION" "$PYTHON_SHA256"' \
+            'echo "$PYTHON_VERSION"; echo "$PYTHON_SHA256"' \
             > /tmp/relaxbo-python-image-metadata.txt
           mapfile -t PYTHON_IMAGE_METADATA < /tmp/relaxbo-python-image-metadata.txt
           PYTHON_VERSION="${PYTHON_IMAGE_METADATA[0]:-}"
