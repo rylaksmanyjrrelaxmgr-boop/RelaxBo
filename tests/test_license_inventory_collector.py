@@ -650,6 +650,48 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
         self.assertEqual(errors[0]["stage"], "unsafe_copyright_path")
         self.assertIn("not in the subpath", errors[0]["error"])
 
+    def test_license_directory_ignores_python_bytecode(self) -> None:
+        class FakeDistribution:
+            def __init__(self, root: Path) -> None:
+                self.metadata = Message()
+                self.metadata["Name"] = "Bytecode-License"
+                self.metadata["Version"] = "1.0"
+                self.version = "1.0"
+                self.files = [
+                    Path("licenses/NOTICE.txt"),
+                    Path("licenses/__pycache__/notice.pyc"),
+                    Path("licenses/notice.pyo"),
+                ]
+                self.root = root
+
+            def locate_file(self, entry: Path) -> Path:
+                return self.root / str(entry)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "licenses" / "__pycache__").mkdir(parents=True)
+            (root / "licenses" / "NOTICE.txt").write_text("license notice", encoding="utf-8")
+            (root / "licenses" / "__pycache__" / "notice.pyc").write_bytes(b"bytecode")
+            (root / "licenses" / "notice.pyo").write_bytes(b"bytecode")
+            output = root / "output"
+            distribution = FakeDistribution(root)
+            with patch.object(collector.metadata, "distributions", return_value=[distribution]):
+                records, copied, errors = collector.collect_python(output)
+
+        self.assertEqual(errors, [])
+        self.assertEqual(len(copied), 1)
+        self.assertTrue(copied[0].endswith("NOTICE.txt"))
+        self.assertEqual(records[0]["collected_license_files"], copied)
+
+    def test_docker_build_pins_the_python_base_image_digest(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
+        workflow = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("ARG PYTHON_BASE_IMAGE=python:3.12-slim-bookworm", dockerfile)
+        self.assertIn("FROM ${PYTHON_BASE_IMAGE}", dockerfile)
+        self.assertIn('docker build --build-arg "PYTHON_BASE_IMAGE=$BASE_IMAGE_DIGEST"', workflow)
+        self.assertIn('RELAXBO_BASE_IMAGE_REFERENCE=$BASE_IMAGE_DIGEST', workflow)
+
 
 if __name__ == "__main__":
     unittest.main()
