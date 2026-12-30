@@ -58,8 +58,8 @@ def safe_component(value: str) -> str:
     if not sanitized:
         sanitized = "unknown"
     if sanitized != original or len(original) > 120:
-        suffix = hashlib.sha256(original.encode("utf-8")).hexdigest()[:10]
-        sanitized = f"{sanitized[:109]}-{suffix}"
+        suffix = hashlib.sha256(original.encode("utf-8")).hexdigest()[:16]
+        sanitized = f"{sanitized[:103]}-{suffix}"
     return sanitized[:120]
 
 
