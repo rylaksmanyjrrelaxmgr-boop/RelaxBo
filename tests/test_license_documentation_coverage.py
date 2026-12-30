@@ -76,21 +76,26 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
         ))
 
 
-    def test_latest_evidence_references_match_ci_1204(self) -> None:
+    def test_latest_evidence_references_match_ci_1207(self) -> None:
         expected = (
-            "CI #1204",
-            "52818843654",
-            "447ee86400ab71161b07684a36d21a8d433cc7ff",
-            "18269278203",
-            "18269706951",
+            "CI #1207",
+            "52822499786",
+            "66f6ffaa7180f1a0d1626b01120f518d74e8964b",
+            "18271087316",
+            "18271305607",
+            "sha256:df80f833f794cb47c47dc0236839b5cbfa4735f6a06554ba13e7b739b591e106",
+            "6534c0405f780864af809e6b60acd4028f839e63df0e764d9421eddcfb433541",
+            "10a380809ba3ec1912d6ee5b18680f2d7083a7c774f96259c5335f4476e41e1f",
         )
         for filename in ("LICENSE_REVIEW_MATRIX.md", "THIRD_PARTY_NOTICES.md"):
             content = (ROOT / filename).read_text(encoding="utf-8")
             for value in expected:
                 with self.subTest(filename=filename, value=value):
                     self.assertIn(value, content)
-        self.assertNotIn("Latest verified image evidence: CI #1198", (ROOT / "LICENSE_REVIEW_MATRIX.md").read_text(encoding="utf-8"))
-        self.assertNotIn("Latest matching CI evidence (run #1198", (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8"))
+        self.assertIn("Historical SBOM unresolved-license triage — CI #1204 (superseded by CI #1207)", (ROOT / "LICENSE_REVIEW_MATRIX.md").read_text(encoding="utf-8"))
+        self.assertNotIn("The latest verified image evidence is CI #1204", (ROOT / "LICENSE_REVIEW_MATRIX.md").read_text(encoding="utf-8"))
+        self.assertIn("Historical SBOM unresolved-license metadata — CI #1204 (superseded by CI #1207)", (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8"))
+        self.assertNotIn("Latest matching CI image evidence — CI #1204", (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
