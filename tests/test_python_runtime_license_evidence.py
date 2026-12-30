@@ -6,8 +6,14 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+import importlib.util
 
-from scripts.collect_python_runtime_license import collect
+MODULE_PATH = Path(__file__).resolve().parents[1] / "scripts" / "collect_python_runtime_license.py"
+SPEC = importlib.util.spec_from_file_location("collect_python_runtime_license", MODULE_PATH)
+assert SPEC and SPEC.loader
+collector = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(collector)
+collect = collector.collect
 
 
 class PythonRuntimeLicenseEvidenceTests(unittest.TestCase):
