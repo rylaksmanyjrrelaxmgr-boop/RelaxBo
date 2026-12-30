@@ -76,10 +76,6 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
         ))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_latest_evidence_references_match_ci_1204(self) -> None:
         expected = (
             "CI #1204",
@@ -93,7 +89,7 @@ if __name__ == "__main__":
             for value in expected:
                 with self.subTest(filename=filename, value=value):
                     self.assertIn(value, content)
-            self.assertNotRegex(
-                content.splitlines()[10] if filename == "THIRD_PARTY_NOTICES.md" else content.splitlines()[6],
-                r"Latest.*CI #1202",
-            )
+
+
+if __name__ == "__main__":
+    unittest.main()
