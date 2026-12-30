@@ -274,6 +274,39 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
         }])
         self.assertEqual(len(copied), 1)
 
+    def test_collect_python_matches_license_file_metadata_at_dist_info_root(self) -> None:
+        class FakeDistribution:
+            def __init__(self, root: Path) -> None:
+                self.metadata = Message()
+                self.metadata["Name"] = "Dist-Info-Root-License"
+                self.metadata["Version"] = "1.0"
+                self.metadata["License-File"] = "LICENSE.txt"
+                self.version = "1.0"
+                self.files = [Path("example-1.0.dist-info/LICENSE.txt")]
+                self.root = root
+
+            def locate_file(self, entry: Path) -> Path:
+                return self.root / str(entry)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            license_path = root / "example-1.0.dist-info" / "LICENSE.txt"
+            license_path.parent.mkdir(parents=True)
+            license_path.write_text("license text", encoding="utf-8")
+            output = root / "output"
+            distribution = FakeDistribution(root)
+            with patch.object(collector.metadata, "distributions", return_value=[distribution]):
+                records, copied, scan_errors = collector.collect_python(output)
+
+        self.assertEqual(scan_errors, [])
+        self.assertEqual(records[0]["missing_declared_license_files"], [])
+        self.assertEqual(records[0]["declared_license_file_audit"], [{
+            "path": "LICENSE.txt",
+            "source_status": "found",
+            "copy_status": "copied",
+        }])
+        self.assertEqual(len(copied), 1)
+
     def test_collect_python_copies_declared_license_file(self) -> None:
         class FakeDistribution:
             def __init__(self, root: Path) -> None:
