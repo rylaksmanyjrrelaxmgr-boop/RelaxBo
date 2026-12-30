@@ -564,6 +564,33 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
         self.assertEqual(len(records[0]["collected_license_files"]), 4)
 
 
+    def test_flac_license_notice_is_not_misclassified_as_binary(self) -> None:
+        class FakeDistribution:
+            def __init__(self, root: Path) -> None:
+                self.metadata = Message()
+                self.metadata["Name"] = "Flac-Notice-Check"
+                self.metadata["Version"] = "1.0"
+                self.version = "1.0"
+                self.files = [Path("LICENSE-FLAC.txt"), Path("flac-linux-x86")]
+                self.root = root
+
+            def locate_file(self, entry: Path) -> Path:
+                path = self.root / str(entry)
+                path.write_text("fixture text", encoding="utf-8")
+                return path
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            distribution = FakeDistribution(root)
+            with patch.object(collector.metadata, "distributions", return_value=[distribution]):
+                records, copied, scan_errors = collector.collect_python(root / "output")
+
+        self.assertEqual(scan_errors, [])
+        self.assertEqual(records[0]["binary_candidates"][0]["path"], "flac-linux-x86")
+        self.assertEqual(len(records[0]["binary_candidates"]), 1)
+        self.assertTrue(any(item.endswith("LICENSE-FLAC.txt") for item in copied))
+
+
     def test_binary_signature_read_errors_are_recorded_by_system_scan(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
