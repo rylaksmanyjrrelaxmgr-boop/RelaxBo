@@ -40,7 +40,7 @@ can vary between builds.
 | [opencv-python-headless](https://pypi.org/project/opencv-python-headless/4.10.0.84/) | 4.10.0.84 | MIT (wrapper); Apache-2.0 (OpenCV) | The wheel bundles FFmpeg under LGPL-2.1 and may contain other third-party binaries; retain and consult the wheel's `LICENSE-3RD-PARTY.txt` for the complete component notices. |
 | [pytesseract](https://pypi.org/project/pytesseract/0.3.13/) | 0.3.13 | Apache-2.0 | Python wrapper; native Tesseract is listed separately below. |
 | [pyzbar](https://pypi.org/project/pyzbar/0.1.9/) | 0.1.9 | MIT | The native ZBar shared library is LGPL-2.1; see below. |
-| [SpeechRecognition](https://pypi.org/project/SpeechRecognition/3.10.4/) | 3.10.4 | BSD-3-Clause | The distribution also includes CMU Sphinx language/data files under BSD terms, PyAudio source/binaries under MIT, and separate FLAC executables under GPL-2.0. These component licenses do not change the SpeechRecognition library's BSD-3-Clause license; retain the bundled notices. |
+| [SpeechRecognition](https://pypi.org/project/SpeechRecognition/3.10.4/) | 3.10.4 | BSD-3-Clause | The tested distribution includes CMU Sphinx language/data files with a BSD-style notice and separate FLAC executables accompanied by a GPL-2.0 license text. PyAudio is a separate optional package, not part of the SpeechRecognition distribution; it does not appear in this image's 62-distribution inventory or SBOM. These component licenses do not change the SpeechRecognition library's BSD-3-Clause license; retain the bundled notices. |
 | [pydub](https://pypi.org/project/pydub/0.25.1/) | 0.25.1 | MIT | |
 | [pandas](https://pypi.org/project/pandas/2.2.3/) | 2.2.3 | BSD-3-Clause | |
 | [openpyxl](https://pypi.org/project/openpyxl/3.1.5/) | 3.1.5 | MIT | |
