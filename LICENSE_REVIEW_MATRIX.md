@@ -8,7 +8,7 @@ This matrix tracks the direct requirements in `requirements.txt` and the native 
 
 | Component | Requirement | Currently identified license | Review status / next action |
 |---|---:|---|---|
-| python-telegram-bot | 22.8 | GPL-3.0-only OR LGPL-3.0-only | **Open — decision required.** Select and consistently document the permitted option; review distribution/relinking implications. |
+| python-telegram-bot | 22.8 | LGPL-3.0-only (selected library license) | Upstream v22.8 docs identify LGPL-3 for the library and state applications using it need not themselves be LGPL. Preserve upstream notices; reassess if modifying or redistributing the library itself. |
 | python-dotenv | 1.0.1 | BSD-3-Clause | Pending: verify exact image metadata and preserve notice. |
 | nest-asyncio | 1.6.0 | BSD | Pending: verify exact image metadata and preserve notice. |
 | cachetools | 5.5.0 | MIT | Pending: verify exact image metadata and preserve notice. |
