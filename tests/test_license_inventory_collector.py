@@ -17,6 +17,32 @@ SPEC.loader.exec_module(collector)
 
 
 class LicenseInventoryCoverageTests(unittest.TestCase):
+    def test_ffmpeg_build_configuration_is_captured(self) -> None:
+        result = type("Result", (), {
+            "stdout": "configuration: --enable-gpl --enable-libx264\\n",
+            "stderr": "",
+            "returncode": 0,
+        })()
+        with patch.object(collector.subprocess, "run", return_value=result) as run:
+            evidence = collector.capture_ffmpeg_build_configuration("/usr/bin/ffmpeg")
+
+        self.assertIn("--enable-gpl", evidence["build_configuration_output"])
+        self.assertEqual(evidence["build_configuration_returncode"], 0)
+        run.assert_called_once_with(
+            ["/usr/bin/ffmpeg", "-buildconf"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+
+    def test_ffmpeg_build_configuration_records_timeout(self) -> None:
+        with patch.object(
+            collector.subprocess, "run",
+            side_effect=collector.subprocess.TimeoutExpired(cmd="ffmpeg", timeout=10),
+        ):
+            evidence = collector.capture_ffmpeg_build_configuration("/usr/bin/ffmpeg")
+
+        self.assertIn("build_configuration_error", evidence)
+
+
     def test_debian_copyright_audit_matches_arch_qualified_packages(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             doc_root = Path(temporary)
