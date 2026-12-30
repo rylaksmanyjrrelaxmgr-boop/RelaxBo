@@ -94,12 +94,26 @@ def collect_python(output: Path) -> tuple[list[dict], list[str], list[dict]]:
                 })
                 continue
             try:
-                source = Path(dist.locate_file(entry))
+                distribution_root = Path(dist.locate_file("")).absolute()
+                source = Path(dist.locate_file(entry)).absolute()
+                try:
+                    relative_source = source.relative_to(distribution_root)
+                except ValueError as exc:
+                    raise ValueError("package file resolves outside its distribution root") from exc
+                current = distribution_root
+                for part in relative_source.parts:
+                    current = current / part
+                    if current.is_symlink():
+                        raise ValueError("symbolic links are not followed when collecting package files")
+                resolved_root = distribution_root.resolve(strict=True)
+                resolved_source = source.resolve(strict=True)
+                resolved_source.relative_to(resolved_root)
                 source_stat = source.stat()
-            except OSError as exc:
+            except (OSError, ValueError) as exc:
                 scan_errors.append({
                     "package": package_key, "path": rel.as_posix(),
-                    "stage": "source_stat", "errno": exc.errno, "error": str(exc),
+                    "stage": "unsafe_package_path" if isinstance(exc, ValueError) else "source_stat",
+                    "errno": getattr(exc, "errno", None), "error": str(exc),
                 })
                 continue
             if not stat.S_ISREG(source_stat.st_mode):
