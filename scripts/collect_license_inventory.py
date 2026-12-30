@@ -159,7 +159,10 @@ def collect_python(output: Path) -> tuple[list[dict], list[str], list[dict]]:
                 })
             if is_declared:
                 found_declared.update(matched_metadata_items)
-            if not (in_license_dir or looks_like_license or is_declared):
+            if not (
+                is_declared or looks_like_license
+                or (in_license_dir and rel.suffix.lower() not in {".pyc", ".pyo"})
+            ):
                 continue
             destination = target.joinpath(*[safe_component(part) for part in rel.parts])
             try:
