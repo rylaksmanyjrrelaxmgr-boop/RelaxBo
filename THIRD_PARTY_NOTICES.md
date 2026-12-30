@@ -8,6 +8,9 @@ upstream license texts or the complete machine-readable software inventory.
 RelaxBo's own source code is licensed under the MIT License in [LICENSE](./LICENSE).
 That license does not replace or relicense third-party components listed below.
 
+**Latest matching CI image evidence — CI #1200** (run `52812888286`, PR head `93a5c23a3deba4974a57c196481fd4a3fd5cb56c`, workflow merge/source commit `2e11494f79658b3887652674e49ff6ab3ce5c23a`): image `sha256:95f2b1bb54bdd64320a52240882dfbb0a9201c5b150cd730d2377ab3e55ef8f9`; license-evidence artifact ID `18267260764` (SHA-256 `d2d21243db6f60bc9160865392c9a72171d987336994de9af777abb625aee439`); SBOM artifact ID `18265124322` (SHA-256 `cba56346a51e56c9ef21e9193fbe2627869578f022063144e367db9e58479662`). The evidence bundle reports 62 Python distributions, 140 Python license files, CPython 3.12.16 runtime license and provenance, 342/342 Debian copyright files, 2,312 binary candidates, and zero collection errors. The matching SBOM reports 417 SPDX packages and 7,319 CycloneDX components; unresolved `NOASSERTION` metadata remains subject to manual upstream review. Both artifacts expire at `2027-03-30T18:26:47Z`. These are build-specific technical observations, not a legal compliance verdict.
+
+
 ## Direct Python dependencies
 
 Versions below match the pins in `requirements.txt`. The `regex` requirement is
@@ -97,7 +100,7 @@ notices are particularly relevant to functionality exposed through Python wrappe
   operating-system packages, each governed by its own license. Their notices are
   available in the corresponding package copyright files under
   `/usr/share/doc/<package>/copyright`.
-- **Current CI image evidence (2026-12-30, workflow run `52787993943` / CI #1178)** — the matching evidence bundle reports 62 Python distributions, 148 copied Python license files, 0 Python scan errors, 342 Debian packages with 342/342 copyright files copied, 2,312 binary candidates, and 0 total collection errors. The matching SBOM reports 417 SPDX packages and 7,319 CycloneDX components. Both artifacts were generated from image `sha256:42b3d4eb89ce095bfb7d94cdce3e5780db08fef308ad8b2b16088e8ce7813fc6`; their GitHub artifact IDs are `18256882286` (license evidence) and `18257136285` (SBOM). The workflow checkout commit is the PR merge commit `0ecb998a35d97c4bfe7d185f7aceea5544867134`, with PR head `5c6c55661b871ffbcb39c34d436c54017c06ab87`. These observations describe this exact image only and do not establish legal compliance.
+- **Historical CI image evidence (2026-12-30, workflow run `52787993943` / CI #1178)** — the matching evidence bundle reports 62 Python distributions, 148 copied Python license files, 0 Python scan errors, 342 Debian packages with 342/342 copyright files copied, 2,312 binary candidates, and 0 total collection errors. The matching SBOM reports 417 SPDX packages and 7,319 CycloneDX components. Both artifacts were generated from image `sha256:42b3d4eb89ce095bfb7d94cdce3e5780db08fef308ad8b2b16088e8ce7813fc6`; their GitHub artifact IDs are `18256882286` (license evidence) and `18257136285` (SBOM). The workflow checkout commit is the PR merge commit `0ecb998a35d97c4bfe7d185f7aceea5544867134`, with PR head `5c6c55661b871ffbcb39c34d436c54017c06ab87`. These observations describe this exact image only and do not establish legal compliance.
 
 ## Inventory scope and verification
 
