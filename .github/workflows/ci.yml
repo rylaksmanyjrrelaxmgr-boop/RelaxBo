@@ -160,7 +160,15 @@ jobs:
           RELAXBO_TEST_DATABASE_URL: postgresql://relaxbo_test:relaxbo_test_only@localhost:5432/relaxbo_test
         run: python -m unittest discover -s tests -p "test_asyncpg_protocol_abort_pool_integration.py" -v
       - name: Build production Docker image
-        run: docker build --pull --tag relaxbo-ci:pr .
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE_IMAGE_REF="python:3.12-slim-bookworm"
+          docker pull "$BASE_IMAGE_REF"
+          BASE_IMAGE_DIGEST="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$BASE_IMAGE_REF" | head -n 1)"
+          test -n "$BASE_IMAGE_DIGEST"
+          echo "RELAXBO_BASE_IMAGE_DIGEST=$BASE_IMAGE_DIGEST" >> "$GITHUB_ENV"
+          docker build --pull --tag relaxbo-ci:pr .
       - name: Install pinned Syft for container inventory
         shell: bash
         run: |
@@ -218,7 +226,7 @@ jobs:
           mapfile -t PYTHON_IMAGE_METADATA < /tmp/relaxbo-python-image-metadata.txt
           PYTHON_VERSION="${PYTHON_IMAGE_METADATA[0]:-}"
           PYTHON_SHA256="${PYTHON_IMAGE_METADATA[1]:-}"
-          BASE_IMAGE_DIGEST="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$BASE_IMAGE_REF" | head -n 1)"
+          BASE_IMAGE_DIGEST="${RELAXBO_BASE_IMAGE_DIGEST:-}"
           test -n "$PYTHON_VERSION"
           test -n "$PYTHON_SHA256"
           test -n "$BASE_IMAGE_DIGEST"
