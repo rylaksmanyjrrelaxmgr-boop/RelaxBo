@@ -78,6 +78,8 @@ def collect_python(output: Path) -> tuple[list[dict], list[str], list[dict]]:
         declared_normalized = {PurePosixPath(item).as_posix() for item in declared}
         matched_declared: set[str] = set()
         found_declared: set[str] = set()
+        copied_declared: set[str] = set()
+        failed_declared: set[str] = set()
         failed_license_copies: list[str] = []
         package_file_count = 0
         executable_file_count = 0
@@ -89,7 +91,15 @@ def collect_python(output: Path) -> tuple[list[dict], list[str], list[dict]]:
             unsafe_relative_path = rel.is_absolute() or any(
                 part in {"..", "."} for part in rel.parts
             )
-            is_declared = rel.as_posix() in declared_normalized
+            matched_metadata_items = {
+                item for item in declared_normalized
+                if rel.as_posix() == item
+                or (
+                    in_license_dir
+                    and rel.name == PurePosixPath(item).name
+                )
+            }
+            is_declared = bool(matched_metadata_items)
             if unsafe_relative_path:
                 # Distribution RECORD files may legitimately reference scripts or
                 # integration assets outside the package root. Ignore those entries
@@ -147,7 +157,7 @@ def collect_python(output: Path) -> tuple[list[dict], list[str], list[dict]]:
                     "stage": "binary_inspection", "errno": exc.errno, "error": str(exc),
                 })
             if is_declared:
-                found_declared.add(rel.as_posix())
+                found_declared.update(matched_metadata_items)
             if not (in_license_dir or looks_like_license or is_declared):
                 continue
             destination = target.joinpath(*[safe_component(part) for part in rel.parts])
@@ -156,6 +166,7 @@ def collect_python(output: Path) -> tuple[list[dict], list[str], list[dict]]:
                 shutil.copyfile(source, destination)
             except OSError as exc:
                 failed_license_copies.append(rel.as_posix())
+                failed_declared.update(matched_metadata_items)
                 scan_errors.append({
                     "package": package_key, "path": rel.as_posix(),
                     "stage": "license_copy", "errno": exc.errno, "error": str(exc),
@@ -166,6 +177,7 @@ def collect_python(output: Path) -> tuple[list[dict], list[str], list[dict]]:
             copied.append(relative)
             if is_declared:
                 matched_declared.add(rel.as_posix())
+                copied_declared.update(matched_metadata_items)
         records.append({
             "name": name, "version": version,
             "license_expression_or_text": dist.metadata.get("License"),
@@ -181,8 +193,8 @@ def collect_python(output: Path) -> tuple[list[dict], list[str], list[dict]]:
                     "path": item,
                     "source_status": "found" if item in found_declared else "missing",
                     "copy_status": (
-                        "copied" if item in matched_declared
-                        else "copy_failed" if item in failed_license_copies
+                        "copied" if item in copied_declared
+                        else "copy_failed" if item in failed_declared
                         else "not_applicable" if item not in found_declared
                         else "not_copied"
                     ),
