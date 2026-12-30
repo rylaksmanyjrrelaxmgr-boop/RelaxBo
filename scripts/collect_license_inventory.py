@@ -86,12 +86,20 @@ def collect_python(output: Path) -> tuple[list[dict], list[str], list[dict]]:
             upper_name = rel.name.upper()
             in_license_dir = any(part.lower() in {"licenses", "license"} for part in rel.parts[:-1])
             looks_like_license = upper_name.startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT"))
-            if rel.is_absolute() or any(part in {"..", "."} for part in rel.parts):
-                scan_errors.append({
-                    "package": package_key, "path": rel.as_posix(),
-                    "stage": "invalid_package_path",
-                    "error": "absolute paths and parent-directory traversal are not allowed",
-                })
+            unsafe_relative_path = rel.is_absolute() or any(
+                part in {"..", "."} for part in rel.parts
+            )
+            is_declared = rel.as_posix() in declared_normalized
+            if unsafe_relative_path:
+                # Distribution RECORD files may legitimately reference scripts or
+                # integration assets outside the package root. Ignore those entries
+                # unless they are license candidates; never resolve them.
+                if is_declared or in_license_dir or looks_like_license:
+                    scan_errors.append({
+                        "package": package_key, "path": rel.as_posix(),
+                        "stage": "invalid_package_path",
+                        "error": "absolute paths and parent-directory traversal are not allowed",
+                    })
                 continue
             try:
                 distribution_root = Path(dist.locate_file("")).absolute()
@@ -138,7 +146,6 @@ def collect_python(output: Path) -> tuple[list[dict], list[str], list[dict]]:
                     "package": package_key, "path": rel.as_posix(),
                     "stage": "binary_inspection", "errno": exc.errno, "error": str(exc),
                 })
-            is_declared = rel.as_posix() in declared_normalized
             if is_declared:
                 found_declared.add(rel.as_posix())
             if not (in_license_dir or looks_like_license or is_declared):
@@ -337,8 +344,9 @@ def copy_debian_copyright_files(
             current = root_absolute
             for part in relative_source.parts:
                 current = current / part
-                if current.is_symlink():
-                    raise ValueError("symbolic links are not followed when collecting Debian copyright files")
+            # Debian commonly uses internal symlinks to share copyright files
+            # between binary packages. Accept them only when the final target
+            # remains inside /usr/share/doc; external targets remain forbidden.
             resolved_source = source.resolve(strict=True)
             resolved_source.relative_to(root_resolved)
             if not resolved_source.is_file():
