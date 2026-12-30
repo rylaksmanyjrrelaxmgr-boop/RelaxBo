@@ -382,6 +382,22 @@ def copy_debian_copyright_files(
     return copied, scan_errors
 
 
+def capture_executable_version(executable: str, command: str) -> dict:
+    """Capture version output using the command-specific version flag."""
+    version_flag = "-version" if command == "ffmpeg" else "--version"
+    try:
+        result = subprocess.run(
+            [executable, version_flag], capture_output=True, text=True,
+            timeout=10, check=False,
+        )
+        return {
+            "version_output": (result.stdout + result.stderr)[:12000],
+            "version_returncode": result.returncode,
+        }
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"version_error": str(exc)}
+
+
 def capture_ffmpeg_build_configuration(executable: str) -> dict:
     """Capture the exact FFmpeg build flags from the image under review."""
     try:
@@ -450,14 +466,7 @@ def collect_debian(output: Path) -> tuple[list[str], list[str], list[dict]]:
             record["sha256"] = sha256_file(binary)
         except OSError as exc:
             record["hash_error"] = str(exc)
-        try:
-            version = subprocess.run(
-                [executable, "--version"], capture_output=True, text=True,
-                timeout=10, check=False,
-            )
-            record["version_output"] = (version.stdout + version.stderr)[:12000]
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            record["version_error"] = str(exc)
+        record.update(capture_executable_version(executable, command))
         if command == "ffmpeg":
             record.update(capture_ffmpeg_build_configuration(executable))
         if command == "ffmpeg" and shutil.which("ldd"):
