@@ -4,16 +4,18 @@
 
 This matrix tracks the direct requirements in `requirements.txt` and the native components installed by the production Dockerfile. License identifiers below reproduce the current identifications in `THIRD_PARTY_NOTICES.md`; they are not independent legal conclusions. A pinned requirement is not proof of the version resolved in every image. Use the matching CI evidence and SBOM for each release.
 
+CI #1167 evidence resolves all 33 direct requirements from `requirements.txt` inside the exact production image. All 33 matching distributions were found and at least one associated license file was collected for each (148 Python license files across 62 distributions total). The resolved `regex` version is `2026.12.32` (the requirement remains a floating lower bound). This confirms image presence and evidence collection, not that each notice has been legally reviewed or that all transitive/native subcomponents are covered.
+
 ## Direct Python requirements
 
 | Component | Requirement | Currently identified license | Review status / next action |
 |---|---:|---|---|
 | python-telegram-bot | 22.8 | LGPL-3.0-only (selected library license) | Upstream v22.8 docs identify LGPL-3 for the library and state applications using it need not themselves be LGPL. Preserve upstream notices; reassess if modifying or redistributing the library itself. |
-| python-dotenv | 1.0.1 | BSD-3-Clause | Pending: verify exact image metadata and preserve notice. |
+| python-dotenv | 1.0.1 | BSD-3-Clause | Image distribution and license file captured in CI #1167; verify the complete notice text and required attribution. |
 | nest-asyncio | 1.6.0 | BSD | Pending: verify exact image metadata and preserve notice. |
 | cachetools | 5.5.0 | MIT | Pending: verify exact image metadata and preserve notice. |
 | psutil | 6.1.0 | BSD-3-Clause | Pending: verify exact image metadata and preserve notice. |
-| cryptography | 43.0.3 | Apache-2.0 OR BSD-3-Clause | Pending: confirm selected notice set from exact release. |
+| cryptography | 43.0.3 | Apache-2.0 OR BSD-3-Clause | CI #1167 captured `LICENSE`, `LICENSE.APACHE`, and `LICENSE.BSD`; verify the applicable selected license and preserve the corresponding notice. |
 | asyncpg | 0.32.0 | Apache-2.0 | Pending: verify exact image metadata and preserve notice. |
 | asyncmy | 0.3.0 | Apache-2.0 | Pending: verify exact image metadata and preserve notice. |
 | aiosqlite | 0.20.0 | MIT | Pending: verify exact image metadata and preserve notice. |
@@ -25,7 +27,7 @@ This matrix tracks the direct requirements in `requirements.txt` and the native 
 | charset-normalizer | 3.4.0 | MIT | Pending: verify exact image metadata and preserve notice. |
 | python-multipart | 0.0.17 | Apache-2.0 | Pending: verify exact image metadata and preserve notice. |
 | Pillow | 13.0.0 | MIT-CMU | Pending: verify exact image metadata and preserve notice. |
-| qrcode | 8.0 | BSD | Pending: verify exact release license file and notices. |
+| qrcode | 8.0 | BSD | Image distribution and license file captured in CI #1167; verify the complete notice text and required attribution. |
 | opencv-python-headless | 4.10.0.84 | MIT wrapper; Apache-2.0 OpenCV | **Open — bundled components.** Review the exact wheel's `LICENSE-3RD-PARTY.txt`, bundled binaries and notices separately. |
 | pytesseract | 0.3.13 | Apache-2.0 | Pending: verify exact image metadata and preserve notice. |
 | pyzbar | 0.1.9 | MIT | **Open — native linkage.** Review the separate LGPL-2.1 ZBar library. |
@@ -40,7 +42,7 @@ This matrix tracks the direct requirements in `requirements.txt` and the native 
 | jinja2 | 3.1.4 | BSD | Pending: verify exact image metadata and preserve notice. |
 | deep-translator | 1.11.4 | MIT | Pending: verify exact image metadata and preserve notice. |
 | python-whois | 0.9.5 | MIT | Pending: verify exact image metadata and preserve notice. |
-| regex | >=2024.5.15 | Apache-2.0 AND CNRI-Python | **Open — floating version.** Resolve exact image version and review both bundled license terms for that build. |
+| regex | >=2024.5.15 (image resolved: 2026.12.32) | Apache-2.0 AND CNRI-Python | **Open — floating requirement.** Exact image version and `LICENSE.txt` captured; review both license terms for this build and consider pinning for reproducible future reviews. |
 
 ## Native and operating-system components
 
