@@ -76,7 +76,7 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
         ))
 
 
-    def test_latest_evidence_references_match_ci_1210(self) -> None:
+    def test_review_evidence_snapshot_metadata_is_consistent(self) -> None:
         expected = (
             "CI #1210",
             "52828061453",
@@ -107,8 +107,8 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
             "Historical SBOM unresolved-license metadata — CI #1204 (superseded by CI #1210)",
             notices,
         )
-        self.assertNotIn("The latest verified image evidence is CI #1208", matrix)
-        self.assertNotIn("Latest matching CI image evidence — CI #1208", notices)
+        self.assertNotIn("The evidence snapshot selected for this review is CI #1208", matrix)
+        self.assertNotIn("Reviewed matching CI image evidence snapshot — CI #1208", notices)
         self.assertNotIn("CI #1208 is current for the PR head", matrix)
         self.assertNotIn("Superseded by CI #1208.", notices)
 
