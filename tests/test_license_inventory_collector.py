@@ -521,17 +521,16 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
             )
             suffix = hashlib.sha256(b"pkg").hexdigest()[:10]
             destination = copyright_root / f"pkg-{suffix}.copyright"
-
-        self.assertEqual(errors, [])
-        self.assertEqual(
-            set(copied),
-            {
+            expected_copies = {
                 destination.relative_to(output).as_posix(),
                 (copyright_root / f"shared-{hashlib.sha256(b'shared').hexdigest()[:10]}.copyright")
                 .relative_to(output).as_posix(),
-            },
-        )
-        self.assertEqual(destination.read_text(encoding="utf-8"), "shared Debian license text")
+            }
+            copied_contents = destination.read_text(encoding="utf-8")
+
+        self.assertEqual(errors, [])
+        self.assertEqual(set(copied), expected_copies)
+        self.assertEqual(copied_contents, "shared Debian license text")
 
     def test_debian_copy_rejects_symlinked_copyright_file(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -575,7 +574,7 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
         self.assertEqual(copied, [])
         self.assertEqual(len(errors), 1)
         self.assertEqual(errors[0]["stage"], "unsafe_copyright_path")
-        self.assertIn("symbolic links", errors[0]["error"])
+        self.assertIn("not in the subpath", errors[0]["error"])
 
 
 if __name__ == "__main__":
