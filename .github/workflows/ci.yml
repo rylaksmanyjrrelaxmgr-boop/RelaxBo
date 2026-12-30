@@ -165,7 +165,7 @@ jobs:
           set -euo pipefail
           BASE_IMAGE_REF="python:3.12-slim-bookworm"
           docker pull "$BASE_IMAGE_REF"
-          BASE_IMAGE_DIGEST="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$BASE_IMAGE_REF" | grep -m 1 '^python@sha256:')"
+          BASE_IMAGE_DIGEST="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$BASE_IMAGE_REF" | grep -m 1 'python@sha256:' | sed -E 's#^.*(python@sha256:[0-9a-f]{64}).*$#\1#')"
           test -n "$BASE_IMAGE_DIGEST"
           echo "RELAXBO_BASE_IMAGE_DIGEST=$BASE_IMAGE_DIGEST" >> "$GITHUB_ENV"
           echo "RELAXBO_BASE_IMAGE_REFERENCE=$BASE_IMAGE_DIGEST" >> "$GITHUB_ENV"
