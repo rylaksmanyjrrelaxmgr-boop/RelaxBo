@@ -43,6 +43,10 @@ class PythonRuntimeLicenseEvidenceTests(unittest.TestCase):
             self.assertEqual((output / "LICENSE").read_bytes(),
                              b"Python Software Foundation License - test fixture\n")
             self.assertEqual(manifest["source_archive_sha256"], checksum)
+            self.assertEqual(
+                manifest["source_archive_url"],
+                "https://www.python.org/ftp/python/3.12.16/Python-3.12.16.tar.xz",
+            )
             self.assertEqual(manifest["base_image_digest"], "python@sha256:" + "a" * 64)
             self.assertTrue((output / "manifest.json").is_file())
 
