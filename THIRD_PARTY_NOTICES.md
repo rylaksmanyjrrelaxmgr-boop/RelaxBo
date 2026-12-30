@@ -189,13 +189,6 @@ way RelaxBo is delivered to users or service providers:
 The SBOM generated in CI #1178 records 417 SPDX packages and 7,319 CycloneDX components. Its SPDX data contains 98 packages with `licenseDeclared=NOASSERTION` and 329 packages whose `licenseConcluded` is absent or `NOASSERTION` (10 packages have both fields unresolved). These metadata values require investigation; they do not mean the components are unlicensed. The SBOM reports Debian FFmpeg `5.1.9-0+deb12u1` separately from OpenCV-associated FFmpeg `5.1.4`.
 
 CI #1178 creates `relaxbo-license-evidence` and `relaxbo-container-sbom` artifacts from the same exact production Docker image in one workflow run. Both artifacts are retained by GitHub Actions for 90 days only. For each release, archive both from that same run in the GitHub Release or approved durable compliance archive before expiry, preserving the commit SHA, workflow run ID, and image ID. The license-evidence bundle contains resolved Python distribution metadata, discovered Python license files, Debian package versions, and available Debian copyright files.
-from the same exact production Docker image in one workflow run. Both artifacts
-are retained by GitHub Actions for 90 days only. For each release, archive both
-from that same run in the GitHub Release or approved durable compliance archive
-before expiry, preserving the commit SHA, workflow run ID, and image ID. The
-license-evidence bundle contains resolved Python distribution metadata,
-discovered Python license files, Debian package versions, and available Debian
-copyright files.
 
 Do not mark the project as fully license-compliant until each applicable item
 has a documented disposition and all required license texts, notices, and
