@@ -16,7 +16,7 @@ can vary between builds.
 
 | Component | Required version | Identified license | Notes |
 |---|---:|---|---|
-| [python-telegram-bot](https://pypi.org/project/python-telegram-bot/22.8/) | 22.8 | GPL-3.0-only OR LGPL-3.0-only | The exact installed distribution includes `LICENSE`, `LICENSE.lesser`, and `LICENSE.dual`; upstream explicitly permits choosing either GPLv3 or LGPLv3. Record and consistently apply the selected option in redistribution notices. |
+| [python-telegram-bot](https://pypi.org/project/python-telegram-bot/22.8/) | 22.8 | LGPL-3.0-only (selected library license) | Upstream v22.8 documentation identifies LGPL-3 for the library and states that applications using it need not themselves be LGPL. The distribution also includes a dual-license notice offering GPLv3 or LGPLv3; this project records LGPL-3.0-only for use of the unmodified library. Preserve the upstream license texts; reassess if modifying or redistributing the library itself. |
 | [python-dotenv](https://pypi.org/project/python-dotenv/1.0.1/) | 1.0.1 | BSD-3-Clause | |
 | [nest-asyncio](https://pypi.org/project/nest-asyncio/1.6.0/) | 1.6.0 | BSD | |
 | [cachetools](https://pypi.org/project/cachetools/5.5.0/) | 5.5.0 | MIT | |
@@ -110,7 +110,7 @@ notices are particularly relevant to functionality exposed through Python wrappe
   Re-run the image SBOM and review the corresponding upstream notices when
   dependencies or the Docker base image change.
 
-- The license-evidence artifact includes `debian-package-copyright-audit.json`,
+- The license-evidence artifact includes `system-executables.json` with the exact FFmpeg `-buildconf` output, version output, executable hash, and linked-library report when available. This is the evidence used to distinguish the Debian FFmpeg build from the separately bundled OpenCV FFmpeg.\n\n- The license-evidence artifact includes `debian-package-copyright-audit.json`,
   which matches each installed Debian binary package (including architecture-
   qualified package names) to its expected `/usr/share/doc/<package>/copyright`
   file. It reports source availability and successful copying into the artifact
