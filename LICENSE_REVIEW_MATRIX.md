@@ -46,14 +46,14 @@ This matrix tracks the direct requirements in `requirements.txt` and the native 
 
 | Component | Current identification / evidence target | Review status / next action |
 |---|---|---|
-| Debian FFmpeg | Debian package copyright describes GPL-enabled default build; exact package version and `ffmpeg -buildconf` are build-specific | **Open — high priority.** Match package version, build configuration and linked libraries to the exact image; determine applicable distribution obligations. |
-| OpenCV bundled FFmpeg and other third-party binaries | Wheel-level `LICENSE-3RD-PARTY.txt` | **Open — high priority.** Review all entries in the exact installed wheel, not only FFmpeg. |
+| Debian FFmpeg | Observed image: `5.1.9-0+deb12u1`; `ffmpeg -buildconf` records `--enable-gpl`, `--enable-libx264`, `--enable-libx265`, `--enable-libflac`, and `--enable-pocketsphinx`. The executable's `ldd` output includes `libx264.so.164`, `libx265.so.199`, `libFLAC.so.12`, and `libpocketsphinx.so.3`. | **Open — high priority.** The exact image evidence confirms a GPL-enabled build and linked GPL-identified codec libraries. Legal review must determine applicable binary/source and notice obligations for the actual delivery model. |
+| OpenCV bundled FFmpeg and other third-party binaries | Exact wheel `opencv-python-headless 4.10.0.84`; `LICENSE-3RD-PARTY.txt` collected. Image inventory detects `cv2.abi3.so` and bundled `opencv_python_headless.libs/libavcodec-9aae324f.so.59.37.100` (plus other native libraries). | **Open — high priority.** Inventory confirms bundled native binaries; review every applicable entry and notice in the exact wheel's third-party license file. |
 | ZBar / `libzbar0` | LGPL-2.1 native library | **Open — copyleft review.** Preserve notices and assess how the native library is linked/used and delivered. |
-| FLAC executables (if present) | GPL-2.0 separate programs | **Open — presence not assumed.** Use image inventory paths/hashes to establish presence before deciding what obligations apply. |
+| SpeechRecognition bundled FLAC executable | `speech_recognition/flac-linux-x86_64` is present in the image; SHA-256 `d24ebe8bd5ccdafc64f522a62ae2fed3fb74011adfeedb3d3deaa6bb4611df84`; `LICENSE-FLAC.txt` is collected. | **Open — GPL-2.0 review.** Presence in the image is confirmed. Determine whether/how the executable is conveyed and assess applicable GPL source and notice obligations. |
 | Tesseract and Leptonica | Apache-2.0 and BSD-2-Clause respectively | Pending: match installed package versions and Debian copyright files. |
 | Tesseract language data | Separate language-data packages | Pending: review each installed package's copyright metadata and upstream terms. |
 | PostgreSQL client 18 | Debian package with multiple upstream components/notices | Pending: review exact package copyright file and bundled components. |
-| Debian base image and apt packages | Per-package licenses in `/usr/share/doc/*/copyright` | **Open — broad inventory.** Resolve missing/copy-failed package notices from the exact image. |
+| Debian base image and apt packages | Latest CI image evidence: 342/342 installed Debian packages matched and their copyright files copied; 0 missing and 0 copy failures. | **Open — broad inventory.** All package notice files were collected; review the individual multi-license copyright texts and resolve applicable obligations. |
 | Fonts, icons, images, model/data files, copied snippets | Not fully represented by Python dependency metadata | **Open — asset provenance.** Record origin, owner, license/permission and required attribution for each distributed asset. |
 
 ## Release evidence and acceptance gates
