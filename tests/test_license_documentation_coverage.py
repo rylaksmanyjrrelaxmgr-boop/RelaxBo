@@ -110,6 +110,7 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
         self.assertNotIn("The latest verified image evidence is CI #1208", matrix)
         self.assertNotIn("Latest matching CI image evidence — CI #1208", notices)
         self.assertNotIn("CI #1208 is current for the PR head", matrix)
+        self.assertNotIn("Superseded by CI #1208.", notices)
 
 
 if __name__ == "__main__":
