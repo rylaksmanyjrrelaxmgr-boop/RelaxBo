@@ -153,7 +153,7 @@ def collect_python(output: Path) -> tuple[list[dict], list[str], list[dict]]:
                 is_executable = bool(source_stat.st_mode & 0o111)
                 executable_file_count += int(is_executable)
                 binary_like = (
-                    binary_signature(source) or "flac" in rel.name.lower()
+                    binary_signature(source) or re.match(r"^flac(?:[-_.]|$)", rel.name.lower()) is not None
                     or rel.suffix.lower() in BINARY_SUFFIXES
                     or rel.name.lower() in {"ffmpeg", "tesseract"}
                 )
