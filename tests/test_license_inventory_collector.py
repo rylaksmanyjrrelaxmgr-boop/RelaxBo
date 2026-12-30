@@ -687,12 +687,13 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
         workflow = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-        self.assertIn("ARG PYTHON_BASE_IMAGE=python:3.12-slim-bookworm", dockerfile)
+        self.assertIn("ARG PYTHON_BASE_IMAGE=python@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2", dockerfile)
         self.assertIn("FROM ${PYTHON_BASE_IMAGE}", dockerfile)
-        self.assertIn('docker build --build-arg "PYTHON_BASE_IMAGE=$BASE_IMAGE_DIGEST"', workflow)
-        self.assertIn("grep -m 1 'python@sha256:'", workflow)
-        self.assertIn("sed -E", workflow)
-        self.assertIn('RELAXBO_BASE_IMAGE_REFERENCE=$BASE_IMAGE_DIGEST', workflow)
+        self.assertIn("sed -n 's/^ARG PYTHON_BASE_IMAGE=//p' Dockerfile", workflow)
+        self.assertIn('docker pull "$BASE_IMAGE_REFERENCE"', workflow)
+        self.assertIn("docker build --pull --tag relaxbo-ci:pr .", workflow)
+        self.assertIn('RELAXBO_BASE_IMAGE_REFERENCE=$BASE_IMAGE_REFERENCE', workflow)
+        self.assertNotIn('PYTHON_BASE_IMAGE=$BASE_IMAGE_DIGEST', workflow)
 
 
 if __name__ == "__main__":
