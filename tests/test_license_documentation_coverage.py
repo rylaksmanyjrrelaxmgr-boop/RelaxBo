@@ -78,3 +78,22 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_latest_evidence_references_match_ci_1204(self) -> None:
+        expected = (
+            "CI #1204",
+            "52818843654",
+            "447ee86400ab71161b07684a36d21a8d433cc7ff",
+            "18269278203",
+            "18269706951",
+        )
+        for filename in ("LICENSE_REVIEW_MATRIX.md", "THIRD_PARTY_NOTICES.md"):
+            content = (ROOT / filename).read_text(encoding="utf-8")
+            for value in expected:
+                with self.subTest(filename=filename, value=value):
+                    self.assertIn(value, content)
+            self.assertNotRegex(
+                content.splitlines()[10] if filename == "THIRD_PARTY_NOTICES.md" else content.splitlines()[6],
+                r"Latest.*CI #1202",
+            )
