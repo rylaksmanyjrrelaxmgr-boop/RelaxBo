@@ -17,6 +17,47 @@ SPEC.loader.exec_module(collector)
 
 
 class LicenseInventoryCoverageTests(unittest.TestCase):
+    def test_ffmpeg_version_uses_single_dash_flag(self) -> None:
+        result = type("Result", (), {
+            "stdout": "ffmpeg version 5.1.9\\n",
+            "stderr": "",
+            "returncode": 0,
+        })()
+        with patch.object(collector.subprocess, "run", return_value=result) as run:
+            evidence = collector.capture_executable_version("/usr/bin/ffmpeg", "ffmpeg")
+
+        self.assertEqual(evidence["version_output"], "ffmpeg version 5.1.9\\n")
+        self.assertEqual(evidence["version_returncode"], 0)
+        run.assert_called_once_with(
+            ["/usr/bin/ffmpeg", "-version"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+
+    def test_non_ffmpeg_version_uses_double_dash_flag(self) -> None:
+        result = type("Result", (), {
+            "stdout": "tesseract 5.3.0\\n",
+            "stderr": "",
+            "returncode": 0,
+        })()
+        with patch.object(collector.subprocess, "run", return_value=result) as run:
+            evidence = collector.capture_executable_version("/usr/bin/tesseract", "tesseract")
+
+        self.assertEqual(evidence["version_output"], "tesseract 5.3.0\\n")
+        run.assert_called_once_with(
+            ["/usr/bin/tesseract", "--version"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+
+    def test_executable_version_timeout_is_recorded(self) -> None:
+        with patch.object(
+            collector.subprocess, "run",
+            side_effect=collector.subprocess.TimeoutExpired(cmd="ffmpeg", timeout=10),
+        ):
+            evidence = collector.capture_executable_version("/usr/bin/ffmpeg", "ffmpeg")
+
+        self.assertIn("version_error", evidence)
+
+
     def test_ffmpeg_build_configuration_is_captured(self) -> None:
         result = type("Result", (), {
             "stdout": "configuration: --enable-gpl --enable-libx264\\n",
