@@ -241,6 +241,39 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
         self.assertIn("symbolic links", scan_errors[0]["error"])
         self.assertEqual(records[0]["collected_license_files"], [])
 
+    def test_collect_python_matches_license_file_metadata_under_dist_info(self) -> None:
+        class FakeDistribution:
+            def __init__(self, root: Path) -> None:
+                self.metadata = Message()
+                self.metadata["Name"] = "Dist-Info-License"
+                self.metadata["Version"] = "1.0"
+                self.metadata["License-File"] = "LICENSE"
+                self.version = "1.0"
+                self.files = [Path("dist_info/licenses/LICENSE")]
+                self.root = root
+
+            def locate_file(self, entry: Path) -> Path:
+                return self.root / str(entry)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            license_path = root / "dist_info" / "licenses" / "LICENSE"
+            license_path.parent.mkdir(parents=True)
+            license_path.write_text("license text", encoding="utf-8")
+            output = root / "output"
+            distribution = FakeDistribution(root)
+            with patch.object(collector.metadata, "distributions", return_value=[distribution]):
+                records, copied, scan_errors = collector.collect_python(output)
+
+        self.assertEqual(scan_errors, [])
+        self.assertEqual(records[0]["missing_declared_license_files"], [])
+        self.assertEqual(records[0]["declared_license_file_audit"], [{
+            "path": "LICENSE",
+            "source_status": "found",
+            "copy_status": "copied",
+        }])
+        self.assertEqual(len(copied), 1)
+
     def test_collect_python_copies_declared_license_file(self) -> None:
         class FakeDistribution:
             def __init__(self, root: Path) -> None:
@@ -490,7 +523,14 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
             destination = copyright_root / f"pkg-{suffix}.copyright"
 
         self.assertEqual(errors, [])
-        self.assertEqual(copied, [destination.relative_to(output).as_posix()])
+        self.assertEqual(
+            set(copied),
+            {
+                destination.relative_to(output).as_posix(),
+                (copyright_root / f"shared-{hashlib.sha256(b'shared').hexdigest()[:10]}.copyright")
+                .relative_to(output).as_posix(),
+            },
+        )
         self.assertEqual(destination.read_text(encoding="utf-8"), "shared Debian license text")
 
     def test_debian_copy_rejects_symlinked_copyright_file(self) -> None:
@@ -513,7 +553,7 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
         self.assertEqual(copied, [])
         self.assertEqual(len(errors), 1)
         self.assertEqual(errors[0]["stage"], "unsafe_copyright_path")
-        self.assertIn("symbolic links", errors[0]["error"])
+        self.assertIn("not in the subpath", errors[0]["error"])
 
     def test_debian_copy_rejects_symlinked_package_directory(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
