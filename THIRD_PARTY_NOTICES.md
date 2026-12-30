@@ -157,11 +157,12 @@ way RelaxBo is delivered to users or service providers:
   requirements for python-telegram-bot, chardet, ZBar/libzbar, and any LGPL
   libraries bundled by OpenCV. Confirm the exact versions and preserve their
   license texts and copyright notices.
-- **SpeechRecognition bundled FLAC executables** — verify whether the installed
-  distribution actually contains and ships these executables in the production
-  image. If they are conveyed, review the exact GPL-2.0 obligations and the
-  corresponding-source requirements. Do not assume that the BSD license of
-  SpeechRecognition covers those separate executables.
+- **SpeechRecognition bundled FLAC executables** — the Linux FLAC executable
+  is confirmed in the production image and its separate `LICENSE-FLAC.txt` is
+  collected. The SBOM also contains a `flac-win32` entry with unresolved license
+  metadata. Resolve the exact provenance and distribution status of both files;
+  if conveyed, review the GPL-2.0 obligations and corresponding-source
+  requirements. Do not assume SpeechRecognition's BSD license covers them.
 - **OpenCV wheel** — retain and review the exact wheel's
   `LICENSE-3RD-PARTY.txt` and all bundled component notices, not only the
   FFmpeg entry.
@@ -174,6 +175,8 @@ way RelaxBo is delivered to users or service providers:
 - **Non-code assets and project contributions** — separately verify ownership
   and permission for fonts, images, icons, model/data files, copied snippets,
   and contributions before distributing them.
+
+The SBOM generated in CI #1162 records 417 SPDX packages and 7,319 CycloneDX components. Its SPDX data contains 98 packages with `licenseDeclared=NOASSERTION` and 329 packages whose `licenseConcluded` is absent or `NOASSERTION` (10 packages have both fields unresolved). These values require upstream review; they do not mean those components are unlicensed. The SBOM reports Debian FFmpeg `5.1.9-0+deb12u1` separately from an OpenCV-associated FFmpeg `5.1.4` entry.
 
 CI creates `relaxbo-license-evidence` and `relaxbo-container-sbom` artifacts
 from the same exact production Docker image in one workflow run. Both artifacts
