@@ -181,6 +181,44 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
         self.assertEqual(records[0]["collected_license_files"], [])
         self.assertEqual(records[0]["missing_declared_license_files"], ["/outside/LICENSE"])
 
+    def test_collect_python_rejects_symlinked_license_outside_distribution(self) -> None:
+        class FakeDistribution:
+            def __init__(self, root: Path) -> None:
+                self.metadata = Message()
+                self.metadata["Name"] = "Symlinked-License"
+                self.metadata["Version"] = "1.0"
+                self.metadata["License-File"] = "LICENSE"
+                self.version = "1.0"
+                self.files = [Path("LICENSE")]
+                self.root = root
+
+            def locate_file(self, entry):
+                if str(entry) == "":
+                    return self.root
+                return self.root / str(entry)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            package_root = root / "package"
+            package_root.mkdir()
+            outside = root / "outside-license.txt"
+            outside.write_text("must not be copied", encoding="utf-8")
+            try:
+                (package_root / "LICENSE").symlink_to(outside)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks are unavailable on this platform")
+
+            output = root / "output"
+            distribution = FakeDistribution(package_root)
+            with patch.object(collector.metadata, "distributions", return_value=[distribution]):
+                records, copied, scan_errors = collector.collect_python(output)
+
+        self.assertEqual(copied, [])
+        self.assertEqual(len(scan_errors), 1)
+        self.assertEqual(scan_errors[0]["stage"], "unsafe_package_path")
+        self.assertIn("symbolic links", scan_errors[0]["error"])
+        self.assertEqual(records[0]["collected_license_files"], [])
+
     def test_collect_python_copies_declared_license_file(self) -> None:
         class FakeDistribution:
             def __init__(self, root: Path) -> None:
