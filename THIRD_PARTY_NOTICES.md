@@ -97,13 +97,7 @@ notices are particularly relevant to functionality exposed through Python wrappe
   operating-system packages, each governed by its own license. Their notices are
   available in the corresponding package copyright files under
   `/usr/share/doc/<package>/copyright`.
-- **Current CI image evidence (2026-12-30, workflow run 52778976940)** —
-  the evidence bundle reports 62 Python distributions, 148 copied Python license
-  files, 0 Python scan errors, 342 Debian packages with 342/342 copyright files
-  copied, and 0 total collection errors. The bounded system-binary inventory
-  includes the SpeechRecognition FLAC executable, `cv2.abi3.so`, and OpenCV's
-  bundled FFmpeg library. These are observations about this exact image and do
-  not establish legal compliance or the behavior of a different deployed image.
+- **Current CI image evidence (2026-12-30, workflow run 52784352236 / CI #1172)** — the matching evidence bundle reports 62 Python distributions, 148 copied Python license files, 0 Python scan errors, 342 Debian packages with 342/342 copyright files copied, 2,312 binary candidates, and 0 total collection errors. The matching SBOM reports 417 SPDX packages and 7,319 CycloneDX components. Both artifacts were generated from image `sha256:2be5c8f98a9bc0a4622ab5991056ae8140ce5128b779e1b2f3edea38030ed95e`; their GitHub artifact IDs are `18255696691` (license evidence) and `18255965908` (SBOM). The run's workflow checkout commit is the PR merge commit `2abf7044e42db68203acb5b3cce1c9b2c03f075a`, with PR head `0140032695e9a6436fd5ffe222b702e161a92488`. These observations describe this exact image only and do not establish legal compliance.
 
 ## Inventory scope and verification
 
