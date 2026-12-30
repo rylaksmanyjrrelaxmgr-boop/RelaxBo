@@ -27,7 +27,7 @@ CI #1172 evidence resolves all 33 direct requirements from `requirements.txt` in
 | charset-normalizer | 3.4.0 | MIT | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
 | python-multipart | 0.0.17 | Apache-2.0 | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
 | Pillow | 13.0.0 | MIT-CMU | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
-| qrcode | 8.0 | BSD | Image distribution and license file captured in CI #1167; verify the complete notice text and required attribution. |
+| qrcode | 8.0 | BSD | CI #1172 confirms image presence and collected license evidence; verify the complete notice text and required attribution. |
 | opencv-python-headless | 4.10.0.84 | MIT wrapper; Apache-2.0 OpenCV | **Open — bundled components.** Review the exact wheel's `LICENSE-3RD-PARTY.txt`, bundled binaries and notices separately. |
 | pytesseract | 0.3.13 | Apache-2.0 | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
 | pyzbar | 0.1.9 | MIT | **Open — native linkage.** Review the separate LGPL-2.1 ZBar library. |
