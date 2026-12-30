@@ -58,7 +58,7 @@ This matrix tracks the direct requirements in `requirements.txt` and the native 
 
 ## Release evidence and acceptance gates
 
-For every release candidate, retain the matching SBOM and license-evidence artifact and record the image/commit identity. Do not reuse evidence from a different commit or image.
+For every release candidate, retain the matching SBOM and license-evidence artifact and record the image/commit identity. CI uploads both from the same production image and workflow run with a 90-day GitHub Actions retention period. Before expiry, archive both artifacts from that exact run in the GitHub Release or approved durable compliance archive. Do not reuse evidence from a different commit or image.
 
 A row may be marked **reviewed** only when the exact resolved component/version is identified, the upstream license text and notices are checked, required notices are included, and any applicable source/relinking or other distribution requirements are addressed. Missing metadata, `NOASSERTION`, missing files, and copy failures remain unresolved; they do not establish that a component is unlicensed.
 
