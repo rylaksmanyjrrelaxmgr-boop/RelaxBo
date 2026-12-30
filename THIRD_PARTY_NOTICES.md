@@ -8,7 +8,7 @@ upstream license texts or the complete machine-readable software inventory.
 RelaxBo's own source code is licensed under the MIT License in [LICENSE](./LICENSE).
 That license does not replace or relicense third-party components listed below.
 
-**Latest matching CI image evidence — CI #1202** (run `52816950531`, PR head `747e46c68378b866a9edd12ee2bc76b0aa75c842`, workflow merge/source commit `60218d58884dce3097d5d1b822b63cf406da6ef4`): image `sha256:1bdc77d49bb0874b1b59a739474a76835bd2b5b06d3eab4a07201d599e3e1ec9`; CPython base image digest `python@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2` (pinned as the Dockerfile default shared by Render and CI); license-evidence artifact ID `18268084996` (SHA-256 `40fdd6e48817148c989b31d2043a692a1e5601792d6bb5474152edab702979c7`); SBOM artifact ID `18268284120` (SHA-256 `b75af23a113e69710ef612539befa011baf407b38ef7de70538981ff84487b7d`). The evidence bundle reports 62 Python distributions, 140 Python license files, CPython 3.12.16 runtime license and provenance, 342/342 Debian copyright files, 2,312 binary candidates, and zero collection errors. The matching SBOM reports 417 SPDX packages and 7,319 CycloneDX components; unresolved `NOASSERTION` metadata remains subject to manual upstream review. Both artifacts expire at `2027-03-30T18:49:56Z`. These are build-specific technical observations, not a legal compliance verdict.
+**Latest matching CI image evidence — CI #1204** (run `52818843654`, PR head `39b2557568ec9bb2b732071444504024c07d8342`, workflow merge/source commit `447ee86400ab71161b07684a36d21a8d433cc7ff`): image `sha256:928ff87649494d0cc29674014d66f1e088c431424891c43da318096d48f42803`; CPython base image digest `python@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2`; license-evidence artifact ID `18269278203`; SBOM artifact ID `18269706951`. The evidence bundle reports 62 Python distributions, 140 Python license files, 342/342 Debian copyright files, 2,312 binary candidates, and zero collection errors. The matching SBOM reports 417 SPDX packages and 7,319 CycloneDX components; unresolved `NOASSERTION` metadata remains subject to manual upstream review. Both artifacts expire at `2027-03-30T19:01:05Z`. These are build-specific technical observations, not a legal compliance verdict.
 
 
 ## Direct Python dependencies
@@ -197,3 +197,10 @@ Do not mark the project as fully license-compliant until each applicable item
 has a documented disposition and all required license texts, notices, and
 source/relinking materials are supplied where the relevant license requires
 them. This document is a technical review checklist, not legal advice.
+
+
+## Latest SBOM unresolved-license metadata — CI #1204
+
+The matching SPDX report records 98 packages with `licenseDeclared=NOASSERTION` and 329 packages whose `licenseConcluded` is absent or `NOASSERTION`; 10 records have both fields unresolved. The ten records consist of six repeated Simple Launcher CPE guesses for pip's vendored distlib Windows launchers, SpeechRecognition's bundled `flac-win32.exe`, OpenCV-wheel FFmpeg 5.1.4, CPython 3.12.16, and the `relaxbo-ci` container subject. They are not ten unknown third-party libraries. Evidence collected alongside this SBOM includes the SpeechRecognition FLAC license notice, OpenCV's exact wheel third-party notice, and CPython runtime license/provenance. Keep the raw SBOM unchanged: these manual dispositions do not convert `NOASSERTION` fields into machine-asserted license conclusions and do not establish legal compliance.
+
+For the detailed record-level mapping, retain the CI #1204 artifact pair from run `52818843654` (license evidence `18269278203`, SBOM `18269706951`) together; do not combine an SBOM with evidence from a different run or image.
