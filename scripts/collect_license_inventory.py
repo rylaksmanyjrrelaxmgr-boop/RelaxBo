@@ -52,8 +52,15 @@ def binary_signature(path: Path) -> bool:
 
 
 def safe_component(value: str) -> str:
-    value = re.sub(r"[^A-Za-z0-9._+-]+", "_", value).strip("._")
-    return value[:120] or "unknown"
+    """Create a bounded path component without collapsing distinct source names."""
+    original = str(value)
+    sanitized = re.sub(r"[^A-Za-z0-9._+-]+", "_", original).strip("._")
+    if not sanitized:
+        sanitized = "unknown"
+    if sanitized != original or len(original) > 120:
+        suffix = hashlib.sha256(original.encode("utf-8")).hexdigest()[:10]
+        sanitized = f"{sanitized[:109]}-{suffix}"
+    return sanitized[:120]
 
 
 def collect_python(output: Path) -> tuple[list[dict], list[str], list[dict]]:
