@@ -89,6 +89,8 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
             for value in expected:
                 with self.subTest(filename=filename, value=value):
                     self.assertIn(value, content)
+        self.assertNotIn("Latest verified image evidence: CI #1198", (ROOT / "LICENSE_REVIEW_MATRIX.md").read_text(encoding="utf-8"))
+        self.assertNotIn("Latest matching CI evidence (run #1198", (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
