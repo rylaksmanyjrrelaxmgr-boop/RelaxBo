@@ -87,6 +87,7 @@ def collect_python(output: Path) -> tuple[list[dict], list[str], list[dict]]:
             rel = PurePosixPath(str(entry))
             upper_name = rel.name.upper()
             in_license_dir = any(part.lower() in {"licenses", "license"} for part in rel.parts[:-1])
+            in_dist_info_dir = any(part.lower().endswith(".dist-info") for part in rel.parts[:-1])
             looks_like_license = upper_name.startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT"))
             unsafe_relative_path = rel.is_absolute() or any(
                 part in {"..", "."} for part in rel.parts
@@ -95,7 +96,7 @@ def collect_python(output: Path) -> tuple[list[dict], list[str], list[dict]]:
                 item for item in declared_normalized
                 if rel.as_posix() == item
                 or (
-                    in_license_dir
+                    (in_license_dir or in_dist_info_dir)
                     and rel.name == PurePosixPath(item).name
                 )
             }
