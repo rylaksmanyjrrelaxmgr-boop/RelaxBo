@@ -71,7 +71,7 @@ def collect(
         "license_file": "python-runtime/LICENSE",
         "license_sha256": hashlib.sha256(license_bytes).hexdigest(),
         "source_archive_url": (
-            f"https://www.python.org/ftp/python/{version.rsplit('.', 1)[0]}/"
+            f"https://www.python.org/ftp/python/{version}/"
             f"Python-{version}.tar.xz"
         ),
         "source_archive_sha256": actual_archive_sha256,
