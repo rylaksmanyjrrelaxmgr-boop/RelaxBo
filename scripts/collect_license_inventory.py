@@ -254,11 +254,15 @@ def scan_system_binaries(
             scan_errors.append({"path": str(root), "stage": "root_check", "errno": exc.errno, "error": str(exc)})
             continue
         for current, dirs, filenames in os.walk(root, followlinks=False, onerror=record_walk_error):
-            dirs[:] = sorted(name for name in dirs if name not in {".git", "__pycache__", "node_modules"})
+            dirs[:] = sorted(
+                name for name in dirs
+                if name not in {".git", "__pycache__", "node_modules"}
+                and not (Path(current) / name).is_symlink()
+            )
             for filename in filenames:
                 path = Path(current) / filename
                 try:
-                    if not path.is_file():
+                    if path.is_symlink() or not path.is_file():
                         continue
                     file_stat = path.stat()
                     executable = bool(file_stat.st_mode & 0o111)
@@ -325,15 +329,30 @@ def copy_debian_copyright_files(
             "path": str(doc_root), "stage": "copyright_discovery",
             "errno": exc.errno, "error": str(exc),
         }]
+    root_absolute = doc_root.absolute()
+    root_resolved = doc_root.resolve(strict=True)
     for source in sources:
         try:
-            if not source.is_file():
+            relative_source = source.absolute().relative_to(root_absolute)
+            current = root_absolute
+            for part in relative_source.parts:
+                current = current / part
+                if current.is_symlink():
+                    raise ValueError("symbolic links are not followed when collecting Debian copyright files")
+            resolved_source = source.resolve(strict=True)
+            resolved_source.relative_to(root_resolved)
+            if not resolved_source.is_file():
                 continue
             package_doc_name = source.parent.name
             suffix = hashlib.sha256(package_doc_name.encode("utf-8")).hexdigest()[:10]
             destination = copyright_root / f"{safe_component(package_doc_name)}-{suffix}.copyright"
-            shutil.copyfile(source, destination)
+            shutil.copyfile(resolved_source, destination)
             copied.append(destination.relative_to(output).as_posix())
+        except ValueError as exc:
+            scan_errors.append({
+                "path": str(source), "stage": "unsafe_copyright_path",
+                "errno": None, "error": str(exc),
+            })
         except OSError as exc:
             scan_errors.append({
                 "path": str(source), "stage": "copyright_copy",
@@ -381,7 +400,8 @@ def collect_debian(output: Path) -> tuple[list[str], list[str], list[dict]]:
     )
     copy_errors_by_package = {
         Path(item["path"]).parent.name: item
-        for item in debian_scan_errors if item["stage"] == "copyright_copy"
+        for item in debian_scan_errors
+        if item["stage"] in {"copyright_copy", "unsafe_copyright_path"}
     }
     coverage = audit_debian_copyright_coverage(
         packages, doc_root, set(copied), copy_errors_by_package
