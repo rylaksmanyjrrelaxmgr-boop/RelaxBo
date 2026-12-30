@@ -76,26 +76,26 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
         ))
 
 
-    def test_latest_evidence_references_match_ci_1207(self) -> None:
+    def test_latest_evidence_references_match_ci_1208(self) -> None:
         expected = (
-            "CI #1207",
-            "52822499786",
-            "66f6ffaa7180f1a0d1626b01120f518d74e8964b",
-            "18271087316",
-            "18271305607",
-            "sha256:df80f833f794cb47c47dc0236839b5cbfa4735f6a06554ba13e7b739b591e106",
-            "6534c0405f780864af809e6b60acd4028f839e63df0e764d9421eddcfb433541",
-            "10a380809ba3ec1912d6ee5b18680f2d7083a7c774f96259c5335f4476e41e1f",
+            "CI #1208",
+            "52823501260",
+            "1018f4721dc823bcccf4c7cdbc649ec8e82b954b",
+            "18270073187",
+            "18271382389",
+            "sha256:e73e932758b37d7a58b2ce7a7f9565bd62ced398fb7fff34faf0b0f2dfaecf05",
+            "54985f4515cf58837cc85cd0fce5b0a8cb8469fdddf526eccceb87606a74ebeb",
+            "7c94d7b393f2d6e517d4b7784a026fc7db813743ef030119ae91b44555e56e92",
         )
         for filename in ("LICENSE_REVIEW_MATRIX.md", "THIRD_PARTY_NOTICES.md"):
             content = (ROOT / filename).read_text(encoding="utf-8")
             for value in expected:
                 with self.subTest(filename=filename, value=value):
                     self.assertIn(value, content)
-        self.assertIn("Historical SBOM unresolved-license triage — CI #1204 (superseded by CI #1207)", (ROOT / "LICENSE_REVIEW_MATRIX.md").read_text(encoding="utf-8"))
-        self.assertNotIn("The latest verified image evidence is CI #1204", (ROOT / "LICENSE_REVIEW_MATRIX.md").read_text(encoding="utf-8"))
-        self.assertIn("Historical SBOM unresolved-license metadata — CI #1204 (superseded by CI #1207)", (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8"))
-        self.assertNotIn("Latest matching CI image evidence — CI #1204", (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8"))
+        self.assertIn("Historical SBOM unresolved-license triage — CI #1204 (superseded by CI #1208)", (ROOT / "LICENSE_REVIEW_MATRIX.md").read_text(encoding="utf-8"))
+        self.assertNotIn("The latest verified image evidence is CI #1207", (ROOT / "LICENSE_REVIEW_MATRIX.md").read_text(encoding="utf-8"))
+        self.assertIn("Historical SBOM unresolved-license metadata — CI #1204 (superseded by CI #1208)", (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8"))
+        self.assertNotIn("Latest matching CI image evidence — CI #1207", (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
