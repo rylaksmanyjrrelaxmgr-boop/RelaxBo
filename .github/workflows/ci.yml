@@ -60,6 +60,8 @@ jobs:
         run: python -m compileall -q .
       - name: Verify license documentation covers direct requirements
         run: python -m unittest discover -s tests -p "test_license_documentation_coverage.py" -v
+      - name: Test CPython runtime license evidence collector
+        run: python -m unittest discover -s tests -p "test_python_runtime_license_evidence.py" -v
       - name: Test webhook hostname resolution
         run: python -m unittest discover -s tests -p "test_webhook_hostname_resolution.py" -v
       - name: Test posts stats query parameters
@@ -205,6 +207,33 @@ jobs:
             --entrypoint python \
             relaxbo-ci:pr \
             scripts/collect_license_inventory.py --output /audit
+      - name: Collect CPython runtime license from verified source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE_IMAGE_REF="python:3.12-slim-bookworm"
+          docker run --rm --entrypoint sh relaxbo-ci:pr -ec \
+            'printf "%s\\n%s\\n" "$PYTHON_VERSION" "$PYTHON_SHA256"' \
+            > /tmp/relaxbo-python-image-metadata.txt
+          mapfile -t PYTHON_IMAGE_METADATA < /tmp/relaxbo-python-image-metadata.txt
+          PYTHON_VERSION="${PYTHON_IMAGE_METADATA[0]:-}"
+          PYTHON_SHA256="${PYTHON_IMAGE_METADATA[1]:-}"
+          BASE_IMAGE_DIGEST="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$BASE_IMAGE_REF" | head -n 1)"
+          test -n "$PYTHON_VERSION"
+          test -n "$PYTHON_SHA256"
+          test -n "$BASE_IMAGE_DIGEST"
+          PYTHON_MINOR="${PYTHON_VERSION%.*}"
+          SOURCE_ARCHIVE="/tmp/Python-$PYTHON_VERSION.tar.xz"
+          curl --fail --silent --show-error --location \
+            "https://www.python.org/ftp/python/$PYTHON_MINOR/Python-$PYTHON_VERSION.tar.xz" \
+            --output "$SOURCE_ARCHIVE"
+          python scripts/collect_python_runtime_license.py \
+            --archive "$SOURCE_ARCHIVE" \
+            --python-version "$PYTHON_VERSION" \
+            --expected-sha256 "$PYTHON_SHA256" \
+            --output-dir license-audit/python-runtime \
+            --base-image-ref "$BASE_IMAGE_REF" \
+            --base-image-digest "$BASE_IMAGE_DIGEST"
       - name: Upload license evidence bundle
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
