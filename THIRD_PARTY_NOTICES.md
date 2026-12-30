@@ -60,23 +60,27 @@ notices are particularly relevant to functionality exposed through Python wrappe
   third-party binaries. The upstream project identifies `LICENSE-3RD-PARTY.txt`
   as the complete list; retain and review the copy included with the exact wheel
   rather than assuming FFmpeg is its only bundled third-party component.
-- **SpeechRecognition bundled components** — the distribution includes BSD-licensed
-  CMU Sphinx language/data files, MIT-licensed PyAudio source/binaries, and separate
-  GPL-2.0 FLAC executables. The upstream project describes the FLAC executables as
-  separate programs; their GPL terms do not relicense the SpeechRecognition
-  library or the application using it. The production-image evidence collector
-  now records package paths, executable bits, sizes, and SHA-256 hashes for FLAC
-  candidates so their actual presence can be confirmed. Retain the component-
-  specific bundled copyright and license notices.
-- **FFmpeg** — the Debian FFmpeg package and the FFmpeg libraries bundled in the
-  OpenCV wheel are distinct components. The OpenCV wheel's bundled FFmpeg is
-  identified upstream as LGPL-2.1. The Debian copyright notice for the installed
-  FFmpeg package describes multiple upstream license families and states that
-  Debian's default build includes GPL-licensed components, making the resulting
-  package binary subject to GPL-2.0-or-later terms. Confirm the exact installed
-  package revision and its `ffmpeg -buildconf` output before documenting any
-  build-specific exception or configuration difference. The OpenCV wheel's
-  bundled FFmpeg must be assessed separately from the Debian executable.
+- **SpeechRecognition bundled components** — the production-image evidence for
+  the current CI image confirms the Linux x86_64 FLAC executable at
+  `speech_recognition/flac-linux-x86_64` (SHA-256
+  `d24ebe8bd5ccdafc64f522a62ae2fed3fb74011adfeedb3d3deaa6bb4611df84`) and
+  collects the separate `LICENSE-FLAC.txt` notice. The FLAC executable is a
+  separate GPL-2.0 program; this does not relicense the SpeechRecognition
+  library. The wheel also contains platform-specific files for other operating
+  systems; their presence does not establish that the Linux service executes
+  them. Determine whether/how the executable is conveyed and assess applicable
+  GPL source and notice obligations.
+- **FFmpeg** — the Debian FFmpeg executable and the FFmpeg libraries bundled in
+  the OpenCV wheel are distinct components. For the exact CI image inspected,
+  Debian FFmpeg is `5.1.9-0+deb12u1`; its captured build configuration includes
+  `--enable-gpl`, `--enable-libx264`, `--enable-libx265`, `--enable-libflac`,
+  and `--enable-pocketsphinx`. Its linked-library report includes
+  `libx264.so.164`, `libx265.so.199`, `libFLAC.so.12`, and
+  `libpocketsphinx.so.3`. This confirms a GPL-enabled build; the exact legal
+  obligations and delivery implications require review of the package notices,
+  linked components, and actual distribution model. The OpenCV wheel's bundled
+  FFmpeg is identified separately in its third-party notices and must not be
+  conflated with the Debian executable.
 - **ZBar / libzbar0** — LGPL-2.1. The `pyzbar` Python wrapper is MIT; the native
   shared library has its own LGPL terms.
 - **Tesseract OCR** — Apache-2.0. Tesseract uses Leptonica, which is BSD-2-Clause.
@@ -90,6 +94,13 @@ notices are particularly relevant to functionality exposed through Python wrappe
   operating-system packages, each governed by its own license. Their notices are
   available in the corresponding package copyright files under
   `/usr/share/doc/<package>/copyright`.
+- **Current CI image evidence (2026-12-30, workflow run 52778976940)** —
+  the evidence bundle reports 62 Python distributions, 148 copied Python license
+  files, 0 Python scan errors, 342 Debian packages with 342/342 copyright files
+  copied, and 0 total collection errors. The bounded system-binary inventory
+  includes the SpeechRecognition FLAC executable, `cv2.abi3.so`, and OpenCV's
+  bundled FFmpeg library. These are observations about this exact image and do
+  not establish legal compliance or the behavior of a different deployed image.
 
 ## Inventory scope and verification
 
