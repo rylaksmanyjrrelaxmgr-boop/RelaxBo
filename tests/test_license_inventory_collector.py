@@ -181,6 +181,28 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
         self.assertEqual(records[0]["collected_license_files"], [])
         self.assertEqual(records[0]["missing_declared_license_files"], ["/outside/LICENSE"])
 
+    def test_collect_python_ignores_external_non_license_record_paths(self) -> None:
+        class FakeDistribution:
+            def __init__(self) -> None:
+                self.metadata = Message()
+                self.metadata["Name"] = "External-Entry-Point"
+                self.metadata["Version"] = "1.0"
+                self.version = "1.0"
+                self.files = [Path("../../../bin/example-command")]
+
+            def locate_file(self, entry):
+                raise AssertionError("external non-license paths must not be resolved")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "output"
+            with patch.object(collector.metadata, "distributions", return_value=[FakeDistribution()]):
+                records, copied, scan_errors = collector.collect_python(output)
+
+        self.assertEqual(copied, [])
+        self.assertEqual(scan_errors, [])
+        self.assertEqual(records[0]["package_file_count"], 0)
+        self.assertEqual(records[0]["collected_license_files"], [])
+
     def test_collect_python_rejects_symlinked_license_outside_distribution(self) -> None:
         class FakeDistribution:
             def __init__(self, root: Path) -> None:
@@ -443,6 +465,33 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
             candidates = collector.scan_system_binaries(output, (scan_root,))
 
         self.assertEqual(candidates, [])
+
+    def test_debian_copy_accepts_internal_symlinked_copyright_file(self) -> None:
+        import hashlib
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            doc_root = root / "doc"
+            shared = doc_root / "shared"
+            package_root = doc_root / "pkg"
+            shared.mkdir(parents=True)
+            package_root.mkdir()
+            target = shared / "copyright"
+            target.write_text("shared Debian license text", encoding="utf-8")
+            (package_root / "copyright").symlink_to(Path("../shared/copyright"))
+            output = root / "output"
+            copyright_root = output / "debian-copyright"
+            copyright_root.mkdir(parents=True)
+
+            copied, errors = collector.copy_debian_copyright_files(
+                doc_root, copyright_root, output
+            )
+            suffix = hashlib.sha256(b"pkg").hexdigest()[:10]
+            destination = copyright_root / f"pkg-{suffix}.copyright"
+
+        self.assertEqual(errors, [])
+        self.assertEqual(copied, [destination.relative_to(output).as_posix()])
+        self.assertEqual(destination.read_text(encoding="utf-8"), "shared Debian license text")
 
     def test_debian_copy_rejects_symlinked_copyright_file(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
