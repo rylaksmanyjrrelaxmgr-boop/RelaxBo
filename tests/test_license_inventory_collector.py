@@ -527,6 +527,43 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
         self.assertEqual(contents, {"license-one", "license-two"})
         self.assertEqual(len(copied), 2)
 
+    def test_sanitized_license_path_components_do_not_collide(self) -> None:
+        class FakeDistribution:
+            def __init__(self, root: Path) -> None:
+                self.metadata = Message()
+                self.metadata["Name"] = "Path-Component-Collision"
+                self.metadata["Version"] = "1.0"
+                self.version = "1.0"
+                long_prefix = "x" * 125
+                self.files = [
+                    Path("licenses/a:b.txt"),
+                    Path("licenses/a?b.txt"),
+                    Path(f"licenses/{long_prefix}a.txt"),
+                    Path(f"licenses/{long_prefix}b.txt"),
+                ]
+                self.root = root
+
+            def locate_file(self, entry: Path) -> Path:
+                path = self.root / str(entry)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(str(entry), encoding="utf-8")
+                return path
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output = root / "output"
+            distribution = FakeDistribution(root)
+            with patch.object(collector.metadata, "distributions", return_value=[distribution]):
+                records, copied, scan_errors = collector.collect_python(output)
+            contents = {(output / item).read_text(encoding="utf-8") for item in copied}
+
+        self.assertEqual(scan_errors, [])
+        self.assertEqual(len(copied), 4)
+        self.assertEqual(len(set(copied)), 4)
+        self.assertEqual(contents, {str(item) for item in distribution.files})
+        self.assertEqual(len(records[0]["collected_license_files"]), 4)
+
+
     def test_binary_signature_read_errors_are_recorded_by_system_scan(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
