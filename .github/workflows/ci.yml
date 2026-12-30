@@ -165,10 +165,11 @@ jobs:
           set -euo pipefail
           BASE_IMAGE_REF="python:3.12-slim-bookworm"
           docker pull "$BASE_IMAGE_REF"
-          BASE_IMAGE_DIGEST="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$BASE_IMAGE_REF" | head -n 1)"
+          BASE_IMAGE_DIGEST="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$BASE_IMAGE_REF" | grep -m 1 '^python@sha256:')"
           test -n "$BASE_IMAGE_DIGEST"
           echo "RELAXBO_BASE_IMAGE_DIGEST=$BASE_IMAGE_DIGEST" >> "$GITHUB_ENV"
-          docker build --pull --tag relaxbo-ci:pr .
+          echo "RELAXBO_BASE_IMAGE_REFERENCE=$BASE_IMAGE_DIGEST" >> "$GITHUB_ENV"
+          docker build --build-arg "PYTHON_BASE_IMAGE=$BASE_IMAGE_DIGEST" --pull --tag relaxbo-ci:pr .
       - name: Install pinned Syft for container inventory
         shell: bash
         run: |
@@ -219,7 +220,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          BASE_IMAGE_REF="python:3.12-slim-bookworm"
+          BASE_IMAGE_REF="${RELAXBO_BASE_IMAGE_REFERENCE:-python:3.12-slim-bookworm}"
           docker run --rm --entrypoint sh relaxbo-ci:pr -ec \
             'echo "$PYTHON_VERSION"; echo "$PYTHON_SHA256"' \
             > /tmp/relaxbo-python-image-metadata.txt
