@@ -162,6 +162,33 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
+
+def _mark_purchase_callback_failure(update, error) -> bool:
+    """Keep durable invoice-purchase callbacks retryable after transient failures."""
+    try:
+        # Lazy import avoids coupling normal callback startup to the inbox module.
+        from webhook_inbox import mark_current_update_failed
+        marked = mark_current_update_failed(update, error)
+    except Exception:
+        logger.exception(
+            "Could not propagate invoice purchase callback failure to webhook inbox"
+        )
+        return False
+    if marked:
+        logger.error(
+            "Invoice purchase callback marked retryable | update_id=%s | %s: %s",
+            getattr(update, "update_id", None),
+            type(error).__name__, str(error)[:240],
+        )
+    else:
+        logger.warning(
+            "Invoice purchase callback failed outside its durable inbox context | "
+            "update_id=%s | %s: %s",
+            getattr(update, "update_id", None),
+            type(error).__name__, str(error)[:240],
+        )
+    return marked
+
 _BACKUP_TIMEOUT_SECONDS = float(
     getattr(CONFIG, 'BACKUP_TIMEOUT_SECONDS', 300.0))
 
@@ -2193,6 +2220,11 @@ class CallbackHandlers:
             return True
         except Exception as e:
             logger.error(f"❌ param: {e}", exc_info=True)
+            # Purchase callbacks own a durable invoice request. Do not let this
+            # broad UI-level handler swallow transient DB/Telegram failures:
+            # the inbox worker must retry the same update/request_id.
+            if data.startswith(("buy_sub_", "buy_gift:")):
+                _mark_purchase_callback_failure(update, e)
             try:
                 await safe_edit(query,
                     await _trans('unexpected_error', lang, "❌"),
