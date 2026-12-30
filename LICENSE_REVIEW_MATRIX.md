@@ -11,37 +11,37 @@ CI #1172 evidence resolves all 33 direct requirements from `requirements.txt` in
 | Component | Requirement | Currently identified license | Review status / next action |
 |---|---:|---|---|
 | python-telegram-bot | 22.8 | LGPL-3.0-only (selected library license) | Upstream v22.8 docs identify LGPL-3 for the library and state applications using it need not themselves be LGPL. Preserve upstream notices; reassess if modifying or redistributing the library itself. |
-| python-dotenv | 1.0.1 | BSD-3-Clause | Image distribution and license file captured in CI #1167; verify the complete notice text and required attribution. |
-| nest-asyncio | 1.6.0 | BSD | Pending: verify exact image metadata and preserve notice. |
-| cachetools | 5.5.0 | MIT | Pending: verify exact image metadata and preserve notice. |
-| psutil | 6.1.0 | BSD-3-Clause | Pending: verify exact image metadata and preserve notice. |
-| cryptography | 43.0.3 | Apache-2.0 OR BSD-3-Clause | CI #1167 captured `LICENSE`, `LICENSE.APACHE`, and `LICENSE.BSD`; verify the applicable selected license and preserve the corresponding notice. |
-| asyncpg | 0.32.0 | Apache-2.0 | Pending: verify exact image metadata and preserve notice. |
-| asyncmy | 0.3.0 | Apache-2.0 | Pending: verify exact image metadata and preserve notice. |
-| aiosqlite | 0.20.0 | MIT | Pending: verify exact image metadata and preserve notice. |
-| aiohttp | 3.10.10 | Apache-2.0 | Pending: verify exact image metadata and preserve notice. |
-| aiofiles | 24.1.0 | Apache-2.0 | Pending: verify exact image metadata and preserve notice. |
-| requests | 2.32.3 | Apache-2.0 | Pending: verify exact image metadata and preserve notice. |
-| urllib3 | 2.2.3 | MIT | Pending: verify exact image metadata and preserve notice. |
+| python-dotenv | 1.0.1 | BSD-3-Clause | CI #1172 confirms image presence and collected license evidence; verify the complete notice text and required attribution. |
+| nest-asyncio | 1.6.0 | BSD | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
+| cachetools | 5.5.0 | MIT | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
+| psutil | 6.1.0 | BSD-3-Clause | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
+| cryptography | 43.0.3 | Apache-2.0 OR BSD-3-Clause | CI #1172 confirms the distribution and captured `LICENSE`, `LICENSE.APACHE`, and `LICENSE.BSD`; verify the applicable selected license and preserve the corresponding notice. |
+| asyncpg | 0.32.0 | Apache-2.0 | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
+| asyncmy | 0.3.0 | Apache-2.0 | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
+| aiosqlite | 0.20.0 | MIT | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
+| aiohttp | 3.10.10 | Apache-2.0 | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
+| aiofiles | 24.1.0 | Apache-2.0 | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
+| requests | 2.32.3 | Apache-2.0 | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
+| urllib3 | 2.2.3 | MIT | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
 | chardet | 5.2.0 | LGPL-2.1-or-later | **Open — copyleft review.** Confirm exact license text and applicable obligations. |
-| charset-normalizer | 3.4.0 | MIT | Pending: verify exact image metadata and preserve notice. |
-| python-multipart | 0.0.17 | Apache-2.0 | Pending: verify exact image metadata and preserve notice. |
-| Pillow | 13.0.0 | MIT-CMU | Pending: verify exact image metadata and preserve notice. |
+| charset-normalizer | 3.4.0 | MIT | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
+| python-multipart | 0.0.17 | Apache-2.0 | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
+| Pillow | 13.0.0 | MIT-CMU | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
 | qrcode | 8.0 | BSD | Image distribution and license file captured in CI #1167; verify the complete notice text and required attribution. |
 | opencv-python-headless | 4.10.0.84 | MIT wrapper; Apache-2.0 OpenCV | **Open — bundled components.** Review the exact wheel's `LICENSE-3RD-PARTY.txt`, bundled binaries and notices separately. |
-| pytesseract | 0.3.13 | Apache-2.0 | Pending: verify exact image metadata and preserve notice. |
+| pytesseract | 0.3.13 | Apache-2.0 | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
 | pyzbar | 0.1.9 | MIT | **Open — native linkage.** Review the separate LGPL-2.1 ZBar library. |
-| SpeechRecognition | 3.10.4 | BSD-3-Clause | **Open — bundled files.** Determine whether FLAC executables and other bundled assets are present in the production image; review their separate licenses. |
-| pydub | 0.25.1 | MIT | Pending: verify exact image metadata and preserve notice. |
-| pandas | 2.2.3 | BSD-3-Clause | Pending: verify exact image metadata and preserve notice. |
-| openpyxl | 3.1.5 | MIT | Pending: verify exact image metadata and preserve notice. |
-| plotly | 5.24.1 | MIT | Pending: verify exact image metadata and preserve notice. |
+| SpeechRecognition | 3.10.4 | BSD-3-Clause | **Open — bundled files.** CI #1172 confirms all four platform FLAC executables and `LICENSE-FLAC.txt` are present in the production image; review their separate GPL-2.0 obligations and determine what is conveyed to recipients. |
+| pydub | 0.25.1 | MIT | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
+| pandas | 2.2.3 | BSD-3-Clause | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
+| openpyxl | 3.1.5 | MIT | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
+| plotly | 5.24.1 | MIT | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
 | reportlab | 4.2.5 | BSD | Pending: verify exact release license file and notices. |
-| markdown | 3.7 | BSD-3-Clause | Pending: verify exact image metadata and preserve notice. |
-| bleach | 6.1.0 | Apache-2.0 | Pending: verify exact image metadata and preserve notice. |
-| jinja2 | 3.1.4 | BSD | Pending: verify exact image metadata and preserve notice. |
-| deep-translator | 1.11.4 | MIT | Pending: verify exact image metadata and preserve notice. |
-| python-whois | 0.9.5 | MIT | Pending: verify exact image metadata and preserve notice. |
+| markdown | 3.7 | BSD-3-Clause | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
+| bleach | 6.1.0 | Apache-2.0 | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
+| jinja2 | 3.1.4 | BSD | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
+| deep-translator | 1.11.4 | MIT | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
+| python-whois | 0.9.5 | MIT | CI #1172 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
 | regex | >=2024.5.15 (image resolved: 2026.12.32) | Apache-2.0 AND CNRI-Python | **Open — floating requirement.** Exact image version and `LICENSE.txt` captured; review both license terms for this build and consider pinning for reproducible future reviews. |
 
 ## Native and operating-system components
