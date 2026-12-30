@@ -230,10 +230,9 @@ jobs:
           test -n "$PYTHON_VERSION"
           test -n "$PYTHON_SHA256"
           test -n "$BASE_IMAGE_DIGEST"
-          PYTHON_MINOR="${PYTHON_VERSION%.*}"
           SOURCE_ARCHIVE="/tmp/Python-$PYTHON_VERSION.tar.xz"
           curl --fail --silent --show-error --location \
-            "https://www.python.org/ftp/python/$PYTHON_MINOR/Python-$PYTHON_VERSION.tar.xz" \
+            "https://www.python.org/ftp/python/$PYTHON_VERSION/Python-$PYTHON_VERSION.tar.xz" \
             --output "$SOURCE_ARCHIVE"
           python scripts/collect_python_runtime_license.py \
             --archive "$SOURCE_ARCHIVE" \
