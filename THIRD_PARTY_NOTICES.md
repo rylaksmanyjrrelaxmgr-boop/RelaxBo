@@ -117,7 +117,9 @@ notices are particularly relevant to functionality exposed through Python wrappe
   before they expire. Record the commit SHA, workflow run ID, and image ID with
   the archived evidence.
 
-- The license-evidence artifact includes `system-executables.json` with the exact FFmpeg `-buildconf` output, version output, executable hash, and linked-library report when available. This is the evidence used to distinguish the Debian FFmpeg build from the separately bundled OpenCV FFmpeg.\n\n- The license-evidence artifact includes `debian-package-copyright-audit.json`,
+- The license-evidence artifact includes `system-executables.json` with the exact FFmpeg `-buildconf` output, version output, executable hash, and linked-library report when available. This is the evidence used to distinguish the Debian FFmpeg build from the separately bundled OpenCV FFmpeg.
+
+- The license-evidence artifact includes `debian-package-copyright-audit.json`,
   which matches each installed Debian binary package (including architecture-
   qualified package names) to its expected `/usr/share/doc/<package>/copyright`
   file. It reports source availability and successful copying into the artifact
