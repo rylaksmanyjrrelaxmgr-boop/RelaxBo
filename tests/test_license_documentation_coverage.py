@@ -127,8 +127,11 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
             "Historical SBOM unresolved-license triage — CI #1204 (superseded by CI #1210)",
             matrix,
         )
-        self.assertIn(
-            "Historical SBOM unresolved-license metadata — CI #1204 (superseded by CI #1210)",
+        # The historical unresolved-license triage is maintained in the review
+        # matrix only; THIRD_PARTY_NOTICES.md intentionally contains no duplicate
+        # CI #1204 section.
+        self.assertNotIn(
+            "Historical SBOM unresolved-license metadata — CI #1204",
             notices,
         )
         self.assertNotIn("The evidence snapshot selected for this review is CI #1208", matrix)
