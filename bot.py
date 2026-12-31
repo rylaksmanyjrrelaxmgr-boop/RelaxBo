@@ -600,6 +600,11 @@ _boot_state: Dict[str, Any] = {
     "port": None,
 }
 
+# Admin restart requests use the normal main() shutdown path. The non-zero
+# process exit is deferred until all async cleanup has completed.
+_ACTIVE_SHUTDOWN_EVENT: Optional[asyncio.Event] = None
+_RESTART_REQUESTED = False
+
 # Main shutdown owns detector executor ordering. The __main__ fallback must
 # not shut the executor a second time after the application lifecycle ran.
 _DETECTOR_SHUTDOWN_MANAGED = False
@@ -2988,13 +2993,21 @@ async def cmd_restart(update, context):
         "🚀 سيتم تشغيله تلقائياً من جديد خلال 30-60 ثانية.",
         parse_mode="HTML"
     )
-    logger.warning("🛑 إعادة تشغيل يدوية (تلقائية) بواسطة الأدمن: %s", user.id)
-    os.kill(os.getpid(), signal.SIGTERM)
-    try:
-        await asyncio.sleep(0.5)
-    except asyncio.CancelledError:
-        pass
-    raise SystemExit(1)
+    global _RESTART_REQUESTED
+    shutdown_event = _ACTIVE_SHUTDOWN_EVENT
+    if shutdown_event is None:
+        logger.error("Admin restart rejected: main shutdown event is unavailable")
+        await msg.reply_text(
+            "❌ تعذّر بدء إعادة التشغيل الآمنة؛ لم يتم إيقاف البوت."
+        )
+        return
+
+    _RESTART_REQUESTED = True
+    logger.warning(
+        "Admin restart requested; graceful shutdown scheduled (user_id=%s)",
+        user.id,
+    )
+    shutdown_event.set()
 
 async def cmd_posts_stats(update, context):
     user = update.effective_user
@@ -3263,9 +3276,12 @@ async def cmd_db_full_check(update, context):
 # ═══════════════════════════════════════════════════════════════════
 
 async def main():
+    global _ACTIVE_SHUTDOWN_EVENT, _RESTART_REQUESTED
     _set_health_ready(False)
     t_start = time.monotonic()
+    _RESTART_REQUESTED = False
     _shutdown_event = asyncio.Event()
+    _ACTIVE_SHUTDOWN_EVENT = _shutdown_event
 
     _early_web_app = None
     _early_runner = None
@@ -4279,6 +4295,8 @@ async def main():
 
         _remove_pid_file()
 
+    if _ACTIVE_SHUTDOWN_EVENT is _shutdown_event:
+        _ACTIVE_SHUTDOWN_EVENT = None
     logger.info("👋 انتهت دورة حياة البوت (%.2fs)", time.monotonic() - t_start)
 
 
@@ -4288,6 +4306,9 @@ if __name__ == "__main__":
         _loop = asyncio.new_event_loop()
         asyncio.set_event_loop(_loop)
         _loop.run_until_complete(main())
+        if _RESTART_REQUESTED:
+            logger.warning("Graceful admin restart cleanup complete; exiting for Render restart")
+            sys.exit(1)
     except KeyboardInterrupt:
         logger.info("\n👋 تم الإيقاف")
     except SystemExit:
