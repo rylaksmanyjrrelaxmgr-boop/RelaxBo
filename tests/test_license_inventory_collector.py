@@ -757,6 +757,7 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
         workflow = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertIn("ARG PYTHON_BASE_IMAGE=python@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2", dockerfile)
         self.assertIn("FROM ${PYTHON_BASE_IMAGE}", dockerfile)
+        self.assertIn('python-version: "3.12.16"', workflow)
         self.assertIn("sed -n 's/^ARG PYTHON_BASE_IMAGE=//p' Dockerfile", workflow)
         self.assertIn('docker pull "$BASE_IMAGE_REFERENCE"', workflow)
         self.assertIn("docker build --pull --tag relaxbo-ci:pr .", workflow)
