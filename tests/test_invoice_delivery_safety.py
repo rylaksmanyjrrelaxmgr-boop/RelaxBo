@@ -327,5 +327,44 @@ class InvoiceDeliverySafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second_deleted, [True])
 
 
+class InvoiceCallbackRetryPropagationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.source = HANDLERS_PATH.read_text(encoding="utf-8")
+        cls.tree = ast.parse(cls.source, filename=str(HANDLERS_PATH))
+        cls.functions = {
+            node.name: node
+            for node in ast.walk(cls.tree)
+            if isinstance(node, ast.AsyncFunctionDef)
+            and node.name in {"handle", "_handle_parameterized"}
+        }
+
+    def _assert_purchase_errors_reraise(self, function_name):
+        node = self.functions.get(function_name)
+        self.assertIsNotNone(node, f"missing callback function {function_name}")
+        guarded_handlers = []
+        for child in ast.walk(node):
+            if not isinstance(child, ast.ExceptHandler):
+                continue
+            handler_source = ast.get_source_segment(self.source, child) or ""
+            if 'data.startswith(("buy_sub_", "buy_gift:"))' in handler_source:
+                guarded_handlers.append(child)
+        self.assertTrue(
+            guarded_handlers,
+            f"{function_name} must explicitly guard invoice callback failures",
+        )
+        for handler in guarded_handlers:
+            self.assertTrue(
+                any(isinstance(item, ast.Raise) for item in ast.walk(handler)),
+                f"{function_name} swallows an invoice callback exception",
+            )
+
+    def test_parameterized_dispatch_propagates_subscription_and_gift_errors(self):
+        self._assert_purchase_errors_reraise("_handle_parameterized")
+
+    def test_top_level_callback_dispatch_propagates_purchase_errors_to_ptb(self):
+        self._assert_purchase_errors_reraise("handle")
+
+
 if __name__ == "__main__":
     unittest.main()
