@@ -79,6 +79,16 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
     def test_review_evidence_snapshot_metadata_is_consistent(self) -> None:
         expected = (
             "CI #1210",
+            "CI #1218",
+            "52865562497",
+            "2d6ff02faac2e7a29d403d905476bca1e3c5c80a",
+            "a695c4f3d9009565ff76e31c23e728b11a33d977",
+            "sha256:3d0285185c836855004df24273987f0a22ac88f5ede5fb5441b132ed29ab3d08",
+            "18288327493",
+            "27eb08ef9ab9f17cd6c7c815cb3fe190f66070e789b1d2b27dbffb02dae46452",
+            "18289066555",
+            "ec2c76624383e32505ca7c0dc92a91961033a52797e081a2a799fa2ec611755f",
+            "2027-03-30T23:52:18Z",
             "52828061453",
             "557fa031306e780a6d4193a2edf80d78372a2b24",
             "bf900419b4933e610f08514f89deece70f5f060c",
@@ -110,6 +120,8 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
         self.assertNotIn("The evidence snapshot selected for this review is CI #1208", matrix)
         self.assertNotIn("Reviewed matching CI image evidence snapshot — CI #1208", notices)
         self.assertNotIn("CI #1208 is current for the PR head", matrix)
+        self.assertNotIn("CI #1210 is current for the PR head", matrix)
+        self.assertIn("the later PR-head verification is CI #1218", matrix)
         self.assertNotIn("Superseded by CI #1208.", notices)
 
 
