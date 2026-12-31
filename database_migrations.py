@@ -334,6 +334,9 @@ _MIGRATIONS_TYPES: Dict[str, List[Tuple[str, str]]] = {
         ("text_hash", "TEXT DEFAULT ''"),
         ("published_at", "TIMESTAMP"),
         ("fail_count", "INTEGER DEFAULT 0"),
+        # Monotonic attempt identity prevents stale workers/admin buttons
+        # from mutating a newer claim for the same post and channel.
+        ("publish_claim_version", "BIGINT DEFAULT 0"),
     ],
     "user_reminder_settings": [
         ("subscription_reminder", "INTEGER DEFAULT 1"),
