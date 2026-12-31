@@ -12,7 +12,7 @@ The evidence snapshot selected for this review is CI #1210 (run `52828061453`), 
 
 **Previous successful PR verification — CI #1218** (run `52865562497`, PR head `2d6ff02faac2e7a29d403d905476bca1e3c5c80a`, workflow merge/source commit `a695c4f3d9009565ff76e31c23e728b11a33d977`): production image `sha256:3d0285185c836855004df24273987f0a22ac88f5ede5fb5441b132ed29ab3d08`; license-evidence artifact `18288327493` (SHA-256 `27eb08ef9ab9f17cd6c7c815cb3fe190f66070e789b1d2b27dbffb02dae46452`); SBOM artifact `18289066555` (SHA-256 `ec2c76624383e32505ca7c0dc92a91961033a52797e081a2a799fa2ec611755f`). All 53 workflow steps passed, including the full regression suite, production Docker build, SPDX/CycloneDX generation, and license evidence collection. `SUMMARY.json` records 62 Python distributions, 140 Python license files, 342/342 Debian copyright files, 2,312 system binary candidates, and zero scan/copy errors. The matching SBOM has 417 SPDX packages and 7,319 CycloneDX components; 98 declared licenses are `NOASSERTION`, 329 conclusions are absent or `NOASSERTION`, and 10 records have both unresolved. Artifact pair expires `2027-03-30T23:52:18Z`. This is a successful technical verification of this exact PR head/image, not legal clearance.
 
-The later PR-head verification is CI #1222; this remains the latest successful PR verification recorded in this historical snapshot.
+the later PR-head verification is CI #1222; this remains the latest successful PR verification recorded in this historical snapshot.
 
 ## Direct Python requirements
 
