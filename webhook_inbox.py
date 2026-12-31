@@ -417,7 +417,7 @@ class WebhookInboxWorker:
         logger.info("Webhook inbox worker started")
 
     async def stop(self, timeout: float = 10.0) -> bool:
-        """Stop the worker and all child tasks, retaining references on timeout."""
+        """Stop claiming new work and drain the active update without cancelling it."""
         self._stopping = True
         worker_task = self._task
         tasks = set(self._inflight_tasks)
@@ -427,18 +427,17 @@ class WebhookInboxWorker:
             self._task = None
             return True
 
-        for task in tasks:
-            if not task.done() and not getattr(task, "cancelling", lambda: 0)():
-                task.cancel()
-
+        # _run processes one claimed update inline. Let it finish the handler,
+        # persist completed/retry status, and stop its lease heartbeat normally.
+        # Cancelling it here can replay side effects after the 120s lease expires.
         done, pending = await asyncio.wait(
             tasks, timeout=max(0.1, float(timeout))
         )
         self._inflight_tasks.difference_update(done)
         if pending:
             logger.error(
-                "Webhook inbox shutdown incomplete: %d task(s) still active; "
-                "references retained",
+                "Webhook inbox graceful drain incomplete: %d task(s) still active; "
+                "references retained and DB close must remain blocked",
                 len(pending),
             )
             return False
