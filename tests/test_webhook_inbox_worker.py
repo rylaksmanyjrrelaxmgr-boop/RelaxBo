@@ -50,15 +50,7 @@ class WebhookInboxWorkerTests(unittest.IsolatedAsyncioTestCase):
 
         async def slow_shutdown():
             started.set()
-            try:
-                await asyncio.Event().wait()
-            except asyncio.CancelledError:
-                while not release.is_set():
-                    try:
-                        await release.wait()
-                    except asyncio.CancelledError:
-                        continue
-                raise
+            await release.wait()
 
         worker = webhook_inbox.WebhookInboxWorker(
             _PTBLikeApplication(), self.db, "sqlite"
@@ -87,15 +79,7 @@ class WebhookInboxWorkerTests(unittest.IsolatedAsyncioTestCase):
 
         async def slow_processing():
             started.set()
-            try:
-                await asyncio.Event().wait()
-            except asyncio.CancelledError:
-                while not release.is_set():
-                    try:
-                        await release.wait()
-                    except asyncio.CancelledError:
-                        continue
-                raise
+            await release.wait()
 
         worker = webhook_inbox.WebhookInboxWorker(
             _PTBLikeApplication(), self.db, "sqlite"
@@ -142,15 +126,7 @@ class WebhookInboxWorkerTests(unittest.IsolatedAsyncioTestCase):
 
         async def slow_shutdown():
             started.set()
-            try:
-                await asyncio.Event().wait()
-            except asyncio.CancelledError:
-                while not release.is_set():
-                    try:
-                        await release.wait()
-                    except asyncio.CancelledError:
-                        continue
-                raise
+            await release.wait()
 
         worker = webhook_inbox.WebhookInboxWorker(
             _PTBLikeApplication(), self.db, "sqlite"
@@ -176,6 +152,51 @@ class WebhookInboxWorkerTests(unittest.IsolatedAsyncioTestCase):
         finally:
             release.set()
             webhook_inbox._WEBHOOK_INBOX_WORKER = previous
+
+    async def test_stop_drains_active_update_before_returning(self):
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        class SlowApplication(_PTBLikeApplication):
+            async def process_update(self, update):
+                started.set()
+                await release.wait()
+
+        worker = webhook_inbox.WebhookInboxWorker(
+            SlowApplication(),
+            self.db,
+            "sqlite",
+            poll_interval=0.1,
+            update_factory=lambda payload, bot: SimpleNamespace(
+                update_id=payload["update_id"]
+            ),
+        )
+        await webhook_inbox.enqueue_update(
+            self.db, 7013, {"update_id": 7013}, now=1000.0
+        )
+        await worker.start()
+        await asyncio.wait_for(started.wait(), timeout=1.0)
+
+        stopped = await worker.stop(timeout=0.02)
+        self.assertFalse(stopped)
+        self.assertIsNotNone(worker._task)
+        self.assertFalse(worker._task.done())
+        row = self.db.conn.execute(
+            "SELECT status, attempts FROM telegram_update_inbox WHERE update_id = ?",
+            (7013,),
+        ).fetchone()
+        self.assertEqual(row["status"], "processing")
+        self.assertEqual(row["attempts"], 1)
+
+        release.set()
+        stopped = await worker.stop(timeout=1.0)
+        self.assertTrue(stopped)
+        row = self.db.conn.execute(
+            "SELECT status, attempts FROM telegram_update_inbox WHERE update_id = ?",
+            (7013,),
+        ).fetchone()
+        self.assertEqual(row["status"], "completed")
+        self.assertEqual(row["attempts"], 1)
 
     async def test_ptb_error_handler_failure_is_retried_not_completed(self):
         claim = await self._claim(7001)
