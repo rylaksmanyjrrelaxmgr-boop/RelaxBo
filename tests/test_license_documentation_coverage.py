@@ -24,6 +24,50 @@ def direct_requirement_names() -> set[str]:
     return names
 
 
+def direct_requirement_versions() -> dict[str, str]:
+    versions = {}
+    for line in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        match = re.match(r"([A-Za-z0-9][A-Za-z0-9._-]*)(.*)", line)
+        if match:
+            versions[normalize_name(match.group(1))] = match.group(2).strip()
+    return versions
+
+
+def documented_requirement_versions(
+    path: Path, section_heading: str, linked_names: bool
+) -> dict[str, str]:
+    text = path.read_text(encoding="utf-8")
+    section_start = text.find(section_heading)
+    if section_start < 0:
+        raise AssertionError(f"Missing documentation section: {section_heading}")
+    section = text[section_start + len(section_heading):]
+    next_heading = re.search(r"\n## ", section)
+    if next_heading:
+        section = section[:next_heading.start()]
+
+    versions = {}
+    for line in section.splitlines():
+        if not line.startswith("|"):
+            continue
+        cells = line.split("|")
+        if len(cells) < 4:
+            continue
+        first_cell = cells[1].strip()
+        version = cells[2].strip()
+        if first_cell.lower() in {"component", "---"} or not first_cell:
+            continue
+        if linked_names:
+            match = re.match(r"\[([^\]]+)\]", first_cell)
+            if not match:
+                continue
+            first_cell = match.group(1)
+        versions[normalize_name(first_cell)] = version
+    return versions
+
+
 def documented_names(path: Path, section_heading: str, linked_names: bool) -> set[str]:
     text = path.read_text(encoding="utf-8")
     section_start = text.find(section_heading)
@@ -75,6 +119,18 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
             f"not present in requirements.txt: {sorted(documented - required)}"
         ))
 
+
+    def test_all_direct_requirement_versions_match_both_documents(self) -> None:
+        required = direct_requirement_versions()
+        for path, heading, linked_names in (
+            (ROOT / "THIRD_PARTY_NOTICES.md", "## Direct Python dependencies", True),
+            (ROOT / "LICENSE_REVIEW_MATRIX.md", "## Direct Python requirements", False),
+        ):
+            documented = documented_requirement_versions(path, heading, linked_names)
+            self.assertEqual(required, documented, (
+                f"Version/specifier mismatches in {path.name}: "
+                f"{ {name: (required.get(name), documented.get(name)) for name in required.keys() | documented.keys() if required.get(name) != documented.get(name)} }"
+            ))
 
     def test_review_evidence_snapshot_metadata_is_consistent(self) -> None:
         expected = (
