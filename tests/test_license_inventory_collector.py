@@ -771,6 +771,11 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
             "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0",
             workflow,
         )
+        self.assertIn(
+            "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2",
+            workflow,
+        )
+        self.assertNotIn("actions/upload-artifact@v", workflow)
         self.assertNotIn("actions/checkout@v", workflow)
         self.assertNotIn("actions/setup-python@v", workflow)
         self.assertIn('SYFT_VERSION="1.58.0"', workflow)
