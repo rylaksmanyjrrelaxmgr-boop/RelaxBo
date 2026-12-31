@@ -762,6 +762,21 @@ class LicenseInventoryCoverageTests(unittest.TestCase):
         self.assertIn("docker build --pull --tag relaxbo-ci:pr .", workflow)
         self.assertIn('RELAXBO_BASE_IMAGE_REFERENCE=$BASE_IMAGE_REFERENCE', workflow)
         self.assertNotIn('PYTHON_BASE_IMAGE=$BASE_IMAGE_DIGEST', workflow)
+        self.assertIn(
+            "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
+            workflow,
+        )
+        self.assertIn(
+            "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0",
+            workflow,
+        )
+        self.assertNotIn("actions/checkout@v", workflow)
+        self.assertNotIn("actions/setup-python@v", workflow)
+        self.assertIn('SYFT_VERSION="1.58.0"', workflow)
+        self.assertIn(
+            "8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8",
+            workflow,
+        )
 
 
 if __name__ == "__main__":
