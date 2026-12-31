@@ -128,7 +128,7 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
             "52983049559",
             "c4fa617e100e0db5006723131b272547283e0500",
             "aa4cbe71432f4277ce05e00d6dfdabea1a790bc9",
-            "sha256:82eb8f1aab869b1823ea17c7ca5c4bf60b9ab48a9bb94ce481de3321c8f2d",
+            "sha256:82eb8f1aab869b1823ea17c7ca5c4bf60b9ab48a9bb94ce481281de3321c8f2d",
             "18336903135",
             "8ba208e304e9859a6bfd6009f3ec4f6466e53c5dab88e6c72a2bb8aba8c35861",
             "18336763374",
