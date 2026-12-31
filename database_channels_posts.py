@@ -1908,7 +1908,8 @@ class ChannelsPostsMixin:
         require_due_schedule: bool = False,
         expected_schedule_marker=None,
         validate_schedule_marker: bool = False,
-    ) -> bool:
+        return_claim_version: bool = False,
+    ) -> bool | int:
         """Atomically claim a pending post before any Telegram API call.
 
         published=2 is an in-flight/ambiguous state. It is deliberately not
@@ -1993,11 +1994,20 @@ class ChannelsPostsMixin:
                     return False
             affected = await self._execute_with_conn(
                 conn,
-                "UPDATE posts SET published = 2 "
+                "UPDATE posts SET published = 2, "
+                "publish_claim_version = COALESCE(publish_claim_version, 0) + 1 "
                 "WHERE id = ? AND channel_db_id = ? AND published = 0 "
                 "AND (fail_count IS NULL OR fail_count < 3)",
                 post_id, channel_db_id,
             )
+            claim_version = None
+            if affected > 0 and return_claim_version:
+                claim_version = await self._fetchval_with_conn(
+                    conn,
+                    "SELECT publish_claim_version FROM posts "
+                    "WHERE id = ? AND channel_db_id = ? AND published = 2",
+                    post_id, channel_db_id,
+                )
         if affected <= 0:
             logger.info(
                 "PUBLISH-CLAIM-REJECTED post=%s channel=%s; "
@@ -2016,13 +2026,25 @@ class ChannelsPostsMixin:
                 post_id, cache_error, exc_info=True,
             )
         logger.info(
-            "PUBLISH-CLAIM-ACQUIRED post=%s channel=%s",
+            "PUBLISH-CLAIM-ACQUIRED post=%s channel=%s version=%s",
             post_id, channel_db_id,
+            claim_version if return_claim_version else "hidden",
         )
+        if return_claim_version:
+            try:
+                return int(claim_version)
+            except (TypeError, ValueError):
+                logger.critical(
+                    "PUBLISH-CLAIM-VERSION-MISSING post=%s channel=%s; "
+                    "refusing delivery without an attempt identity",
+                    post_id, channel_db_id,
+                )
+                return False
         return True
 
     async def release_post_publish_claim(
-        self, post_id: int, channel_db_id: int,
+        self, post_id: int, channel_db_id: int, *,
+        claim_version: int | None = None,
     ) -> bool:
         """Release a claim only after a definitive pre-delivery rejection.
 
@@ -2060,11 +2082,16 @@ class ChannelsPostsMixin:
                 )
                 return False
 
-            claim_exists = await self._fetchval_with_conn(
-                conn,
+            claim_sql = (
                 "SELECT 1 FROM posts WHERE id = ? AND channel_db_id = ? "
-                "AND published = 2",
-                post_id, channel_db_id,
+                "AND published = 2"
+            )
+            claim_params = [post_id, channel_db_id]
+            if claim_version is not None:
+                claim_sql += " AND publish_claim_version = ?"
+                claim_params.append(claim_version)
+            claim_exists = await self._fetchval_with_conn(
+                conn, claim_sql, *claim_params,
             )
             if not claim_exists:
                 logger.warning(
@@ -2073,11 +2100,16 @@ class ChannelsPostsMixin:
                 )
                 return False
 
-            affected = await self._execute_with_conn(
-                conn,
+            release_sql = (
                 "UPDATE posts SET published = 0 "
-                "WHERE id = ? AND channel_db_id = ? AND published = 2",
-                post_id, channel_db_id,
+                "WHERE id = ? AND channel_db_id = ? AND published = 2"
+            )
+            release_params = [post_id, channel_db_id]
+            if claim_version is not None:
+                release_sql += " AND publish_claim_version = ?"
+                release_params.append(claim_version)
+            affected = await self._execute_with_conn(
+                conn, release_sql, *release_params,
             )
             if affected <= 0:
                 return False
@@ -2105,6 +2137,7 @@ class ChannelsPostsMixin:
     async def ban_channel_after_publish_forbidden(
         self, channel_db_id: int, post_id: int, *,
         release_claim: bool,
+        claim_version: int | None = None,
     ) -> bool:
         """Atomically stop new claims and optionally release a definitive rejection.
 
@@ -2166,11 +2199,16 @@ class ChannelsPostsMixin:
                 return False
 
             if release_claim:
-                released = await self._execute_with_conn(
-                    conn,
+                release_sql = (
                     "UPDATE posts SET published = 0 "
-                    "WHERE id = ? AND channel_db_id = ? AND published = 2",
-                    post_id, channel_db_id,
+                    "WHERE id = ? AND channel_db_id = ? AND published = 2"
+                )
+                release_params = [post_id, channel_db_id]
+                if claim_version is not None:
+                    release_sql += " AND publish_claim_version = ?"
+                    release_params.append(claim_version)
+                released = await self._execute_with_conn(
+                    conn, release_sql, *release_params,
                 )
                 if released <= 0:
                     logger.error(
