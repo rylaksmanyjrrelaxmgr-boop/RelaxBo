@@ -178,21 +178,21 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
                 with self.subTest(filename=filename, value=value):
                     self.assertIn(value, content)
 
-        self.assertIn("PR verification snapshot — CI #1232", matrix)
+        self.assertIn("PR image-evidence snapshot — CI #1245", matrix)
         self.assertIn("Previous successful PR verification — CI #1219", matrix)
         self.assertIn("Previous successful PR verification — CI #1218", matrix)
         self.assertIn("Previous successful PR verification — CI #1219", notices)
         latest = (
-            "CI #1232",
-            "52992724251",
-            "7d44f10369db7fd418d143c68b56cfc4664a7f18",
-            "2825899662843589384d349e2e6387f8ed7369e1",
-            "sha256:280e839ab0215d7d0d4d6e4a08e99a5bdb7da755f217e419a49372144a8d060b",
-            "18340354250",
-            "7ed0b6a97ced028401be6c96a318acfae21979127a6e8a3fc11ec9097e6bca85",
-            "18340334351",
-            "6f658fe56f3a1e040e0192e2d281d7ce06b8729f9ec85b1a2af858f5de528246",
-            "2027-03-31T15:41:56Z",
+            "CI #1245",
+            "52994412546",
+            "54c09c380befc26e381214ab02f10dd53f1e4d21",
+            "b5dc74e038265606156962ec68c209a7bdf3c431",
+            "sha256:88ea2d7e9853ff81d9c7cb1ec0090a7887a9c17c65bcf141c70a91073e7ae08c",
+            "18341393405",
+            "165469a67724b0ea39e4642c224d5acae95551eeb798ebe8cc11e2542341b0f7",
+            "18342172890",
+            "31bbb350d9ecfd1ebe5c87bb52e863292523d0545b94043449b527120fde3050",
+            "2027-03-31T15:53:22Z",
         )
         for filename, content in (
             ("LICENSE_REVIEW_MATRIX.md", matrix),
@@ -203,7 +203,7 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
                     self.assertIn(value, content)
         self.assertIn("Previous successful PR verification — CI #1218", notices)
         self.assertIn(
-            "SBOM unresolved-license triage — CI #1232",
+            "SBOM unresolved-license triage — CI #1245",
             matrix,
         )
         self.assertIn("speech_recognition/flac-win32.exe", matrix)
@@ -216,7 +216,7 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
         self.assertNotIn("Reviewed matching CI image evidence snapshot — CI #1208", notices)
         self.assertNotIn("CI #1208 is current for the PR head", matrix)
         self.assertNotIn("CI #1210 is current for the PR head", matrix)
-        self.assertIn("CI #1232 is retained above as a dated evidence snapshot", matrix)
+        self.assertIn("CI #1245 is retained above as a dated image-evidence snapshot", matrix)
         self.assertNotIn("Latest successful PR verification — CI #1222", matrix)
         self.assertNotIn("Superseded by CI #1208.", notices)
 
