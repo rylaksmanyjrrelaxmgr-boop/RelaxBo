@@ -203,9 +203,12 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
                     self.assertIn(value, content)
         self.assertIn("Previous successful PR verification — CI #1218", notices)
         self.assertIn(
-            "Historical SBOM unresolved-license triage — CI #1204 (superseded by CI #1210)",
+            "SBOM unresolved-license triage — CI #1232",
             matrix,
         )
+        self.assertIn("speech_recognition/flac-win32.exe", matrix)
+        self.assertIn("python-runtime/manifest.json", matrix)
+        self.assertIn("OpenCV-wheel FFmpeg 5.1.4", matrix)
         # The historical unresolved-license triage is maintained in the review
         # matrix only; THIRD_PARTY_NOTICES.md intentionally contains no duplicate
         # CI #1204 section.
