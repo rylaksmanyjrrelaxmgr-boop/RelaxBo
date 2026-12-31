@@ -6469,7 +6469,9 @@ class Database(
             ok = await self._upsert_setting(
                 conn, "tables_hash", tables_hash)
             if not ok:
-                logger.error("❌ فشل حفظ tables_hash الجديد")
+                raise RuntimeError(
+                    "failed to persist the required tables_hash marker"
+                )
             stored_tables_hash = tables_hash
 
         if stored_tables_hash != tables_hash:
@@ -6485,6 +6487,9 @@ class Database(
                     f"❌ _create_tables فشل: {_ct_e} — "
                     f"تحقّق من database_tables.py",
                     exc_info=True)
+                raise RuntimeError(
+                    "required core table creation failed"
+                ) from _ct_e
 
             if USE_POSTGRES and not await self._pg_check_tx_alive(conn):
                 logger.error(
@@ -6510,7 +6515,9 @@ class Database(
             ok = await self._upsert_setting(
                 conn, "tables_hash", tables_hash)
             if not ok:
-                logger.error("❌ فشل حفظ tables_hash")
+                raise RuntimeError(
+                    "failed to persist the required tables_hash marker"
+                )
         else:
             logger.info("⏩ الجداول موجودة — تخطي create_tables")
 
@@ -6544,6 +6551,15 @@ class Database(
                 self._migrate_schema, conn,
                 on_fail="log",
             )
+            if not migration_ok:
+                logger.error(
+                    "❌ schema migration failed; bootstrap_hash was not updated "
+                    "and startup must stop so the migration can be retried: %s",
+                    migration_error,
+                )
+                raise RuntimeError(
+                    "required schema migration failed"
+                ) from migration_error
 
             await self._run_with_savepoint(
                 conn, "sp_init_default_data",
@@ -6552,17 +6568,11 @@ class Database(
             )
 
             elapsed = time.monotonic() - t_mig
-
-            if migration_ok:
-                ok = await self._upsert_setting(
-                    conn, "bootstrap_hash", current_hash)
-                if not ok:
-                    logger.error("❌ فشل حفظ bootstrap_hash")
-            else:
-                logger.error(
-                    "❌ schema migration failed; bootstrap_hash was not updated "
-                    "so the migration will be retried on next startup: %s",
-                    migration_error,
+            ok = await self._upsert_setting(
+                conn, "bootstrap_hash", current_hash)
+            if not ok:
+                raise RuntimeError(
+                    "failed to persist the required bootstrap_hash marker"
                 )
             logger.info(f"✅ ترحيل في {elapsed:.2f}s")
 
@@ -6612,7 +6622,11 @@ class Database(
                 self._in_bootstrap_tx = True
                 try:
                     async with self.transaction() as conn:
-                        await self._do_bootstrap_inner(conn)
+                        bootstrap_ok = await self._do_bootstrap_inner(conn)
+                        if not bootstrap_ok:
+                            raise RuntimeError(
+                                "database bootstrap returned an unsuccessful result"
+                            )
                 finally:
                     self._in_bootstrap_tx = False
 
