@@ -2008,6 +2008,15 @@ class ChannelsPostsMixin:
                     "WHERE id = ? AND channel_db_id = ? AND published = 2",
                     post_id, channel_db_id,
                 )
+                if claim_version is None:
+                    logger.critical(
+                        "PUBLISH-CLAIM-VERSION-MISSING post=%s channel=%s; "
+                        "rolling back claim acquisition",
+                        post_id, channel_db_id,
+                    )
+                    raise RuntimeError(
+                        "publish claim version could not be confirmed"
+                    )
         if affected <= 0:
             logger.info(
                 "PUBLISH-CLAIM-REJECTED post=%s channel=%s; "
@@ -2168,11 +2177,16 @@ class ChannelsPostsMixin:
             if not channel_exists:
                 return False
 
-            claim_exists = await self._fetchval_with_conn(
-                conn,
+            claim_sql = (
                 "SELECT 1 FROM posts WHERE id = ? AND channel_db_id = ? "
-                "AND published = 2",
-                post_id, channel_db_id,
+                "AND published = 2"
+            )
+            claim_params = [post_id, channel_db_id]
+            if claim_version is not None:
+                claim_sql += " AND publish_claim_version = ?"
+                claim_params.append(claim_version)
+            claim_exists = await self._fetchval_with_conn(
+                conn, claim_sql, *claim_params,
             )
             if not claim_exists:
                 logger.error(
