@@ -32,7 +32,10 @@ def direct_requirement_versions() -> dict[str, str]:
             continue
         match = re.match(r"([A-Za-z0-9][A-Za-z0-9._-]*)(.*)", line)
         if match:
-            versions[normalize_name(match.group(1))] = match.group(2).strip()
+            specifier = match.group(2).strip()
+            versions[normalize_name(match.group(1))] = (
+                specifier[2:] if specifier.startswith("==") else specifier
+            )
     return versions
 
 
