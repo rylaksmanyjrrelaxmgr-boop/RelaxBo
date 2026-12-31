@@ -178,21 +178,21 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
                 with self.subTest(filename=filename, value=value):
                     self.assertIn(value, content)
 
-        self.assertIn("PR verification snapshot — CI #1229", matrix)
+        self.assertIn("PR verification snapshot — CI #1232", matrix)
         self.assertIn("Previous successful PR verification — CI #1219", matrix)
         self.assertIn("Previous successful PR verification — CI #1218", matrix)
         self.assertIn("Previous successful PR verification — CI #1219", notices)
         latest = (
-            "CI #1229",
-            "52985761320",
-            "70d5f187acdfeae0dd434f1d0d7a3c15d3e87cba",
-            "a2e24f43fa6fbf7d677600bcb98e5006f562bff5",
-            "sha256:c44d0cb5b016f28b987316dfc5c564460d074b44b1841f68ffa41946f4c42138",
-            "18339450174",
-            "099fbf7346fe472dae692b691536d15fd2af52d551dfa358e6fcaffa1a7169ad",
-            "18338731887",
-            "7a500e5049fbae502cbd9e204b2fed0e693c7c6b7dcf4ffbefa41e465961efbb",
-            "2027-03-31T14:55:21Z",
+            "CI #1232",
+            "52992724251",
+            "7d44f10369db7fd418d143c68b56cfc4664a7f18",
+            "2825899662843589384d349e2e6387f8ed7369e1",
+            "sha256:280e839ab0215d7d0d4d6e4a08e99a5bdb7da755f217e419a49372144a8d060b",
+            "18340354250",
+            "7ed0b6a97ced028401be6c96a318acfae21979127a6e8a3fc11ec9097e6bca85",
+            "18340334351",
+            "6f658fe56f3a1e040e0192e2d281d7ce06b8729f9ec85b1a2af858f5de528246",
+            "2027-03-31T15:41:56Z",
         )
         for filename, content in (
             ("LICENSE_REVIEW_MATRIX.md", matrix),
@@ -217,7 +217,7 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
         self.assertNotIn("Reviewed matching CI image evidence snapshot — CI #1208", notices)
         self.assertNotIn("CI #1208 is current for the PR head", matrix)
         self.assertNotIn("CI #1210 is current for the PR head", matrix)
-        self.assertIn("CI #1229 is retained above as a dated evidence snapshot", matrix)
+        self.assertIn("CI #1232 is retained above as a dated evidence snapshot", matrix)
         self.assertNotIn("Latest successful PR verification — CI #1222", matrix)
         self.assertNotIn("Superseded by CI #1208.", notices)
 
