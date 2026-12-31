@@ -5053,6 +5053,30 @@ class Database(
                     tables_processed += 1
                 except Exception as e:
                     logger.warning(f"⚠️ {table}: {e}")
+
+            # Batch migration helpers may log DDL failures instead of raising.
+            # Re-read the schema and refuse to mark bootstrap complete while
+            # any declared migration column is still missing.
+            migrated_columns = await self._fetch_all_columns_map(
+                conn, list(migrations.keys())
+            )
+            missing_migration_columns = {
+                table: sorted(
+                    col for col, _ in columns
+                    if col not in migrated_columns.get(table, set())
+                )
+                for table, columns in migrations.items()
+                if any(
+                    col not in migrated_columns.get(table, set())
+                    for col, _ in columns
+                )
+            }
+            if missing_migration_columns:
+                raise RuntimeError(
+                    "Required schema migrations missing: "
+                    f"{missing_migration_columns}"
+                )
+
             # Verify payment-term snapshot columns after batch migrations.
             # The batch helper can log DDL errors instead of raising.
             required_payment_columns = {
