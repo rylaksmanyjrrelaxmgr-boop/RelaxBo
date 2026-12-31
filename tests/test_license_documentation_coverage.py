@@ -209,13 +209,9 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
         self.assertIn("speech_recognition/flac-win32.exe", matrix)
         self.assertIn("python-runtime/manifest.json", matrix)
         self.assertIn("OpenCV-wheel FFmpeg 5.1.4", matrix)
-        # The historical unresolved-license triage is maintained in the review
-        # matrix only; THIRD_PARTY_NOTICES.md intentionally contains no duplicate
-        # CI #1204 section.
-        self.assertNotIn(
-            "Historical SBOM unresolved-license metadata — CI #1204",
-            notices,
-        )
+        # Detailed unresolved-license triage is maintained in the review
+        # matrix; THIRD_PARTY_NOTICES.md does not duplicate that section.
+        self.assertNotIn("SBOM unresolved-license triage — CI #1232", notices)
         self.assertNotIn("The evidence snapshot selected for this review is CI #1208", matrix)
         self.assertNotIn("Reviewed matching CI image evidence snapshot — CI #1208", notices)
         self.assertNotIn("CI #1208 is current for the PR head", matrix)
