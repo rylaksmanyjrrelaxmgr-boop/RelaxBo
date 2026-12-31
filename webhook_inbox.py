@@ -416,8 +416,8 @@ class WebhookInboxWorker:
         )
         logger.info("Webhook inbox worker started")
 
-    async def stop(self, timeout: float = 10.0) -> bool:
-        """Stop claiming new work and drain the active update without cancelling it."""
+    async def stop(self, timeout: Optional[float] = 10.0) -> bool:
+        """Stop claiming work and drain active updates without cancelling them."""
         self._stopping = True
         worker_task = self._task
         tasks = set(self._inflight_tasks)
@@ -430,9 +430,15 @@ class WebhookInboxWorker:
         # _run processes one claimed update inline. Let it finish the handler,
         # persist completed/retry status, and stop its lease heartbeat normally.
         # Cancelling it here can replay side effects after the 120s lease expires.
-        done, pending = await asyncio.wait(
-            tasks, timeout=max(0.1, float(timeout))
-        )
+        if timeout is None:
+            logger.warning(
+                "Webhook inbox waiting for active update(s) to finish before restart"
+            )
+            done, pending = await asyncio.wait(tasks)
+        else:
+            done, pending = await asyncio.wait(
+                tasks, timeout=max(0.1, float(timeout))
+            )
         self._inflight_tasks.difference_update(done)
         if pending:
             logger.error(
@@ -642,7 +648,7 @@ async def start_webhook_inbox_worker(app: Any, db: Any, db_type: str) -> None:
     _WEBHOOK_INBOX_WORKER = worker
 
 
-async def stop_webhook_inbox_worker(timeout: float = 10.0) -> bool:
+async def stop_webhook_inbox_worker(timeout: Optional[float] = 10.0) -> bool:
     """Stop the worker before closing application/database resources."""
     global _WEBHOOK_INBOX_WORKER
     worker = _WEBHOOK_INBOX_WORKER
