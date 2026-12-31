@@ -6799,13 +6799,20 @@ class Database(
 
     async def initialize_db(self) -> bool:
         result = await self._bootstrap(with_background=True)
-        if result:
-            try:
-                await self._migrate_penalty_defaults()
-            except Exception as _pm_e:
-                logger.warning("v5.7.76 penalty migration: %s", _pm_e)
-            logger.info("✅ تم تهيئة DB")
-        return result
+        if not result:
+            return False
+        try:
+            await self._migrate_penalty_defaults()
+        except Exception as _pm_e:
+            logger.error(
+                "❌ v5.7.76 penalty migration failed; refusing to report "
+                "database initialization as successful: %s",
+                _pm_e,
+                exc_info=True,
+            )
+            return False
+        logger.info("✅ تم تهيئة DB")
+        return True
 
     pre_initialize = initialize_db
 
