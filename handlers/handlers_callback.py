@@ -5176,7 +5176,7 @@ class CallbackHandlers:
                     "إلغاء والاحتفاظ بالحجز",
                     callback_data=(
                          f"admin_pub_claim:{post_id}:{channel_db_id}:"
-                         f"{claim_version}")],
+                         f"{claim_version}"))],
             ])
             await safe_edit(
                 query,
