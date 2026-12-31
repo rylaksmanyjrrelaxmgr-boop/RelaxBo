@@ -112,6 +112,15 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         self.assertIn("bootstrap_ok = await self._do_bootstrap_inner(conn)", DATABASE)
         self.assertIn("if not bootstrap_ok:", DATABASE)
 
+        initialize = DATABASE[
+            DATABASE.index("async def initialize_db"):
+            DATABASE.index("pre_initialize = initialize_db")
+        ]
+        self.assertIn("if not result:", initialize)
+        self.assertIn("penalty migration failed", initialize)
+        self.assertIn("return False", initialize)
+        self.assertIn('logger.info("✅ تم تهيئة DB")', initialize)
+
     def test_bot_startup_stops_when_database_initialization_returns_false(self):
         start = BOT.index("    t0 = time.monotonic()", BOT.index("async def main"))
         end = BOT.index("    # 🆕 v5.7.27", start)
