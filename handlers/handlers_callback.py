@@ -1434,6 +1434,14 @@ class CallbackHandlers:
                 update, context, query, user_id, lang, data)
             if handled: return
         except Exception as e:
+            if data.startswith(("buy_sub_", "buy_gift:")):
+                logger.error(
+                    "❌ invoice callback failed; propagating to durable update "
+                    "retry handler | update_id=%s data=%s",
+                    getattr(update, "update_id", None), data, exc_info=True,
+                )
+                _metrics_inc('callbacks_failed')
+                raise
             logger.error(f"❌ param outer: {e}", exc_info=True)
             _metrics_inc('callbacks_failed')
             try:
@@ -2188,10 +2196,24 @@ class CallbackHandlers:
                 return True
             return False
         except BadRequest as e:
+            if data.startswith(("buy_sub_", "buy_gift:")):
+                logger.error(
+                    "❌ invoice callback BadRequest; propagating for durable "
+                    "retry | update_id=%s data=%s",
+                    getattr(update, "update_id", None), data, exc_info=True,
+                )
+                raise
             if "query is too old" not in str(e).lower():
                 logger.error(f"❌ param BadRequest: {e}", exc_info=True)
             return True
         except Exception as e:
+            if data.startswith(("buy_sub_", "buy_gift:")):
+                logger.error(
+                    "❌ invoice callback failed; propagating for durable "
+                    "retry | update_id=%s data=%s",
+                    getattr(update, "update_id", None), data, exc_info=True,
+                )
+                raise
             logger.error(f"❌ param: {e}", exc_info=True)
             try:
                 await safe_edit(query,
