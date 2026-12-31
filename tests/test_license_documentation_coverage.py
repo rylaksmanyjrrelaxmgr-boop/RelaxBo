@@ -211,7 +211,7 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
         self.assertIn("OpenCV-wheel FFmpeg 5.1.4", matrix)
         # Detailed unresolved-license triage is maintained in the review
         # matrix; THIRD_PARTY_NOTICES.md does not duplicate that section.
-        self.assertNotIn("SBOM unresolved-license triage — CI #1232", notices)
+        self.assertNotIn("SBOM unresolved-license triage — CI #1245", notices)
         self.assertNotIn("The evidence snapshot selected for this review is CI #1208", matrix)
         self.assertNotIn("Reviewed matching CI image evidence snapshot — CI #1208", notices)
         self.assertNotIn("CI #1208 is current for the PR head", matrix)
