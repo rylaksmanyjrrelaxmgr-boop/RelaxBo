@@ -14,9 +14,38 @@ The evidence snapshot selected for this review is CI #1210 (run `52828061453`), 
 
 ## Direct Python requirements
 
-| Component | Requirement | Currently identified license | Review status / next action |
+| Component | Required version | Identified license | Review notes (see matching upstream notice) |
 |---|---:|---|---|
-| python-telegram-bot | 22.8 | LGPL-3.0-only (selected library license) | Upstream v22.8 docs identify LGPL-3 for the library and state applications using it need not themselves be LGPL. Preserve upstream notices; reassess if modifying or redistributing the library itself. |
-| python-dotenv | 1.0.1 | BSD-3-Clause | CI #1196 confirms image presence and collected license evidence; verify the complete notice text and required attribution. |
-| nest-asyncio | 1.6.0 | BSD | CI #1196 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
-| cachetools | 5.5.0 | MIT | CI #1196 confirms this distribution is present in the production image and its license evidence was collected; review the full upstream license text and preserve all required attribution/notice terms. |
+| python-telegram-bot | 22.8 | LGPL-3.0-only (selected library license) | Upstream v22.8 documentation identifies LGPL-3 for the library and states that applications using it need not themselves be LGPL. The distribution also includes a dual-license notice offering GPLv3 or LGPLv3; this project records LGPL-3.0-only for use of the unmodified library. Preserve the upstream license texts; reassess if modifying or redistributing the library itself. |
+| python-dotenv | 1.0.1 | BSD-3-Clause |  |
+| nest-asyncio | 1.6.0 | BSD |  |
+| cachetools | 5.5.0 | MIT |  |
+| psutil | 6.1.0 | BSD-3-Clause |  |
+| cryptography | 43.0.3 | Apache-2.0 OR BSD-3-Clause | Upstream offers the alternative licenses. |
+| asyncpg | 0.32.0 | Apache-2.0 |  |
+| asyncmy | 0.3.0 | Apache-2.0 |  |
+| aiosqlite | 0.20.0 | MIT |  |
+| aiohttp | 3.10.10 | Apache-2.0 |  |
+| aiofiles | 24.1.0 | Apache-2.0 |  |
+| requests | 2.32.3 | Apache-2.0 |  |
+| urllib3 | 2.2.3 | MIT |  |
+| chardet | 5.2.0 | LGPL-2.1-or-later |  |
+| charset-normalizer | 3.4.0 | MIT |  |
+| python-multipart | 0.0.17 | Apache-2.0 |  |
+| Pillow | 13.0.0 | MIT-CMU |  |
+| qrcode | 8.0 | BSD | See the license file included with the exact upstream release. |
+| opencv-python-headless | 4.10.0.84 | MIT (wrapper); Apache-2.0 (OpenCV) | The wheel bundles FFmpeg under LGPL-2.1 and may contain other third-party binaries; retain and consult the wheel's `LICENSE-3RD-PARTY.txt` for the complete component notices. |
+| pytesseract | 0.3.13 | Apache-2.0 | Python wrapper; native Tesseract is listed separately below. |
+| pyzbar | 0.1.9 | MIT | The native ZBar shared library is LGPL-2.1; see below. |
+| SpeechRecognition | 3.10.4 | BSD-3-Clause | The tested distribution includes CMU Sphinx language/data files with a BSD-style notice and separate FLAC executables accompanied by a GPL-2.0 license text. PyAudio is a separate optional package, not part of the SpeechRecognition distribution; it does not appear in this image's 62-distribution inventory or SBOM. These component licenses do not change the SpeechRecognition library's BSD-3-Clause license; retain the bundled notices. |
+| pydub | 0.25.1 | MIT |  |
+| pandas | 2.2.3 | BSD-3-Clause |  |
+| openpyxl | 3.1.5 | MIT |  |
+| plotly | 5.24.1 | MIT |  |
+| ReportLab | 4.2.5 | BSD | See the upstream `license.txt` for the full terms and copyright notices. |
+| Markdown | 3.7 | BSD-3-Clause |  |
+| bleach | 6.1.0 | Apache-2.0 |  |
+| Jinja2 | 3.1.4 | BSD |  |
+| deep-translator | 1.11.4 | MIT |  |
+| python-whois | 0.9.5 | MIT |  |
+| regex | >=2024.5.15 | Apache-2.0 AND CNRI-Python | The requirement is a lower bound, not an exact pin. The exact version resolved by each production build must be read from that build's evidence artifact. Review the installed distribution's bundled license file for the applicable Apache-2.0 and CNRI Python 1.6 terms; do not infer the resolved version from this requirements constraint. |
