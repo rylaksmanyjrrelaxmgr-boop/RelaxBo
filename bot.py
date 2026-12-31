@@ -4138,7 +4138,9 @@ async def main():
         _shutdown_dependencies_stopped = True
         try:
             _webhook_stopped = await _utils_module.webhook_inbox.stop_webhook_inbox_worker(
-                timeout=10.0
+                # A user-requested restart must not abandon the claimed command
+                # update: wait until its handler and durable completion finish.
+                timeout=None if _RESTART_REQUESTED else 10.0
             )
             if _webhook_stopped is False:
                 _shutdown_dependencies_stopped = False
