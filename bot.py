@@ -3371,9 +3371,14 @@ async def main():
 
     t0 = time.monotonic()
     if hasattr(DB, 'pre_initialize'):
-        await DB.pre_initialize()
+        _db_init_ok = await DB.pre_initialize()
     else:
-        await initialize_db()
+        _db_init_ok = await initialize_db()
+    if not _db_init_ok:
+        logger.critical(
+            "❌ DB bootstrap failed; refusing to start handlers or report readiness"
+        )
+        raise RuntimeError("database initialization failed")
     logger.info("⏱️ DB init: %.2fs", time.monotonic() - t0)
 
     # 🆕 v5.7.27: حُذف _log_index_recommendations() — كان يطبع توصيات

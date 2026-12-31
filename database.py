@@ -5053,6 +5053,30 @@ class Database(
                     tables_processed += 1
                 except Exception as e:
                     logger.warning(f"⚠️ {table}: {e}")
+
+            # Batch migration helpers may log DDL failures instead of raising.
+            # Re-read the schema and refuse to mark bootstrap complete while
+            # any declared migration column is still missing.
+            migrated_columns = await self._fetch_all_columns_map(
+                conn, list(migrations.keys())
+            )
+            missing_migration_columns = {
+                table: sorted(
+                    col for col, _ in columns
+                    if col not in migrated_columns.get(table, set())
+                )
+                for table, columns in migrations.items()
+                if any(
+                    col not in migrated_columns.get(table, set())
+                    for col, _ in columns
+                )
+            }
+            if missing_migration_columns:
+                raise RuntimeError(
+                    "Required schema migrations missing: "
+                    f"{missing_migration_columns}"
+                )
+
             # Verify payment-term snapshot columns after batch migrations.
             # The batch helper can log DDL errors instead of raising.
             required_payment_columns = {
@@ -6469,7 +6493,9 @@ class Database(
             ok = await self._upsert_setting(
                 conn, "tables_hash", tables_hash)
             if not ok:
-                logger.error("❌ فشل حفظ tables_hash الجديد")
+                raise RuntimeError(
+                    "failed to persist the required tables_hash marker"
+                )
             stored_tables_hash = tables_hash
 
         if stored_tables_hash != tables_hash:
@@ -6485,6 +6511,9 @@ class Database(
                     f"❌ _create_tables فشل: {_ct_e} — "
                     f"تحقّق من database_tables.py",
                     exc_info=True)
+                raise RuntimeError(
+                    "required core table creation failed"
+                ) from _ct_e
 
             if USE_POSTGRES and not await self._pg_check_tx_alive(conn):
                 logger.error(
@@ -6510,7 +6539,9 @@ class Database(
             ok = await self._upsert_setting(
                 conn, "tables_hash", tables_hash)
             if not ok:
-                logger.error("❌ فشل حفظ tables_hash")
+                raise RuntimeError(
+                    "failed to persist the required tables_hash marker"
+                )
         else:
             logger.info("⏩ الجداول موجودة — تخطي create_tables")
 
@@ -6544,6 +6575,15 @@ class Database(
                 self._migrate_schema, conn,
                 on_fail="log",
             )
+            if not migration_ok:
+                logger.error(
+                    "❌ schema migration failed; bootstrap_hash was not updated "
+                    "and startup must stop so the migration can be retried: %s",
+                    migration_error,
+                )
+                raise RuntimeError(
+                    "required schema migration failed"
+                ) from migration_error
 
             await self._run_with_savepoint(
                 conn, "sp_init_default_data",
@@ -6552,17 +6592,11 @@ class Database(
             )
 
             elapsed = time.monotonic() - t_mig
-
-            if migration_ok:
-                ok = await self._upsert_setting(
-                    conn, "bootstrap_hash", current_hash)
-                if not ok:
-                    logger.error("❌ فشل حفظ bootstrap_hash")
-            else:
-                logger.error(
-                    "❌ schema migration failed; bootstrap_hash was not updated "
-                    "so the migration will be retried on next startup: %s",
-                    migration_error,
+            ok = await self._upsert_setting(
+                conn, "bootstrap_hash", current_hash)
+            if not ok:
+                raise RuntimeError(
+                    "failed to persist the required bootstrap_hash marker"
                 )
             logger.info(f"✅ ترحيل في {elapsed:.2f}s")
 
@@ -6612,7 +6646,11 @@ class Database(
                 self._in_bootstrap_tx = True
                 try:
                     async with self.transaction() as conn:
-                        await self._do_bootstrap_inner(conn)
+                        bootstrap_ok = await self._do_bootstrap_inner(conn)
+                        if not bootstrap_ok:
+                            raise RuntimeError(
+                                "database bootstrap returned an unsuccessful result"
+                            )
                 finally:
                     self._in_bootstrap_tx = False
 
@@ -6761,13 +6799,20 @@ class Database(
 
     async def initialize_db(self) -> bool:
         result = await self._bootstrap(with_background=True)
-        if result:
-            try:
-                await self._migrate_penalty_defaults()
-            except Exception as _pm_e:
-                logger.warning("v5.7.76 penalty migration: %s", _pm_e)
-            logger.info("✅ تم تهيئة DB")
-        return result
+        if not result:
+            return False
+        try:
+            await self._migrate_penalty_defaults()
+        except Exception as _pm_e:
+            logger.error(
+                "❌ v5.7.76 penalty migration failed; refusing to report "
+                "database initialization as successful: %s",
+                _pm_e,
+                exc_info=True,
+            )
+            return False
+        logger.info("✅ تم تهيئة DB")
+        return True
 
     pre_initialize = initialize_db
 

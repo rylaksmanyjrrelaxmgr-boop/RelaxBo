@@ -90,8 +90,45 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
             DATABASE.index("async def _bootstrap", DATABASE.index("async def _do_bootstrap_inner"))
         ]
         self.assertIn("migration_ok, migration_error =", bootstrap)
-        self.assertIn("if migration_ok:", bootstrap)
+        self.assertIn("if not migration_ok:", bootstrap)
+        self.assertIn('raise RuntimeError(\n                    "required schema migration failed"', bootstrap)
         self.assertIn("bootstrap_hash was not updated", bootstrap)
+
+    def test_database_bootstrap_fails_closed_for_core_schema_errors(self):
+        migration = DATABASE[
+            DATABASE.index("async def _migrate_schema"):
+            DATABASE.index("async def _index_exists", DATABASE.index("async def _migrate_schema"))
+        ]
+        self.assertIn("missing_migration_columns = {", migration)
+        self.assertIn('"Required schema migrations missing: "', migration)
+
+        bootstrap = DATABASE[
+            DATABASE.index("async def _do_bootstrap_inner"):
+            DATABASE.index("async def _bootstrap", DATABASE.index("async def _do_bootstrap_inner"))
+        ]
+        self.assertIn('raise RuntimeError(\n                    "required core table creation failed"', bootstrap)
+        self.assertIn('raise RuntimeError(\n                    "failed to persist the required tables_hash marker"', bootstrap)
+        self.assertIn('raise RuntimeError(\n                    "failed to persist the required bootstrap_hash marker"', bootstrap)
+        self.assertIn("bootstrap_ok = await self._do_bootstrap_inner(conn)", DATABASE)
+        self.assertIn("if not bootstrap_ok:", DATABASE)
+
+        initialize = DATABASE[
+            DATABASE.index("async def initialize_db"):
+            DATABASE.index("pre_initialize = initialize_db")
+        ]
+        self.assertIn("if not result:", initialize)
+        self.assertIn("penalty migration failed", initialize)
+        self.assertIn("return False", initialize)
+        self.assertIn('logger.info("✅ تم تهيئة DB")', initialize)
+
+    def test_bot_startup_stops_when_database_initialization_returns_false(self):
+        start = BOT.index("    t0 = time.monotonic()", BOT.index("async def main"))
+        end = BOT.index("    # 🆕 v5.7.27", start)
+        startup = BOT[start:end]
+        self.assertIn("_db_init_ok = await DB.pre_initialize()", startup)
+        self.assertIn("_db_init_ok = await initialize_db()", startup)
+        self.assertIn("if not _db_init_ok:", startup)
+        self.assertIn('raise RuntimeError("database initialization failed")', startup)
 
     def test_subscription_plan_name_fallback_excludes_gift_plans(self):
         start = SUBSCRIPTIONS.index("async def get_plan_by_name")
