@@ -4311,6 +4311,29 @@ def _build_lite_context(message) -> Any:
         raise
 
 
+def _select_forward_or_button_violation(
+    ctx, *, delete_forwarded_enabled, button_links_enabled,
+    is_protected_forward=False, is_protected_any_fwd=False,
+):
+    """Choose the primary rule when a forwarded post also has URL buttons.
+
+    A forwarded post must use the forwarded-message penalty whenever that
+    rule is enabled; button-link moderation remains the fallback for ordinary
+    (non-forwarded) messages.
+    """
+    effective_forwarded = bool(
+        getattr(ctx, "is_forwarded", False)
+        or getattr(ctx, "is_auto_fwd", False)
+        or is_protected_forward
+        or is_protected_any_fwd
+    )
+    if delete_forwarded_enabled and effective_forwarded:
+        return "forwarded"
+    if button_links_enabled and getattr(ctx, "has_button_link", False):
+        return "button_link"
+    return None
+
+
 class MessageHandlers:
     _PRIVATE_HANDLERS_MAP: Dict[Any, str] = {
         "WAIT_GROUP_BAN": "handle_add_banned_word",
@@ -5036,7 +5059,31 @@ class MessageHandlers:
             except Exception as e:
                 logger.debug("postbot forward check: %s", e)
 
-        if _button_links_enabled and ctx.has_button_link:
+        _forward_or_button_violation = _select_forward_or_button_violation(
+            ctx,
+            delete_forwarded_enabled=_df_bool,
+            button_links_enabled=_button_links_enabled,
+            is_protected_forward=is_protected_forward,
+            is_protected_any_fwd=is_protected_any_fwd,
+        )
+        if _forward_or_button_violation == "forwarded":
+            logger.warning(
+                "FORWARDED-DELETE | chat=%s user=%s msg=%s | "
+                "origin=%s buttons=%d button_urls=%d "
+                "button_rule_also_matched=%s",
+                chat_id, user_id, message.message_id,
+                getattr(ctx, "is_forwarded", False)
+                or getattr(ctx, "is_auto_fwd", False)
+                or is_protected_forward or is_protected_any_fwd,
+                ctx.button_count, len(ctx.button_link_urls),
+                bool(_button_links_enabled and ctx.has_button_link),
+            )
+            await MessageHandlers._delete_and_warn(
+                update, context, chat_id, user_id,
+                "forwarded", settings, is_anonymous=is_anonymous)
+            return
+
+        if _forward_or_button_violation == "button_link":
             logger.warning(
                 "🔘 BUTTON-LINK-DELETE | chat=%s user=%s msg=%s | "
                 "buttons=%d | urls=%s",
@@ -5052,16 +5099,6 @@ class MessageHandlers:
                 update, context, chat_id, user_id,
                 "postbot_pattern", settings, is_anonymous=is_anonymous)
             return
-
-        if _df_bool:
-            effective_forwarded = (
-                ctx.is_forwarded or ctx.is_auto_fwd
-                or is_protected_forward or is_protected_any_fwd)
-            if effective_forwarded:
-                await MessageHandlers._delete_and_warn(
-                    update, context, chat_id, user_id,
-                    "forwarded", settings, is_anonymous=is_anonymous)
-                return
 
         if _is_spam:
             await MessageHandlers._delete_and_warn(
@@ -5586,6 +5623,15 @@ class MessageHandlers:
             _log_moderation_stage(
                 "violation_count_db", _stage_started,
                 chat_id, violation_type)
+            logger.info(
+                "MODERATION-STRIKE-RECORDED | chat=%s user=%s msg=%s "
+                "violation=%s count=%s generation=%s threshold=%s",
+                chat_id, user_id,
+                getattr(message, "message_id", None), violation_type,
+                violation_count, violation_generation,
+                settings.get("violation_strikes")
+                or settings.get("max_warnings") or 3,
+            )
             if (isinstance(violation_count, bool)
                     or not isinstance(violation_count, int)
                     or violation_count < 1
@@ -5612,6 +5658,12 @@ class MessageHandlers:
             _log_moderation_stage(
                 "penalty_resolution_db", _stage_started,
                 chat_id, violation_type)
+            logger.info(
+                "MODERATION-PENALTY-RESOLVED | chat=%s user=%s "
+                "violation=%s penalty=%s duration=%s",
+                chat_id, user_id, violation_type,
+                penalty_type, duration_seconds,
+            )
         except Exception as _rp_err:
             logger.warning("⚠️ _resolve_penalty failed: %s", _rp_err)
             # Configuration lookup failure is not equivalent to 'no penalty'.
