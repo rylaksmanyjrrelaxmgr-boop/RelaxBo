@@ -36,9 +36,11 @@ class _PostgresPostsDB(ChannelsPostsMixin):
     def _compute_publish_interval(self, row):
         return database.Database._compute_publish_interval(self, row)
 
-    async def mark_published_and_advance(self, channel_db_id, post_id):
+    async def mark_published_and_advance(
+        self, channel_db_id, post_id, **kwargs
+    ):
         return await database.Database.mark_published_and_advance(
-            self, channel_db_id, post_id)
+            self, channel_db_id, post_id, **kwargs)
 
     @staticmethod
     def _prepare(query):
@@ -149,6 +151,7 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     media_file_id TEXT,
                     published INTEGER NOT NULL DEFAULT 0,
                     fail_count INTEGER DEFAULT 0,
+                    publish_claim_version BIGINT NOT NULL DEFAULT 0,
                     published_at TIMESTAMP
                 )
             """)
@@ -309,6 +312,47 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 "WHERE channel_db_id = 44")
         self.assertIsNotNone(last_publish)
         self.assertIsNotNone(next_publish)
+
+    async def test_stale_attempt_cannot_release_complete_or_ban_new_claim(self):
+        await self._seed_channel([(27, 0)])
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE posts SET published = 0 WHERE id = 27")
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            old_version = await self.db.claim_post_for_publish(
+                27, 44, return_claim_version=True)
+            self.assertIsInstance(old_version, int)
+            self.assertTrue(await self.db.release_post_publish_claim(
+                27, 44, claim_version=old_version))
+
+            current_version = await self.db.claim_post_for_publish(
+                27, 44, return_claim_version=True)
+            self.assertGreater(current_version, old_version)
+
+            self.assertFalse(await self.db.release_post_publish_claim(
+                27, 44, claim_version=old_version))
+            self.assertFalse(await self.db.mark_published_and_advance(
+                44, 27, claim_version=old_version))
+            self.assertFalse(await self.db.ban_channel_after_publish_forbidden(
+                44, 27, release_claim=True,
+                claim_version=old_version))
+
+            async with self.pool.acquire() as conn:
+                state = await conn.fetchval(
+                    "SELECT published FROM posts WHERE id = 27")
+                banned = await conn.fetchval(
+                    "SELECT banned FROM user_channels WHERE id = 44")
+            self.assertEqual(state, 2)
+            self.assertEqual(banned, 0)
+
+            self.assertTrue(await self.db.mark_published_and_advance(
+                44, 27, claim_version=current_version))
+
+        async with self.pool.acquire() as conn:
+            state = await conn.fetchval(
+                "SELECT published FROM posts WHERE id = 27")
+        self.assertEqual(state, 1)
 
     async def test_claim_fails_closed_when_channel_is_missing(self):
         async with self.pool.acquire() as conn:
