@@ -188,7 +188,7 @@ jobs:
             -o spdx-json=relaxbo-container.spdx.json \
             -o cyclonedx-json=relaxbo-container.cdx.json
       - name: Upload container SBOM reports
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: relaxbo-container-sbom
           path: |
@@ -242,7 +242,7 @@ jobs:
             --base-image-ref "$BASE_IMAGE_REF" \
             --base-image-digest "$BASE_IMAGE_DIGEST"
       - name: Upload license evidence bundle
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: relaxbo-license-evidence
           path: license-audit/
