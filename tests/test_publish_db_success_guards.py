@@ -524,7 +524,8 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result, "db_pending")
-        db.claim_post_for_publish.assert_awaited_once_with(910, 22)
+        db.claim_post_for_publish.assert_awaited_once_with(
+            910, 22, return_claim_version=True)
         db.mark_post_published.assert_not_awaited()
         db.release_post_publish_claim.assert_not_awaited()
         db.increment_post_fail.assert_not_awaited()
@@ -867,7 +868,8 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result, "db_pending")
         db.claim_post_for_publish.assert_awaited_once_with(
-            913, 22, require_due_schedule=True)
+            913, 22, require_due_schedule=True,
+            return_claim_version=True)
         db.release_post_publish_claim.assert_not_awaited()
         db.mark_published_and_advance.assert_not_awaited()
         db.increment_post_fail.assert_not_awaited()
