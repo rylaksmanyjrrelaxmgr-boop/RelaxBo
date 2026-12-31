@@ -198,6 +198,45 @@ class WebhookInboxWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["status"], "completed")
         self.assertEqual(row["attempts"], 1)
 
+    async def test_restart_drain_waits_until_active_update_is_completed(self):
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        class SlowApplication(_PTBLikeApplication):
+            async def process_update(self, update):
+                started.set()
+                await release.wait()
+
+        worker = webhook_inbox.WebhookInboxWorker(
+            SlowApplication(),
+            self.db,
+            "sqlite",
+            poll_interval=0.1,
+            update_factory=lambda payload, bot: SimpleNamespace(
+                update_id=payload["update_id"]
+            ),
+        )
+        await webhook_inbox.enqueue_update(
+            self.db, 7014, {"update_id": 7014}, now=1000.0
+        )
+        await worker.start()
+        await asyncio.wait_for(started.wait(), timeout=1.0)
+
+        stop_task = asyncio.create_task(worker.stop(timeout=None))
+        await asyncio.sleep(0.02)
+        self.assertFalse(stop_task.done())
+        self.assertFalse(worker._task.done())
+
+        release.set()
+        stopped = await asyncio.wait_for(stop_task, timeout=1.0)
+        self.assertTrue(stopped)
+        row = self.db.conn.execute(
+            "SELECT status, attempts FROM telegram_update_inbox WHERE update_id = ?",
+            (7014,),
+        ).fetchone()
+        self.assertEqual(row["status"], "completed")
+        self.assertEqual(row["attempts"], 1)
+
     async def test_ptb_error_handler_failure_is_retried_not_completed(self):
         claim = await self._claim(7001)
         app = _PTBLikeApplication(fail=True)
