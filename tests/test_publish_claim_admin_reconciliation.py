@@ -133,7 +133,7 @@ class PublishClaimAdminReconciliationTests(unittest.IsolatedAsyncioTestCase):
         })
         self.db.mark_published_and_advance = AsyncMock(return_value=True)
 
-        handled = await self.invoke("admin_pub_done:91:22")
+        handled = await self.invoke("admin_pub_done:91:22:1")
 
         self.assertTrue(handled)
         self.db.mark_published_and_advance.assert_awaited_once_with(
@@ -142,6 +142,7 @@ class PublishClaimAdminReconciliationTests(unittest.IsolatedAsyncioTestCase):
     async def test_release_requires_second_explicit_confirmation(self):
         self.db.fetchone = AsyncMock(return_value={
             "post_id": 91, "channel_db_id": 22, "text": "sample",
+            "publish_claim_version": 1,
             "media_type": "text", "channel_name": "Channel",
             "channel_id": -10022,
         })
@@ -165,6 +166,7 @@ class PublishClaimAdminReconciliationTests(unittest.IsolatedAsyncioTestCase):
     async def test_confirmed_not_delivered_releases_only_matching_claim(self):
         self.db.fetchone = AsyncMock(return_value={
             "post_id": 91, "channel_db_id": 22, "text": "sample",
+            "publish_claim_version": 1,
             "media_type": "text", "channel_name": "Channel",
             "channel_id": -10022,
         })
