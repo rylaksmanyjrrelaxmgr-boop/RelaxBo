@@ -154,7 +154,7 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
         self.assertNotIn("Reviewed matching CI image evidence snapshot — CI #1208", notices)
         self.assertNotIn("CI #1208 is current for the PR head", matrix)
         self.assertNotIn("CI #1210 is current for the PR head", matrix)
-        self.assertIn("the later PR-head verification is CI #1218", matrix)
+        self.assertIn("the later PR-head verification is CI #1222", matrix)
         self.assertNotIn("Superseded by CI #1208.", notices)
 
 
