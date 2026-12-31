@@ -95,6 +95,13 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         self.assertIn("bootstrap_hash was not updated", bootstrap)
 
     def test_database_bootstrap_fails_closed_for_core_schema_errors(self):
+        migration = DATABASE[
+            DATABASE.index("async def _migrate_schema"):
+            DATABASE.index("async def _index_exists", DATABASE.index("async def _migrate_schema"))
+        ]
+        self.assertIn("missing_migration_columns = {", migration)
+        self.assertIn('"Required schema migrations missing: "', migration)
+
         bootstrap = DATABASE[
             DATABASE.index("async def _do_bootstrap_inner"):
             DATABASE.index("async def _bootstrap", DATABASE.index("async def _do_bootstrap_inner"))
