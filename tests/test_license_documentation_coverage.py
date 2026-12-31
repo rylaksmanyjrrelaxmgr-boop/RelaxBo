@@ -80,6 +80,16 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
         expected = (
             "CI #1210",
             "CI #1218",
+            "CI #1219",
+            "52965993734",
+            "9b8f51496966f2bc93624d73e403890e95712159",
+            "02ec8383792cdbc460aa0c5b4c618bff86200d18",
+            "sha256:f510908d2a49931efa0b52a02f1066d5e3274d0bfded70ddfa9d6a3d08b0e8af",
+            "18329613852",
+            "17668e16ebc414bd6e19640764d1a371c23f5c4c2b3b2b7cbf8d39e5de1163bb",
+            "18329299523",
+            "a5ca2b4a92c76df919a982fa854cd11d71a33d94962ff690da9c704a83f0b4a2",
+            "2027-03-31T12:37:55Z",
             "52865562497",
             "2d6ff02faac2e7a29d403d905476bca1e3c5c80a",
             "a695c4f3d9009565ff76e31c23e728b11a33d977",
@@ -109,6 +119,10 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
                 with self.subTest(filename=filename, value=value):
                     self.assertIn(value, content)
 
+        self.assertIn("Latest successful PR verification — CI #1219", matrix)
+        self.assertIn("Previous successful PR verification — CI #1218", matrix)
+        self.assertIn("Latest successful PR verification — CI #1219", notices)
+        self.assertIn("Previous successful PR verification — CI #1218", notices)
         self.assertIn(
             "Historical SBOM unresolved-license triage — CI #1204 (superseded by CI #1210)",
             matrix,
