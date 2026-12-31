@@ -269,5 +269,43 @@ class PaymentIdempotencySourceTests(unittest.TestCase):
         )
 
 
+class DatabaseBootstrapBehaviorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_migrate_schema_raises_when_declared_column_remains_missing(self):
+        from unittest.mock import AsyncMock
+        import database as database_module
+
+        original_migrations = database_module._MIGRATIONS_TYPES
+        original_use_mysql = database_module.USE_MYSQL
+        original_use_postgres = database_module.USE_POSTGRES
+        try:
+            database_module._MIGRATIONS_TYPES = {
+                "bootstrap_probe": [("required_column", "INTEGER")]
+            }
+            database_module.USE_MYSQL = False
+            database_module.USE_POSTGRES = False
+
+            db = database_module.Database.__new__(
+                database_module.Database
+            )
+            db._fetch_all_columns_map = AsyncMock(
+                return_value={"bootstrap_probe": set()}
+            )
+            db._execute_batch_migrations = AsyncMock(return_value=0)
+
+            with self.assertRaisesRegex(
+                RuntimeError, "Required schema migrations missing"
+            ):
+                await db._migrate_schema(object())
+
+            db._execute_batch_migrations.assert_awaited_once()
+            self.assertEqual(
+                db._fetch_all_columns_map.await_count, 2
+            )
+        finally:
+            database_module._MIGRATIONS_TYPES = original_migrations
+            database_module.USE_MYSQL = original_use_mysql
+            database_module.USE_POSTGRES = original_use_postgres
+
+
 if __name__ == "__main__":
     unittest.main()
