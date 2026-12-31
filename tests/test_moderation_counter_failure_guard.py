@@ -968,7 +968,7 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(increment.await_count, 3)
         self.assertEqual(
-            [call.args[1] for call in send_warning.await_args_list],
+            [call.args[-1] for call in send_warning.await_args_list],
             [1, 2, 3],
         )
         claim.assert_awaited_once_with(
