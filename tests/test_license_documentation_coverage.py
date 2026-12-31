@@ -119,25 +119,29 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
                 with self.subTest(filename=filename, value=value):
                     self.assertIn(value, content)
 
-        self.assertIn("Latest successful PR verification — CI #1222", matrix)
+        self.assertIn("PR verification snapshot — CI #1229", matrix)
         self.assertIn("Previous successful PR verification — CI #1219", matrix)
         self.assertIn("Previous successful PR verification — CI #1218", matrix)
-        self.assertIn("Latest successful PR verification — CI #1219", notices)
+        self.assertIn("Previous successful PR verification — CI #1219", notices)
         latest = (
-            "CI #1222",
-            "52983049559",
-            "c4fa617e100e0db5006723131b272547283e0500",
-            "aa4cbe71432f4277ce05e00d6dfdabea1a790bc9",
-            "sha256:82eb8f1aab869b1823ea17c7ca5c4bf60b9ab48a9bb94ce481281de3321c8f2d",
-            "18336903135",
-            "8ba208e304e9859a6bfd6009f3ec4f6466e53c5dab88e6c72a2bb8aba8c35861",
-            "18336763374",
-            "0d14e79637382f901fb57bde2013c0b944c79918663b1bb32888c718269ba188",
-            "2027-03-31T14:36:42Z",
+            "CI #1229",
+            "52985761320",
+            "70d5f187acdfeae0dd434f1d0d7a3c15d3e87cba",
+            "a2e24f43fa6fbf7d677600bcb98e5006f562bff5",
+            "sha256:c44d0cb5b016f28b987316dfc5c564460d074b44b1841f68ffa41946f4c42138",
+            "18339450174",
+            "099fbf7346fe472dae692b691536d15fd2af52d551dfa358e6fcaffa1a7169ad",
+            "18338731887",
+            "7a500e5049fbae502cbd9e204b2fed0e693c7c6b7dcf4ffbefa41e465961efbb",
+            "2027-03-31T14:55:21Z",
         )
-        for value in latest:
-            with self.subTest(filename="LICENSE_REVIEW_MATRIX.md", value=value):
-                self.assertIn(value, matrix)
+        for filename, content in (
+            ("LICENSE_REVIEW_MATRIX.md", matrix),
+            ("THIRD_PARTY_NOTICES.md", notices),
+        ):
+            for value in latest:
+                with self.subTest(filename=filename, value=value):
+                    self.assertIn(value, content)
         self.assertIn("Previous successful PR verification — CI #1218", notices)
         self.assertIn(
             "Historical SBOM unresolved-license triage — CI #1204 (superseded by CI #1210)",
@@ -154,7 +158,8 @@ class LicenseDocumentationCoverageTests(unittest.TestCase):
         self.assertNotIn("Reviewed matching CI image evidence snapshot — CI #1208", notices)
         self.assertNotIn("CI #1208 is current for the PR head", matrix)
         self.assertNotIn("CI #1210 is current for the PR head", matrix)
-        self.assertIn("the later PR-head verification is CI #1222", matrix)
+        self.assertIn("CI #1229 is retained above as a dated evidence snapshot", matrix)
+        self.assertNotIn("Latest successful PR verification — CI #1222", matrix)
         self.assertNotIn("Superseded by CI #1208.", notices)
 
 
