@@ -99,7 +99,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(result, False)
         self.assertIn(
             "SELECT id FROM user_channels WHERE id = ? FOR UPDATE",
-            db._fetchval_with_conn.await_args.args[1],
+            db._fetchval_with_conn.await_args_list[0].args[1],
         )
         args = db._execute_with_conn.await_args.args
         self.assertIn("WHERE id = ? AND channel_db_id = ? AND published = 2", args[1])
