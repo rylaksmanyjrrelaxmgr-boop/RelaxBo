@@ -93,7 +93,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result, "db_pending")
-        db.mark_published_and_advance.assert_awaited_once_with(22, 901)
+        db.mark_published_and_advance.assert_awaited_once_with(22, 901, claim_version=1)
         db.increment_post_fail.assert_not_awaited()
 
     async def test_automatic_publish_exceptions_do_not_become_success(self):
@@ -221,7 +221,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result, "db_pending")
-        db.mark_published_and_advance.assert_awaited_once_with(22, 903)
+        db.mark_published_and_advance.assert_awaited_once_with(22, 903, claim_version=1)
         db.update_last_publish.assert_not_awaited()
         db.update_next_publish.assert_not_awaited()
         circuit.record_success.assert_not_called()
@@ -320,7 +320,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result, "db_pending")
-        db.mark_published_and_advance.assert_awaited_once_with(22, 905)
+        db.mark_published_and_advance.assert_awaited_once_with(22, 905, claim_version=1)
         db.update_last_publish.assert_not_awaited()
         db.update_next_publish.assert_not_awaited()
         db.increment_post_fail.assert_not_awaited()
@@ -422,7 +422,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(result, True)
         db.claim_post_for_publish.assert_awaited_once_with(
             915, 22, return_claim_version=True)
-        db.mark_published_and_advance.assert_awaited_once_with(22, 915)
+        db.mark_published_and_advance.assert_awaited_once_with(22, 915, claim_version=1)
         db.mark_post_published.assert_not_awaited()
         db.update_last_publish.assert_not_awaited()
         db.update_next_publish.assert_not_awaited()
@@ -469,7 +469,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result, "db_pending")
-        db.mark_published_and_advance.assert_awaited_once_with(22, 906)
+        db.mark_published_and_advance.assert_awaited_once_with(22, 906, claim_version=1)
         db.update_last_publish.assert_not_awaited()
         db.update_next_publish.assert_not_awaited()
         circuit.record_success.assert_not_called()
@@ -913,7 +913,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIs(result, False)
         db.ban_channel_after_publish_forbidden.assert_awaited_once_with(
-            22, 918, release_claim=True)
+            22, 918, release_claim=True, claim_version=1)
         self.assertEqual(db.execute.await_count, 1)
         self.assertIn("DELETE FROM posts", db.execute.await_args.args[0])
         safe_send_mock.assert_awaited_once()
@@ -957,7 +957,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result, "db_pending")
         db.ban_channel_after_publish_forbidden.assert_awaited_once_with(
-            22, 922, release_claim=True)
+            22, 922, release_claim=True, claim_version=1)
         db.execute.assert_not_awaited()
         safe_send_mock.assert_awaited_once()
 
@@ -1000,7 +1000,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result, "db_pending")
         db.ban_channel_after_publish_forbidden.assert_awaited_once_with(
-            22, 919, release_claim=False)
+            22, 919, release_claim=False, claim_version=1)
         self.assertEqual(db.execute.await_count, 1)
         safe_send_mock.assert_awaited_once()
 
@@ -1060,7 +1060,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIs(result, False)
         db.ban_channel_after_publish_forbidden.assert_awaited_once_with(
-            22, 920, release_claim=True)
+            22, 920, release_claim=True, claim_version=1)
         db.fetchone.assert_awaited_once()
         db.execute.assert_not_awaited()
 
@@ -1120,7 +1120,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result, "db_pending")
         db.ban_channel_after_publish_forbidden.assert_awaited_once_with(
-            22, 921, release_claim=True)
+            22, 921, release_claim=True, claim_version=1)
         db.fetchone.assert_not_awaited()
         db.execute.assert_not_awaited()
 
@@ -1284,7 +1284,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             published_count=0, has_sub=True,
         )
         self.assertIs(result, False)
-        db.release_post_publish_claim.assert_awaited_once_with(925, 22)
+        db.release_post_publish_claim.assert_awaited_once_with(925, 22, claim_version=1)
         db.increment_post_fail.assert_not_awaited()
 
     async def test_manual_rate_limit_before_delivery_releases_without_incrementing_fail_count(self):
@@ -1334,7 +1334,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             None, bot, 22, -10022, {"id": 926, "text": "hello"}
         )
         self.assertIs(result, False)
-        db.release_post_publish_claim.assert_awaited_once_with(926, 22)
+        db.release_post_publish_claim.assert_awaited_once_with(926, 22, claim_version=1)
         db.increment_post_fail.assert_not_awaited()
         db.mark_published_and_advance.assert_not_awaited()
         bot.send_message.assert_awaited_once()
