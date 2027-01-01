@@ -3160,13 +3160,16 @@ class CallbackHandlers:
                     post_id, ch_db_id,
                 )
                 return False
-            claim_version = (
-                claimed if type(claimed) is int else None
-            )
-            claim_version_kwargs = (
-                {"claim_version": claim_version}
-                if claim_version is not None else {}
-            )
+            if type(claimed) is not int or claimed < 0:
+                logger.critical(
+                    "MANUAL-PUBLISH-CLAIM-VERSION-INVALID post=%s "
+                    "channel=%s; claim retained and delivery blocked",
+                    post_id, ch_db_id,
+                )
+                circuit.release_half_open()
+                return "db_pending"
+            claim_version = claimed
+            claim_version_kwargs = {"claim_version": claim_version}
 
             caption = text[:MAX_CAPTION_LENGTH] if text else None
 

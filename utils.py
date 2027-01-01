@@ -3884,13 +3884,15 @@ class BackgroundTasks:
                 post['id'], ch['id'], **claim_kwargs)
             if not claimed:
                 return False
-            claim_version = (
-                claimed if type(claimed) is int else None
-            )
-            claim_version_kwargs = (
-                {"claim_version": claim_version}
-                if claim_version is not None else {}
-            )
+            if type(claimed) is not int or claimed < 0:
+                logger.critical(
+                    "PUBLISH-CLAIM-VERSION-INVALID post=%s channel=%s; "
+                    "claim retained and delivery blocked",
+                    post["id"], ch["id"],
+                )
+                return "db_pending"
+            claim_version = claimed
+            claim_version_kwargs = {"claim_version": claim_version}
 
             delivery = await BackgroundTasks._publish_post(
                 bot, ch['channel_id'], post)
