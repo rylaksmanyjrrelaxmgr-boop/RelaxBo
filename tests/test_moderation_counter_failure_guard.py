@@ -870,5 +870,117 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
         apply.assert_not_awaited()
 
 
+    def test_forwarded_post_with_button_links_uses_forwarded_violation(self):
+        ctx = SimpleNamespace(
+            is_forwarded=True,
+            is_auto_fwd=False,
+            has_button_link=True,
+        )
+        self.assertEqual(
+            _message_module._select_forward_or_button_violation(
+                ctx,
+                delete_forwarded_enabled=True,
+                button_links_enabled=True,
+            ),
+            "forwarded",
+        )
+
+    def test_non_forwarded_post_with_button_links_uses_button_violation(self):
+        ctx = SimpleNamespace(
+            is_forwarded=False,
+            is_auto_fwd=False,
+            has_button_link=True,
+        )
+        self.assertEqual(
+            _message_module._select_forward_or_button_violation(
+                ctx,
+                delete_forwarded_enabled=True,
+                button_links_enabled=True,
+            ),
+            "button_link",
+        )
+
+    async def test_three_repeated_forwarded_violations_apply_penalty_on_third(self):
+        spawned = []
+
+        def capture_task(coro, label=None):
+            spawned.append(coro)
+            return None
+
+        increment = AsyncMock(side_effect=[(1, 1), (2, 2), (3, 3)])
+        claim = AsyncMock(return_value=True)
+        complete = AsyncMock(return_value=True)
+        apply = AsyncMock(return_value=(True, "muted"))
+        send_warning = AsyncMock()
+
+        context = _FakeContext()
+        context.bot = SimpleNamespace(id=900)
+
+        with (
+            patch.object(_message_module, "_ensure_lang",
+                         new=AsyncMock(return_value="ar")),
+            patch.object(_message_module, "_check_bot_can_delete",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "_safe_delete_message",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "FEATURE_LOG_DELETIONS", False),
+            patch.object(database.DB, "increment_violation_count",
+                         new=increment),
+            patch.object(database.DB, "claim_violation_penalty",
+                         new=claim),
+            patch.object(database.DB, "complete_violation_penalty",
+                         new=complete),
+            patch.object(MessageHandlers, "_resolve_penalty",
+                         new=AsyncMock(return_value=("mute", 600))),
+            patch.object(MessageHandlers, "_send_user_warning",
+                         new=send_warning),
+            patch.object(_message_module, "_get_mute_expiry_snapshot",
+                         new=AsyncMock(return_value=None)),
+            patch.object(_message_module, "_notify_group_log_penalty",
+                         new=AsyncMock()),
+            patch.object(_message_module, "apply_violation_penalty",
+                         new=apply),
+            patch.object(_message_module, "_trans",
+                         new=AsyncMock(return_value="{msg}")),
+            patch.object(_message_module, "safe_send",
+                         new=AsyncMock(return_value=None)),
+            patch.object(_message_module, "_spawn_tracked_task",
+                         side_effect=capture_task),
+        ):
+            for message_id in (501, 502, 503):
+                update = SimpleNamespace(
+                    effective_message=SimpleNamespace(
+                        message_id=message_id,
+                        text=None,
+                        caption=None,
+                    ),
+                    effective_user=_FakeUser(),
+                )
+                await MessageHandlers._delete_and_warn(
+                    update, context, -100123, 77,
+                    "forwarded", {"violation_strikes": 3},
+                )
+
+            task_index = 0
+            while task_index < len(spawned):
+                await spawned[task_index]
+                task_index += 1
+
+        self.assertEqual(increment.await_count, 3)
+        self.assertEqual(
+            [call.args[-1] for call in send_warning.await_args_list],
+            [1, 2, 3],
+        )
+        claim.assert_awaited_once_with(
+            77, -100123, expected_count=3,
+            expected_generation=3, threshold=3,
+        )
+        apply.assert_awaited_once()
+        self.assertEqual(apply.await_args.args[4], "forwarded")
+        complete.assert_awaited_once_with(
+            77, -100123, expected_cycle_id=0, threshold=3,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
