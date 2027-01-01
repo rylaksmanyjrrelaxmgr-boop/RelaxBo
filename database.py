@@ -7769,6 +7769,7 @@ class Database(
     async def mark_published_and_advance(
         self, channel_db_id: int, post_id: int, *,
         claim_version: int | None = None,
+        raise_on_error: bool = False,
     ) -> bool:
         if post_id is None or channel_db_id is None:
             return False
@@ -7825,6 +7826,23 @@ class Database(
                 updated = await self._execute_with_conn(
                     conn, complete_sql, *complete_params)
                 if not updated:
+                    # A connection can fail while reporting COMMIT even when
+                    # PostgreSQL committed the transaction. Treat an already
+                    # completed row as success so a confirmation retry is
+                    # idempotent and never attempts another Telegram send.
+                    already_completed = await self._fetchval_with_conn(
+                        conn,
+                        "SELECT 1 FROM posts WHERE id = ? "
+                        "AND channel_db_id = ? AND published = 1",
+                        post_id, channel_db_id, default=0,
+                    )
+                    if already_completed:
+                        logger.info(
+                            "PUBLISH-COMPLETE-ALREADY-APPLIED "
+                            "post=%s channel=%s",
+                            post_id, channel_db_id,
+                        )
+                        return True
                     logger.warning(
                         f"⚠️ mark_published_and_advance: "
                         f"المنشور {post_id} غير موجود أو لا يتبع القناة {channel_db_id}")
@@ -7883,6 +7901,8 @@ class Database(
                 f"❌ mark_published_and_advance("
                 f"ch={channel_db_id}, post={post_id}): {e}",
                 exc_info=True)
+            if raise_on_error:
+                raise
             return False
 
     async def _verify_pairs_belong(
