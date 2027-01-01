@@ -65,6 +65,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             get_next_post=AsyncMock(return_value={"id": 901}),
             release_expired_pre_delivery_claims=AsyncMock(return_value=0),
             claim_post_for_publish=AsyncMock(return_value=1),
+            mark_publish_delivery_started=AsyncMock(return_value=True),
             mark_published_and_advance=AsyncMock(return_value=False),
             increment_post_fail=AsyncMock(),
             release_post_publish_claim=AsyncMock(return_value=True),
@@ -105,6 +106,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             get_next_post=AsyncMock(return_value={"id": 902}),
             release_expired_pre_delivery_claims=AsyncMock(return_value=0),
             claim_post_for_publish=AsyncMock(return_value=1),
+            mark_publish_delivery_started=AsyncMock(return_value=True),
             mark_published_and_advance=AsyncMock(
                 side_effect=RuntimeError("database unavailable")
             ),
@@ -146,6 +148,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             get_next_post=AsyncMock(return_value={"id": 909}),
             release_expired_pre_delivery_claims=AsyncMock(return_value=0),
             claim_post_for_publish=AsyncMock(return_value=1),
+            mark_publish_delivery_started=AsyncMock(return_value=True),
             mark_published_and_advance=AsyncMock(),
             release_post_publish_claim=AsyncMock(return_value=True),
             increment_post_fail=AsyncMock(),
@@ -196,6 +199,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
         db = SimpleNamespace(
             claim_post_for_publish=AsyncMock(return_value=1),
+            mark_publish_delivery_started=AsyncMock(return_value=True),
             mark_published_and_advance=AsyncMock(return_value=False),
             update_last_publish=AsyncMock(),
             update_next_publish=AsyncMock(),
@@ -244,6 +248,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
         db = SimpleNamespace(
             claim_post_for_publish=AsyncMock(return_value=1),
+            mark_publish_delivery_started=AsyncMock(return_value=True),
             mark_published_and_advance=AsyncMock(
                 side_effect=RuntimeError("database unavailable")
             ),
@@ -293,6 +298,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
         db = SimpleNamespace(
             claim_post_for_publish=AsyncMock(return_value=1),
+            mark_publish_delivery_started=AsyncMock(return_value=True),
             mark_published_and_advance=AsyncMock(
                 side_effect=RuntimeError("atomic schedule confirmation failed")
             ),
@@ -345,6 +351,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
         db = SimpleNamespace(
             claim_post_for_publish=AsyncMock(return_value=1),
+            mark_publish_delivery_started=AsyncMock(return_value=True),
             mark_published_and_advance=AsyncMock(return_value=True),
             release_post_publish_claim=AsyncMock(),
             increment_post_fail=AsyncMock(),
@@ -394,6 +401,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
         db = SimpleNamespace(
             claim_post_for_publish=AsyncMock(return_value=1),
+            mark_publish_delivery_started=AsyncMock(return_value=True),
             mark_published_and_advance=AsyncMock(return_value=True),
             mark_post_published=AsyncMock(),
             update_last_publish=AsyncMock(),
@@ -444,6 +452,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
         db = SimpleNamespace(
             claim_post_for_publish=AsyncMock(return_value=1),
+            mark_publish_delivery_started=AsyncMock(return_value=True),
             mark_published_and_advance=AsyncMock(return_value=False),
             update_last_publish=AsyncMock(),
             update_next_publish=AsyncMock(),
@@ -492,6 +501,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
         db = SimpleNamespace(
             claim_post_for_publish=AsyncMock(return_value=1),
+            mark_publish_delivery_started=AsyncMock(return_value=True),
             release_post_publish_claim=AsyncMock(return_value=True),
             mark_post_published=AsyncMock(return_value=True),
             update_last_publish=AsyncMock(return_value=True),
@@ -842,6 +852,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             get_next_post=AsyncMock(return_value={"id": 913}),
             release_expired_pre_delivery_claims=AsyncMock(return_value=0),
             claim_post_for_publish=AsyncMock(return_value=1),
+            mark_publish_delivery_started=AsyncMock(return_value=True),
             release_post_publish_claim=AsyncMock(return_value=True),
             mark_published_and_advance=AsyncMock(return_value=True),
             increment_post_fail=AsyncMock(),
@@ -887,6 +898,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             get_next_post=AsyncMock(return_value={"id": 918}),
             release_expired_pre_delivery_claims=AsyncMock(return_value=0),
             claim_post_for_publish=AsyncMock(return_value=1),
+            mark_publish_delivery_started=AsyncMock(return_value=True),
             ban_channel_after_publish_forbidden=AsyncMock(return_value=True),
             execute=AsyncMock(return_value=1),
             increment_post_fail=AsyncMock(),
@@ -932,6 +944,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             get_next_post=AsyncMock(return_value={"id": 922}),
             release_expired_pre_delivery_claims=AsyncMock(return_value=0),
             claim_post_for_publish=AsyncMock(return_value=1),
+            mark_publish_delivery_started=AsyncMock(return_value=True),
             ban_channel_after_publish_forbidden=AsyncMock(return_value=False),
             execute=AsyncMock(return_value=1),
             increment_post_fail=AsyncMock(),
@@ -976,6 +989,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             get_next_post=AsyncMock(return_value={"id": 919}),
             release_expired_pre_delivery_claims=AsyncMock(return_value=0),
             claim_post_for_publish=AsyncMock(return_value=1),
+            mark_publish_delivery_started=AsyncMock(return_value=True),
             ban_channel_after_publish_forbidden=AsyncMock(return_value=True),
             execute=AsyncMock(return_value=1),
             increment_post_fail=AsyncMock(),
@@ -1029,6 +1043,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
         db = SimpleNamespace(
             claim_post_for_publish=AsyncMock(return_value=1),
+            mark_publish_delivery_started=AsyncMock(return_value=True),
             ban_channel_after_publish_forbidden=AsyncMock(return_value=True),
             fetchone=AsyncMock(return_value={"cnt": 0}),
             execute=AsyncMock(return_value=0),
@@ -1089,6 +1104,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
         db = SimpleNamespace(
             claim_post_for_publish=AsyncMock(return_value=1),
+            mark_publish_delivery_started=AsyncMock(return_value=True),
             ban_channel_after_publish_forbidden=AsyncMock(return_value=False),
             fetchone=AsyncMock(return_value={"cnt": 1}),
             execute=AsyncMock(return_value=1),
@@ -1151,6 +1167,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
         db = SimpleNamespace(
             claim_post_for_publish=AsyncMock(return_value=1),
+            mark_publish_delivery_started=AsyncMock(return_value=True),
             release_post_publish_claim=AsyncMock(return_value=True),
             mark_post_published=AsyncMock(return_value=True),
             increment_post_fail=AsyncMock(),
@@ -1227,6 +1244,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
         db = SimpleNamespace(
             claim_post_for_publish=AsyncMock(return_value=1),
+            mark_publish_delivery_started=AsyncMock(return_value=True),
             mark_published_and_advance=AsyncMock(return_value=True),
             release_post_publish_claim=AsyncMock(),
             increment_post_fail=AsyncMock(),
@@ -1268,6 +1286,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             get_next_post=AsyncMock(return_value={"id": 925}),
             release_expired_pre_delivery_claims=AsyncMock(return_value=0),
             claim_post_for_publish=AsyncMock(return_value=1),
+            mark_publish_delivery_started=AsyncMock(return_value=True),
             release_post_publish_claim=AsyncMock(return_value=True),
             increment_post_fail=AsyncMock(),
         )
@@ -1313,6 +1332,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
         db = SimpleNamespace(
             claim_post_for_publish=AsyncMock(return_value=1),
+            mark_publish_delivery_started=AsyncMock(return_value=True),
             release_post_publish_claim=AsyncMock(return_value=True),
             increment_post_fail=AsyncMock(),
             mark_published_and_advance=AsyncMock(),
