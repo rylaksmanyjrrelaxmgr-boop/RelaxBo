@@ -3683,7 +3683,7 @@ class BackgroundTasks:
             return []
 
     @staticmethod
-    async def _publish_post(bot, channel_id: int, post: dict, *, before_send=None) -> bool | str:
+    async def _publish_post(bot, channel_id: int, post: dict, *, before_send=None, after_send=None) -> bool | str:
         """Send once. Any transport/follow-up error is ambiguous, never retried."""
         _SEND_KWARGS = {
             "read_timeout": 60.0, "write_timeout": 60.0,
@@ -3713,6 +3713,10 @@ class BackgroundTasks:
         class _PublishClaimNotOwned(Exception):
             pass
 
+        async def _notify_sent(sent):
+            if after_send is not None:
+                await after_send(sent)
+
         async def _send_followup_text():
             nonlocal delivery_confirmed
             if not text:
@@ -3724,9 +3728,10 @@ class BackgroundTasks:
                 return
             for i in range(0, len(remaining), 4096):
                 chunk = remaining[i:i + 4096]
-                await bot.send_message(
+                sent = await bot.send_message(
                     channel_id, chunk, **_SEND_KWARGS)
                 delivery_confirmed = True
+                await _notify_sent(sent)
                 if i + 4096 < len(remaining):
                     await asyncio.sleep(0.3)
 
@@ -3739,6 +3744,7 @@ class BackgroundTasks:
                     channel_id, media_file_id, caption=caption,
                     **_SEND_KWARGS)
                 delivery_confirmed = True
+                await _notify_sent(sent)
                 await _send_followup_text()
                 return sent
             elif media_type == 'video' and media_file_id:
@@ -3746,6 +3752,7 @@ class BackgroundTasks:
                     channel_id, media_file_id, caption=caption,
                     **_SEND_KWARGS)
                 delivery_confirmed = True
+                await _notify_sent(sent)
                 await _send_followup_text()
                 return sent
             elif media_type == 'document' and media_file_id:
@@ -3753,6 +3760,7 @@ class BackgroundTasks:
                     channel_id, media_file_id, caption=caption,
                     **_SEND_KWARGS)
                 delivery_confirmed = True
+                await _notify_sent(sent)
                 await _send_followup_text()
                 return sent
             elif media_type == 'audio' and media_file_id:
@@ -3760,12 +3768,14 @@ class BackgroundTasks:
                     channel_id, media_file_id, caption=caption,
                     **_SEND_KWARGS)
                 delivery_confirmed = True
+                await _notify_sent(sent)
                 await _send_followup_text()
                 return sent
             elif media_type == 'voice' and media_file_id:
                 sent = await bot.send_voice(
                     channel_id, media_file_id, **_SEND_KWARGS)
                 delivery_confirmed = True
+                await _notify_sent(sent)
                 await _send_followup_text()
                 return sent
             elif media_type == 'animation' and media_file_id:
@@ -3773,18 +3783,21 @@ class BackgroundTasks:
                     channel_id, media_file_id, caption=caption,
                     **_SEND_KWARGS)
                 delivery_confirmed = True
+                await _notify_sent(sent)
                 await _send_followup_text()
                 return sent
             elif media_type == 'sticker' and media_file_id:
                 sent = await bot.send_sticker(
                     channel_id, media_file_id, **_SEND_KWARGS)
                 delivery_confirmed = True
+                await _notify_sent(sent)
                 await _send_followup_text()
                 return sent
             elif media_type == 'video_note' and media_file_id:
                 sent = await bot.send_video_note(
                     channel_id, media_file_id, **_SEND_KWARGS)
                 delivery_confirmed = True
+                await _notify_sent(sent)
                 await _send_followup_text()
                 return sent
             if len(text) > 4096:
@@ -3793,12 +3806,14 @@ class BackgroundTasks:
                     sent = await bot.send_message(
                         channel_id, text[i:i + 4096], **_SEND_KWARGS)
                     delivery_confirmed = True
+                    await _notify_sent(sent)
                     if i + 4096 < len(text):
                         await asyncio.sleep(0.3)
                 return sent
             sent = await bot.send_message(
                 channel_id, text if text else ".", **_SEND_KWARGS)
             delivery_confirmed = True
+            await _notify_sent(sent)
             return sent
 
         try:
@@ -3878,8 +3893,16 @@ class BackgroundTasks:
                 logger.info(
                     "⏭️ تخطي القناة %s لانتهاء الاشتراك", ch.get('id'))
                 return False
+            # A persisted Telegram API receipt is proof of delivery. Recover
+            # such claims after restarts before considering another post.
+            reconciled = await DB.reconcile_delivered_publish_claims(ch['id'])
+            if reconciled:
+                logger.warning(
+                    "PUBLISH-CLAIM-RECOVERY channel=%s reconciled=%s",
+                    ch['id'], reconciled,
+                )
             # Release only expired claims proven not to have reached Telegram.
-            # Legacy and ambiguous claims remain locked for manual review.
+            # Legacy and ambiguous claims without a receipt remain protected.
             await DB.release_expired_pre_delivery_claims(ch['id'])
             raw_result = await DB.get_next_post(
                 ch['id'], require_due_schedule=True)
@@ -3919,11 +3942,49 @@ class BackgroundTasks:
             claim_version = claimed
             claim_version_kwargs = {"claim_version": claim_version}
 
+            async def _persist_publish_receipt(sent):
+                message_id = getattr(sent, "message_id", None)
+                sent_chat = getattr(getattr(sent, "chat", None), "id", None)
+                if message_id is None or sent_chat is None:
+                    raise RuntimeError(
+                        "Telegram send succeeded without a verifiable message receipt"
+                    )
+                attempt = 0
+                while True:
+                    try:
+                        saved = await DB.record_publish_telegram_receipt(
+                            post['id'], ch['id'], sent_chat, message_id,
+                            claim_version=claim_version,
+                        )
+                        if saved:
+                            return
+                        raise _PublishReceiptClaimRejected(
+                            "claim changed before receipt persistence"
+                        )
+                    except asyncio.CancelledError:
+                        raise
+                    except _PublishReceiptClaimRejected:
+                        raise
+                    except Exception as receipt_error:
+                        attempt += 1
+                        delay = min(60.0, float(2 ** min(attempt - 1, 6)))
+                        logger.error(
+                            "PUBLISH-RECEIPT-DB-RETRY post=%s channel=%s "
+                            "message_id=%s attempt=%s retry_in=%.1fs error=%s",
+                            post['id'], ch['id'], message_id,
+                            attempt, delay, receipt_error, exc_info=True,
+                        )
+                        await asyncio.sleep(delay)
+
+            class _PublishReceiptClaimRejected(Exception):
+                pass
+
             delivery = await BackgroundTasks._publish_post(
                 bot, ch['channel_id'], post,
                 before_send=lambda: DB.mark_publish_delivery_started(
                     post['id'], ch['id'], claim_version=claim_version,
                 ),
+                after_send=_persist_publish_receipt,
             )
             if delivery in ("forbidden", "forbidden_partial"):
                 ban_confirmed = False
