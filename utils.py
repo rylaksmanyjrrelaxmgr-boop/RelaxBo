@@ -2604,13 +2604,6 @@ async def _safe_send_impl(bot, chat_id: int, text: str, reply_markup=None,
                 max_attempts, chat_id, _media_info, _text_len,
             )
             return None
-        except _PublishClaimNotOwned:
-            logger.error(
-                "PUBLISH-DELIVERY-BLOCKED post=%s channel=%s; "
-                "claim ownership lost before Telegram call",
-                post.get("id"), channel_id,
-            )
-            return False
         except Forbidden as e:
             err_lower = str(e).lower()
             if ("bot was blocked" in err_lower or
@@ -3811,6 +3804,13 @@ class BackgroundTasks:
         try:
             await _send()
             return True
+        except _PublishClaimNotOwned:
+            logger.error(
+                "PUBLISH-DELIVERY-BLOCKED post=%s channel=%s; "
+                "claim ownership lost before Telegram call",
+                post.get("id"), channel_id,
+            )
+            return False
         except Forbidden as e:
             if delivery_confirmed:
                 logger.critical(
