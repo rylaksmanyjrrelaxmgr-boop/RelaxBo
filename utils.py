@@ -3885,6 +3885,16 @@ class BackgroundTasks:
                 ch['id'], require_due_schedule=True)
             post, recycled = BackgroundTasks._unwrap_get_next_post(raw_result)
             if not post:
+                # The channel list may still contain a channel whose schedule
+                # advanced after the list was cached. Force the next cycle to
+                # rebuild eligibility from the database instead of retrying a
+                # stale due-channel entry for the full cache TTL.
+                if _channels_publish_cache:
+                    _channels_publish_cache.clear()
+                    logger.info(
+                        "AUTO-PUBLISH-CHANNEL-CACHE-INVALIDATED "
+                        "channel=%s reason=no_eligible_post", ch['id'],
+                    )
                 return False
 
             claim_attempted = True
