@@ -340,6 +340,10 @@ _MIGRATIONS_TYPES: Dict[str, List[Tuple[str, str]]] = {
         # NULL timestamps identify legacy claims; never auto-release those.
         ("publish_claimed_at", "TIMESTAMP"),
         ("publish_delivery_started", "INTEGER DEFAULT 0"),
+        # Telegram API receipts prove delivery after a process restart.
+        ("publish_telegram_chat_id", "BIGINT"),
+        ("publish_telegram_message_ids", "TEXT DEFAULT '[]'"),
+        ("publish_telegram_receipt_at", "TIMESTAMP"),
     ],
     "user_reminder_settings": [
         ("subscription_reminder", "INTEGER DEFAULT 1"),
