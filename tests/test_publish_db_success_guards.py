@@ -31,6 +31,55 @@ def _extract_method(path, class_name, method_name):
 
 
 class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
+    async def test_completion_retry_is_idempotent_after_commit_response_loss(self):
+        db = database.Database.__new__(database.Database)
+
+        @asynccontextmanager
+        async def transaction():
+            yield object()
+
+        db.transaction = transaction
+        db.fetchval = AsyncMock(return_value=None)
+        db._fetchval_with_conn = AsyncMock(side_effect=[22, 1])
+        db._execute_with_conn = AsyncMock(return_value=0)
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            result = await db.mark_published_and_advance(
+                22, 901, claim_version=7, raise_on_error=True)
+
+        self.assertIs(result, True)
+        lookup_sql = db._fetchval_with_conn.await_args_list[1].args[1]
+        self.assertIn("published = 1", lookup_sql)
+        self.assertEqual(
+            db._fetchval_with_conn.await_args_list[1].args[2:],
+            (901, 22),
+        )
+        db._execute_with_conn.assert_awaited_once()
+
+    async def test_completion_can_reraise_database_errors_for_safe_retry(self):
+        db = database.Database.__new__(database.Database)
+
+        @asynccontextmanager
+        async def broken_transaction():
+            raise RuntimeError("database unavailable")
+            yield object()
+
+        db.transaction = broken_transaction
+        db.fetchval = AsyncMock(return_value=None)
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            with self.assertRaisesRegex(
+                RuntimeError, "database unavailable"
+            ):
+                await db.mark_published_and_advance(
+                    22, 901, claim_version=7, raise_on_error=True)
+
+            # Existing callers retain the historical bool-return contract.
+            self.assertIs(
+                await db.mark_published_and_advance(22, 901),
+                False,
+            )
+
     async def test_database_mark_requires_post_to_belong_to_channel(self):
         db = database.Database.__new__(database.Database)
 
