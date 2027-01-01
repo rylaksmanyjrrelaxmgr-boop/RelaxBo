@@ -69,7 +69,8 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("SET published = 2", claim_sql)
         self.assertIn("id = ? AND channel_db_id = ? AND published = 0", claim_sql)
         self.assertIn("fail_count < 3", claim_sql)
-        self.assertEqual(db._execute_with_conn.await_args_list[1].args[2:], (91, 22))
+        self.assertIsNotNone(db._execute_with_conn.await_args_list[1].args[2])
+        self.assertEqual(db._execute_with_conn.await_args_list[1].args[3:], (91, 22))
         db._invalidate_post_cache.assert_awaited_once_with(91)
 
     async def test_second_publisher_cannot_claim_already_claimed_post(self):
@@ -459,6 +460,107 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
                          (91, 22))
         db._invalidate_post_cache.assert_awaited_once_with(91)
 
+
+
+
+
+    async def test_stale_recovery_releases_only_expired_pre_delivery_claims(self):
+        recover = _method(
+            "database_channels_posts.py",
+            "ChannelsPostsMixin",
+            "release_expired_pre_delivery_claims",
+        )
+        db = type("DB", (), {})()
+
+        @asynccontextmanager
+        async def transaction():
+            yield object()
+
+        db.transaction = transaction
+        db._execute_with_conn = AsyncMock(side_effect=[1, 1])
+        db._fetchval_with_conn = AsyncMock(return_value=22)
+        db._fetchall_with_conn = AsyncMock(return_value=[{"id": 91}])
+        db._invalidate_post_cache = AsyncMock()
+
+        with patch.object(database, "DB_TYPE", "sqlite"):
+            result = await recover(db, 22, lease_seconds=600)
+
+        self.assertEqual(result, 1)
+        select_sql = db._fetchall_with_conn.await_args.args[1]
+        update_sql = db._execute_with_conn.await_args.args[1]
+        self.assertIn("publish_claimed_at IS NOT NULL", select_sql)
+        self.assertIn("COALESCE(publish_delivery_started, 0) = 0", select_sql)
+        self.assertIn("publish_claimed_at <= ?", update_sql)
+        self.assertIn("publish_delivery_started = 0", update_sql)
+        db._invalidate_post_cache.assert_awaited_once_with(91)
+
+    async def test_delivery_start_marker_requires_current_claim_version(self):
+        mark_started = _method(
+            "database_channels_posts.py",
+            "ChannelsPostsMixin",
+            "mark_publish_delivery_started",
+        )
+        db = type("DB", (), {})()
+
+        @asynccontextmanager
+        async def transaction():
+            yield object()
+
+        db.transaction = transaction
+        db._execute_with_conn = AsyncMock(side_effect=[1, 1])
+        db._fetchval_with_conn = AsyncMock(return_value=22)
+
+        with patch.object(database, "DB_TYPE", "sqlite"):
+            result = await mark_started(db, 91, 22, claim_version=7)
+
+        self.assertTrue(result)
+        update_sql = db._execute_with_conn.await_args_list[1].args[1]
+        self.assertIn("publish_delivery_started = 1", update_sql)
+        self.assertIn("publish_claim_version = ?", update_sql)
+        self.assertEqual(
+            db._execute_with_conn.await_args_list[1].args[2:],
+            (91, 22, 7),
+        )
+
+    async def test_sender_marks_claim_before_first_telegram_request(self):
+        send = _method("utils.py", "BackgroundTasks", "_publish_post")
+        events = []
+
+        async def mark_started():
+            events.append("marker")
+            return True
+
+        async def send_photo(*args, **kwargs):
+            events.append("telegram")
+            return object()
+
+        bot = type("Bot", (), {})()
+        bot.send_photo = AsyncMock(side_effect=send_photo)
+
+        result = await send(
+            bot, -10022,
+            {"id": 91, "text": "caption", "media_type": "photo",
+             "media_file_id": "file-id"},
+            before_send=mark_started,
+        )
+
+        self.assertIs(result, True)
+        self.assertEqual(events, ["marker", "telegram"])
+
+    async def test_sender_blocks_telegram_when_claim_marker_is_rejected(self):
+        send = _method("utils.py", "BackgroundTasks", "_publish_post")
+        bot = type("Bot", (), {})()
+        bot.send_photo = AsyncMock(return_value=object())
+
+        result = await send(
+            bot, -10022,
+            {"id": 91, "text": "caption", "media_type": "photo",
+             "media_file_id": "file-id"},
+            before_send=AsyncMock(return_value=False),
+        )
+
+        self.assertIs(result, False)
+        bot.send_photo.assert_not_awaited()
 
 
 if __name__ == "__main__":

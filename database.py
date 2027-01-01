@@ -7814,7 +7814,8 @@ class Database(
                     return False
                 complete_sql = (
                     "UPDATE posts SET published = 1, "
-                    "published_at = ?, fail_count = 0 "
+                    "published_at = ?, fail_count = 0, "
+                    "publish_claimed_at = NULL, publish_delivery_started = 0 "
                     "WHERE id = ? AND channel_db_id = ? AND published = 2"
                 )
                 complete_params = [now, post_id, channel_db_id]

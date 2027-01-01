@@ -3185,6 +3185,18 @@ class CallbackHandlers:
                     if i + MAX_MESSAGE_LENGTH < len(remaining):
                         await asyncio.sleep(0.3)
 
+            delivery_started = await DB.mark_publish_delivery_started(
+                post_id, ch_db_id, claim_version=claim_version,
+            )
+            if not delivery_started:
+                logger.error(
+                    "MANUAL-PUBLISH-DELIVERY-BLOCKED post=%s channel=%s; "
+                    "claim ownership not confirmed",
+                    post_id, ch_db_id,
+                )
+                circuit.release_half_open()
+                return "db_pending"
+
             if media_type == 'photo' and media_file_id:
                 await bot.send_photo(ch_tele, media_file_id, caption=caption)
                 delivery_confirmed = True

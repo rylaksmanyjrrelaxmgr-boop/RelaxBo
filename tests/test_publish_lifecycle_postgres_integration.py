@@ -152,6 +152,8 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     published INTEGER NOT NULL DEFAULT 0,
                     fail_count INTEGER DEFAULT 0,
                     publish_claim_version BIGINT NOT NULL DEFAULT 0,
+                    publish_claimed_at TIMESTAMP,
+                    publish_delivery_started INTEGER NOT NULL DEFAULT 0,
                     published_at TIMESTAMP
                 )
             """)
@@ -500,6 +502,63 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
             [(1, 1, 3), (2, 1, 4)],
         )
 
+
+
+
+    async def test_stale_claim_recovery_never_releases_started_or_legacy_claims(self):
+        await self._seed_channel([(30, 0)])
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE posts SET published = 0, published_at = NULL "
+                "WHERE id = 30"
+            )
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            started_version = await self.db.claim_post_for_publish(
+                30, 44, return_claim_version=True)
+            self.assertTrue(await self.db.mark_publish_delivery_started(
+                30, 44, claim_version=started_version))
+
+            async with self.pool.acquire() as conn:
+                await conn.execute(
+                    "UPDATE posts SET publish_claimed_at = "
+                    "NOW() - INTERVAL '20 minutes' WHERE id = 30"
+                )
+            self.assertEqual(
+                await self.db.release_expired_pre_delivery_claims(44), 0)
+            state = await self.db.fetchval(
+                "SELECT published FROM posts WHERE id = 30")
+            self.assertEqual(state, 2)
+
+            self.assertTrue(await self.db.release_post_publish_claim(
+                30, 44, claim_version=started_version))
+            pre_send_version = await self.db.claim_post_for_publish(
+                30, 44, return_claim_version=True)
+            async with self.pool.acquire() as conn:
+                await conn.execute(
+                    "UPDATE posts SET publish_claimed_at = "
+                    "NOW() - INTERVAL '20 minutes', "
+                    "publish_delivery_started = 0 WHERE id = 30"
+                )
+            self.assertEqual(
+                await self.db.release_expired_pre_delivery_claims(44), 1)
+            state = await self.db.fetchval(
+                "SELECT published FROM posts WHERE id = 30")
+            self.assertEqual(state, 0)
+
+            legacy_version = await self.db.claim_post_for_publish(
+                30, 44, return_claim_version=True)
+            async with self.pool.acquire() as conn:
+                await conn.execute(
+                    "UPDATE posts SET publish_claimed_at = NULL, "
+                    "publish_delivery_started = 0 WHERE id = 30"
+                )
+            self.assertEqual(
+                await self.db.release_expired_pre_delivery_claims(44), 0)
+            state = await self.db.fetchval(
+                "SELECT published FROM posts WHERE id = 30")
+            self.assertEqual(state, 2)
+            self.assertGreater(legacy_version, pre_send_version)
 
 if __name__ == "__main__":
     unittest.main()
