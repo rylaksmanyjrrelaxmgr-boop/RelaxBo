@@ -152,6 +152,8 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     published INTEGER NOT NULL DEFAULT 0,
                     fail_count INTEGER DEFAULT 0,
                     publish_claim_version BIGINT NOT NULL DEFAULT 0,
+                    publish_claimed_at TIMESTAMP,
+                    publish_delivery_started INTEGER NOT NULL DEFAULT 0,
                     published_at TIMESTAMP
                 )
             """)
