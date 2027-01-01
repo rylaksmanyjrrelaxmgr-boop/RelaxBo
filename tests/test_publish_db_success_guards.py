@@ -104,6 +104,39 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         db.mark_published_and_advance.assert_awaited_once_with(
             22, 901, claim_version=7, raise_on_error=True)
 
+    async def test_auto_sender_persists_receipt_for_every_telegram_chunk(self):
+        code = _extract_method("utils.py", "BackgroundTasks", "_publish_post")
+        sent_messages = [
+            SimpleNamespace(chat=SimpleNamespace(id=-10022), message_id=10),
+            SimpleNamespace(chat=SimpleNamespace(id=-10022), message_id=11),
+        ]
+        bot = SimpleNamespace(
+            send_message=AsyncMock(side_effect=sent_messages)
+        )
+        before_send = AsyncMock(return_value=True)
+        after_send = AsyncMock()
+        namespace = {
+            "_CAPTION_MEDIA_TYPES": {"photo", "video", "document", "audio", "animation"},
+            "Forbidden": type("Forbidden", (Exception,), {}),
+            "RetryAfter": type("RetryAfter", (Exception,), {}),
+            "asyncio": asyncio,
+            "logger": logging.getLogger(__name__),
+        }
+        exec(code, namespace)
+
+        result = await namespace["_publish_post"](
+            bot, -10022, {"id": 901, "text": "x" * 4097},
+            before_send=before_send, after_send=after_send,
+        )
+
+        self.assertIs(result, True)
+        self.assertEqual(bot.send_message.await_count, 2)
+        self.assertEqual(
+            [call.args[0].message_id for call in after_send.await_args_list],
+            [10, 11],
+        )
+        before_send.assert_awaited_once()
+
     async def test_completion_retry_is_idempotent_after_commit_response_loss(self):
         db = database.Database.__new__(database.Database)
 
