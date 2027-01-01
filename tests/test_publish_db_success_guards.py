@@ -113,6 +113,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         db = SimpleNamespace(
             has_active_subscription=AsyncMock(return_value=True),
             get_next_post=AsyncMock(return_value={"id": 901}),
+            reconcile_delivered_publish_claims=AsyncMock(return_value=0),
             release_expired_pre_delivery_claims=AsyncMock(return_value=0),
             claim_post_for_publish=AsyncMock(return_value=1),
             mark_publish_delivery_started=AsyncMock(return_value=True),
@@ -155,6 +156,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
         db = SimpleNamespace(
             get_next_post=AsyncMock(return_value={"id": 902}),
+            reconcile_delivered_publish_claims=AsyncMock(return_value=0),
             release_expired_pre_delivery_claims=AsyncMock(return_value=0),
             claim_post_for_publish=AsyncMock(return_value=1),
             mark_publish_delivery_started=AsyncMock(return_value=True),
@@ -219,6 +221,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         db = SimpleNamespace(
             has_active_subscription=AsyncMock(return_value=True),
             get_next_post=AsyncMock(return_value={"id": 909}),
+            reconcile_delivered_publish_claims=AsyncMock(return_value=0),
             release_expired_pre_delivery_claims=AsyncMock(return_value=0),
             claim_post_for_publish=AsyncMock(return_value=1),
             mark_publish_delivery_started=AsyncMock(return_value=True),
