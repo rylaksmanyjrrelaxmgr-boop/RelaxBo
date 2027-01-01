@@ -337,6 +337,9 @@ _MIGRATIONS_TYPES: Dict[str, List[Tuple[str, str]]] = {
         # Monotonic attempt identity prevents stale workers/admin buttons
         # from mutating a newer claim for the same post and channel.
         ("publish_claim_version", "BIGINT DEFAULT 0"),
+        # NULL timestamps identify legacy claims; never auto-release those.
+        ("publish_claimed_at", "TIMESTAMP"),
+        ("publish_delivery_started", "INTEGER DEFAULT 0"),
     ],
     "user_reminder_settings": [
         ("subscription_reminder", "INTEGER DEFAULT 1"),
