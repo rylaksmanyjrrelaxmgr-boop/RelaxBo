@@ -31,6 +31,79 @@ def _extract_method(path, class_name, method_name):
 
 
 class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
+    async def test_telegram_receipt_is_persisted_for_exact_claim_and_chat(self):
+        db = database.Database.__new__(database.Database)
+
+        @asynccontextmanager
+        async def transaction():
+            yield object()
+
+        db.transaction = transaction
+        db._fetchval_with_conn = AsyncMock(return_value=22)
+        db._fetchone_with_conn = AsyncMock(return_value={
+            "publish_telegram_message_ids": "[10]",
+            "publish_telegram_chat_id": None,
+            "channel_id": -10022,
+        })
+        db._execute_with_conn = AsyncMock(return_value=1)
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            result = await db.record_publish_telegram_receipt(
+                901, 22, -10022, 11, claim_version=7)
+
+        self.assertIs(result, True)
+        args = db._execute_with_conn.await_args.args
+        self.assertIn("publish_telegram_message_ids = ?", args[1])
+        self.assertEqual(args[2], -10022)
+        self.assertEqual(args[3], "[10,11]")
+        self.assertEqual(args[5:], (901, 22, 7))
+
+    async def test_telegram_receipt_rejects_wrong_chat_without_writing(self):
+        db = database.Database.__new__(database.Database)
+
+        @asynccontextmanager
+        async def transaction():
+            yield object()
+
+        db.transaction = transaction
+        db._fetchval_with_conn = AsyncMock(return_value=22)
+        db._fetchone_with_conn = AsyncMock(return_value={
+            "publish_telegram_message_ids": "[]",
+            "publish_telegram_chat_id": None,
+            "channel_id": -10099,
+        })
+        db._execute_with_conn = AsyncMock()
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            result = await db.record_publish_telegram_receipt(
+                901, 22, -10022, 11, claim_version=7)
+
+        self.assertIs(result, False)
+        db._execute_with_conn.assert_not_awaited()
+
+    async def test_verified_receipt_reconciliation_completes_only_matching_claim(self):
+        db = database.Database.__new__(database.Database)
+
+        @asynccontextmanager
+        async def transaction():
+            yield object()
+
+        db.transaction = transaction
+        db._fetchval_with_conn = AsyncMock(return_value=22)
+        db._fetchall_with_conn = AsyncMock(return_value=[{
+            "id": 901,
+            "publish_claim_version": 7,
+            "publish_telegram_message_ids": "[10,11]",
+        }])
+        db.mark_published_and_advance = AsyncMock(return_value=True)
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            result = await db.reconcile_delivered_publish_claims(22)
+
+        self.assertEqual(result, 1)
+        db.mark_published_and_advance.assert_awaited_once_with(
+            22, 901, claim_version=7, raise_on_error=True)
+
     async def test_completion_retry_is_idempotent_after_commit_response_loss(self):
         db = database.Database.__new__(database.Database)
 
