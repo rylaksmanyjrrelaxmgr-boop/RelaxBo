@@ -1916,7 +1916,7 @@ class ChannelsPostsMixin:
         reclaimed automatically: Telegram may have accepted a send whose
         response was lost, so an automatic lease expiry could duplicate it.
         """
-        from database import DB_TYPE
+        from database import DB_TYPE, TimeUtils
 
         has_removed_at = await self._has_removed_at_column()
         active_channel_filter = (
@@ -1996,11 +1996,11 @@ class ChannelsPostsMixin:
                 conn,
                 "UPDATE posts SET published = 2, "
                 "publish_claim_version = COALESCE(publish_claim_version, 0) + 1, "
-                "publish_claimed_at = CURRENT_TIMESTAMP, "
+                "publish_claimed_at = ?, "
                 "publish_delivery_started = 0 "
                 "WHERE id = ? AND channel_db_id = ? AND published = 0 "
                 "AND (fail_count IS NULL OR fail_count < 3)",
-                post_id, channel_db_id,
+                TimeUtils.utc_now(), post_id, channel_db_id,
             )
             claim_version = None
             if affected > 0 and return_claim_version:
