@@ -625,7 +625,8 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             "WHERE id = ? AND channel_db_id = ? AND published = 0",
             db.updates[0][0],
         )
-        self.assertEqual(db.updates[0][1], (920, 22))
+        self.assertIsNotNone(db.updates[0][1][0])
+        self.assertEqual(db.updates[0][1][1:], (920, 22))
 
     async def test_sqlite_claim_reserves_writer_before_claim_update(self):
         code = _extract_method(
