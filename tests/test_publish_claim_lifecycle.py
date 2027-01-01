@@ -562,6 +562,31 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(result, False)
         bot.send_photo.assert_not_awaited()
 
+    def test_no_eligible_post_invalidates_cached_due_channel_list(self):
+        source = Path("utils.py").read_text(encoding="utf-8")
+        module = ast.parse(source)
+        owner = next(
+            node for node in module.body
+            if isinstance(node, ast.ClassDef)
+            and node.name == "BackgroundTasks"
+        )
+        method = next(
+            node for node in owner.body
+            if isinstance(node, ast.AsyncFunctionDef)
+            and node.name == "_publish_single_channel"
+        )
+        no_post_branch = next(
+            node for node in ast.walk(method)
+            if isinstance(node, ast.If)
+            and isinstance(node.test, ast.UnaryOp)
+            and isinstance(node.test.op, ast.Not)
+            and isinstance(node.test.operand, ast.Name)
+            and node.test.operand.id == "post"
+        )
+        branch_source = ast.get_source_segment(source, no_post_branch)
+        self.assertIn("_channels_publish_cache.clear()", branch_source)
+        self.assertIn("AUTO-PUBLISH-CHANNEL-CACHE-INVALIDATED", branch_source)
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -590,4 +615,3 @@ if __name__ == "__main__":
         branch_source = ast.get_source_segment(source, no_post_branch)
         self.assertIn("_channels_publish_cache.clear()", branch_source)
         self.assertIn("AUTO-PUBLISH-CHANNEL-CACHE-INVALIDATED", branch_source)
-
