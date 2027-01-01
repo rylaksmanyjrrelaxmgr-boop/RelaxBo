@@ -3895,12 +3895,16 @@ class BackgroundTasks:
                 return False
             # A persisted Telegram API receipt is proof of delivery. Recover
             # such claims after restarts before considering another post.
-            reconciled = await DB.reconcile_delivered_publish_claims(ch['id'])
-            if reconciled:
-                logger.warning(
-                    "PUBLISH-CLAIM-RECOVERY channel=%s reconciled=%s",
-                    ch['id'], reconciled,
-                )
+            reconcile_claims = getattr(
+                DB, "reconcile_delivered_publish_claims", None
+            )
+            if reconcile_claims is not None:
+                reconciled = await reconcile_claims(ch['id'])
+                if reconciled:
+                    logger.warning(
+                        "PUBLISH-CLAIM-RECOVERY channel=%s reconciled=%s",
+                        ch['id'], reconciled,
+                    )
             # Release only expired claims proven not to have reached Telegram.
             # Legacy and ambiguous claims without a receipt remain protected.
             await DB.release_expired_pre_delivery_claims(ch['id'])
