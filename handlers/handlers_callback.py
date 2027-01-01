@@ -3117,6 +3117,7 @@ class CallbackHandlers:
                 "(channel_db_id=%s)", ch_db_id)
             return False
         claim_attempted = False
+        claim_version = None
         delivery_confirmed = False
         try:
             text = post.get('text', '') or ''
@@ -3148,6 +3149,7 @@ class CallbackHandlers:
                     expected_schedule_marker=post.get("publish_schedule_marker"),
                     validate_schedule_marker=True,
                 )
+            claim_kwargs["return_claim_version"] = True
             claimed = await DB.claim_post_for_publish(
                 post_id, ch_db_id, **claim_kwargs)
             if not claimed:
@@ -3158,6 +3160,16 @@ class CallbackHandlers:
                     post_id, ch_db_id,
                 )
                 return False
+            if type(claimed) is not int or claimed < 0:
+                logger.critical(
+                    "MANUAL-PUBLISH-CLAIM-VERSION-INVALID post=%s "
+                    "channel=%s; claim retained and delivery blocked",
+                    post_id, ch_db_id,
+                )
+                circuit.release_half_open()
+                return "db_pending"
+            claim_version = claimed
+            claim_version_kwargs = {"claim_version": claim_version}
 
             caption = text[:MAX_CAPTION_LENGTH] if text else None
 
@@ -3227,7 +3239,7 @@ class CallbackHandlers:
 
             try:
                 confirmed = await DB.mark_published_and_advance(
-                    ch_db_id, post_id)
+                    ch_db_id, post_id, **claim_version_kwargs)
             except Exception as mark_error:
                 logger.critical(
                     "🚨 Telegram accepted manual publish for %s, but "
@@ -3269,7 +3281,7 @@ class CallbackHandlers:
             if claim_attempted:
                 try:
                     released = await DB.release_post_publish_claim(
-                        post_id, ch_db_id)
+                        post_id, ch_db_id, **claim_version_kwargs)
                     if not released:
                         logger.critical(
                             "MANUAL-PUBLISH-RATE-LIMIT-CLAIM-HELD "
@@ -3290,6 +3302,7 @@ class CallbackHandlers:
                     ban_confirmed = await DB.ban_channel_after_publish_forbidden(
                         ch_db_id, post_id,
                         release_claim=not delivery_confirmed,
+                        **claim_version_kwargs,
                     )
                 except Exception as ban_error:
                     logger.critical(
@@ -4978,7 +4991,8 @@ class CallbackHandlers:
             offset = min(offset, max_offset)
             rows = await DB.fetchall(
                 "SELECT p.id AS post_id, p.channel_db_id, p.text, "
-                "p.created_at, uc.channel_name, uc.channel_id "
+                "p.publish_claim_version, p.created_at, "
+                "uc.channel_name, uc.channel_id "
                 "FROM posts p LEFT JOIN user_channels uc "
                 "ON uc.id = p.channel_db_id "
                 "WHERE p.published = 2 "
@@ -5012,7 +5026,10 @@ class CallbackHandlers:
                     f"  {snippet}")
                 keyboard.append([InlineKeyboardButton(
                     f"مراجعة المنشور #{post_id}",
-                    callback_data=f"admin_pub_claim:{post_id}:{channel_db_id}")])
+                    callback_data=(
+                        f"admin_pub_claim:{post_id}:{channel_db_id}:"
+                        f"{_coerce_int(row.get('publish_claim_version'), 0)}"
+                    ))])
             if total <= 0:
                 lines.append("✅ لا توجد حجوزات عالقة حالياً.")
             navigation = []
@@ -5039,24 +5056,27 @@ class CallbackHandlers:
 
         parts = data.split(":")
         expected_action = parts[0]
-        if len(parts) != 3:
+        if len(parts) != 4:
             await safe_edit(query, "❌ بيانات التسوية غير صالحة.",
                             bot=context.bot)
             return True
         post_id = _coerce_int(parts[1], 0)
         channel_db_id = _coerce_int(parts[2], 0)
-        if post_id <= 0 or channel_db_id <= 0:
+        claim_version = _coerce_int(parts[3], 0)
+        if post_id <= 0 or channel_db_id <= 0 or claim_version < 0:
             await safe_edit(query, "❌ معرّفات المنشور أو القناة غير صالحة.",
                             bot=context.bot)
             return True
 
         row = await DB.fetchone(
             "SELECT p.id AS post_id, p.channel_db_id, p.text, "
-            "p.media_type, p.created_at, uc.channel_name, uc.channel_id "
+            "p.publish_claim_version, p.media_type, p.created_at, "
+            "uc.channel_name, uc.channel_id "
             "FROM posts p LEFT JOIN user_channels uc "
             "ON uc.id = p.channel_db_id "
-            "WHERE p.id = ? AND p.channel_db_id = ? AND p.published = 2",
-            (post_id, channel_db_id))
+            "WHERE p.id = ? AND p.channel_db_id = ? AND p.published = 2 "
+            "AND p.publish_claim_version = ?",
+            (post_id, channel_db_id, claim_version))
         row_d = _row_to_dict(row) or {}
         if not row_d:
             await safe_edit(
@@ -5103,10 +5123,14 @@ class CallbackHandlers:
             keyboard = InlineKeyboardMarkup([
                 [InlineKeyboardButton(
                     "✅ تأكيد أن تيليجرام استلم المنشور",
-                    callback_data=f"admin_pub_done:{post_id}:{channel_db_id}")],
+                    callback_data=(
+                        f"admin_pub_done:{post_id}:{channel_db_id}:"
+                        f"{claim_version}"))],
                 [InlineKeyboardButton(
                     "⚠️ لم يُرسل — مراجعة تحرير الحجز",
-                    callback_data=f"admin_pub_release:{post_id}:{channel_db_id}")],
+                    callback_data=(
+                        f"admin_pub_release:{post_id}:{channel_db_id}:"
+                        f"{claim_version}"))],
                 [InlineKeyboardButton(
                     "↩️ رجوع للقائمة",
                     callback_data="admin_publish_claims")],
@@ -5118,7 +5142,8 @@ class CallbackHandlers:
         if expected_action == "admin_pub_done":
             try:
                 completed = await DB.mark_published_and_advance(
-                    channel_db_id, post_id)
+                    channel_db_id, post_id,
+                    claim_version=claim_version)
             except Exception:
                 completed = False
                 logger.error(
@@ -5147,10 +5172,14 @@ class CallbackHandlers:
             keyboard = InlineKeyboardMarkup([
                 [InlineKeyboardButton(
                     "تأكيد: تيليجرام لم يستلم المنشور",
-                    callback_data=f"admin_pub_release_confirm:{post_id}:{channel_db_id}")],
+                    callback_data=(
+                        f"admin_pub_release_confirm:{post_id}:{channel_db_id}:"
+                        f"{claim_version}"))],
                 [InlineKeyboardButton(
                     "إلغاء والاحتفاظ بالحجز",
-                    callback_data=f"admin_pub_claim:{post_id}:{channel_db_id}")],
+                    callback_data=(
+                         f"admin_pub_claim:{post_id}:{channel_db_id}:"
+                         f"{claim_version}"))],
             ])
             await safe_edit(
                 query,
@@ -5162,7 +5191,8 @@ class CallbackHandlers:
         if expected_action == "admin_pub_release_confirm":
             try:
                 released = await DB.release_post_publish_claim(
-                    post_id, channel_db_id)
+                    post_id, channel_db_id,
+                    claim_version=claim_version)
             except Exception:
                 released = False
                 logger.error(

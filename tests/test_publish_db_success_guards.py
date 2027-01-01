@@ -63,7 +63,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         db = SimpleNamespace(
             has_active_subscription=AsyncMock(return_value=True),
             get_next_post=AsyncMock(return_value={"id": 901}),
-            claim_post_for_publish=AsyncMock(return_value=True),
+            claim_post_for_publish=AsyncMock(return_value=1),
             mark_published_and_advance=AsyncMock(return_value=False),
             increment_post_fail=AsyncMock(),
             release_post_publish_claim=AsyncMock(return_value=True),
@@ -93,7 +93,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result, "db_pending")
-        db.mark_published_and_advance.assert_awaited_once_with(22, 901)
+        db.mark_published_and_advance.assert_awaited_once_with(22, 901, claim_version=1)
         db.increment_post_fail.assert_not_awaited()
 
     async def test_automatic_publish_exceptions_do_not_become_success(self):
@@ -102,7 +102,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
         db = SimpleNamespace(
             get_next_post=AsyncMock(return_value={"id": 902}),
-            claim_post_for_publish=AsyncMock(return_value=True),
+            claim_post_for_publish=AsyncMock(return_value=1),
             mark_published_and_advance=AsyncMock(
                 side_effect=RuntimeError("database unavailable")
             ),
@@ -142,7 +142,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         db = SimpleNamespace(
             has_active_subscription=AsyncMock(return_value=True),
             get_next_post=AsyncMock(return_value={"id": 909}),
-            claim_post_for_publish=AsyncMock(return_value=True),
+            claim_post_for_publish=AsyncMock(return_value=1),
             mark_published_and_advance=AsyncMock(),
             release_post_publish_claim=AsyncMock(return_value=True),
             increment_post_fail=AsyncMock(),
@@ -173,7 +173,8 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result, "db_pending")
         db.claim_post_for_publish.assert_awaited_once_with(
-            909, 22, require_due_schedule=True)
+            909, 22, require_due_schedule=True,
+            return_claim_version=True)
         db.mark_published_and_advance.assert_not_awaited()
         db.release_post_publish_claim.assert_not_awaited()
         db.increment_post_fail.assert_not_awaited()
@@ -191,7 +192,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             record_permanent_failure=unittest.mock.Mock(),
         )
         db = SimpleNamespace(
-            claim_post_for_publish=AsyncMock(return_value=True),
+            claim_post_for_publish=AsyncMock(return_value=1),
             mark_published_and_advance=AsyncMock(return_value=False),
             update_last_publish=AsyncMock(),
             update_next_publish=AsyncMock(),
@@ -220,7 +221,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result, "db_pending")
-        db.mark_published_and_advance.assert_awaited_once_with(22, 903)
+        db.mark_published_and_advance.assert_awaited_once_with(22, 903, claim_version=1)
         db.update_last_publish.assert_not_awaited()
         db.update_next_publish.assert_not_awaited()
         circuit.record_success.assert_not_called()
@@ -239,7 +240,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             release_half_open=unittest.mock.Mock(),
         )
         db = SimpleNamespace(
-            claim_post_for_publish=AsyncMock(return_value=True),
+            claim_post_for_publish=AsyncMock(return_value=1),
             mark_published_and_advance=AsyncMock(
                 side_effect=RuntimeError("database unavailable")
             ),
@@ -288,7 +289,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             release_half_open=unittest.mock.Mock(),
         )
         db = SimpleNamespace(
-            claim_post_for_publish=AsyncMock(return_value=True),
+            claim_post_for_publish=AsyncMock(return_value=1),
             mark_published_and_advance=AsyncMock(
                 side_effect=RuntimeError("atomic schedule confirmation failed")
             ),
@@ -319,7 +320,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result, "db_pending")
-        db.mark_published_and_advance.assert_awaited_once_with(22, 905)
+        db.mark_published_and_advance.assert_awaited_once_with(22, 905, claim_version=1)
         db.update_last_publish.assert_not_awaited()
         db.update_next_publish.assert_not_awaited()
         db.increment_post_fail.assert_not_awaited()
@@ -340,7 +341,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             record_permanent_failure=unittest.mock.Mock(),
         )
         db = SimpleNamespace(
-            claim_post_for_publish=AsyncMock(return_value=True),
+            claim_post_for_publish=AsyncMock(return_value=1),
             mark_published_and_advance=AsyncMock(return_value=True),
             release_post_publish_claim=AsyncMock(),
             increment_post_fail=AsyncMock(),
@@ -389,7 +390,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             release_half_open=unittest.mock.Mock(),
         )
         db = SimpleNamespace(
-            claim_post_for_publish=AsyncMock(return_value=True),
+            claim_post_for_publish=AsyncMock(return_value=1),
             mark_published_and_advance=AsyncMock(return_value=True),
             mark_post_published=AsyncMock(),
             update_last_publish=AsyncMock(),
@@ -419,8 +420,9 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertIs(result, True)
-        db.claim_post_for_publish.assert_awaited_once_with(915, 22)
-        db.mark_published_and_advance.assert_awaited_once_with(22, 915)
+        db.claim_post_for_publish.assert_awaited_once_with(
+            915, 22, return_claim_version=True)
+        db.mark_published_and_advance.assert_awaited_once_with(22, 915, claim_version=1)
         db.mark_post_published.assert_not_awaited()
         db.update_last_publish.assert_not_awaited()
         db.update_next_publish.assert_not_awaited()
@@ -438,7 +440,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             release_half_open=unittest.mock.Mock(),
         )
         db = SimpleNamespace(
-            claim_post_for_publish=AsyncMock(return_value=True),
+            claim_post_for_publish=AsyncMock(return_value=1),
             mark_published_and_advance=AsyncMock(return_value=False),
             update_last_publish=AsyncMock(),
             update_next_publish=AsyncMock(),
@@ -467,7 +469,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result, "db_pending")
-        db.mark_published_and_advance.assert_awaited_once_with(22, 906)
+        db.mark_published_and_advance.assert_awaited_once_with(22, 906, claim_version=1)
         db.update_last_publish.assert_not_awaited()
         db.update_next_publish.assert_not_awaited()
         circuit.record_success.assert_not_called()
@@ -486,7 +488,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             release_half_open=unittest.mock.Mock(),
         )
         db = SimpleNamespace(
-            claim_post_for_publish=AsyncMock(return_value=True),
+            claim_post_for_publish=AsyncMock(return_value=1),
             release_post_publish_claim=AsyncMock(return_value=True),
             mark_post_published=AsyncMock(return_value=True),
             update_last_publish=AsyncMock(return_value=True),
@@ -522,7 +524,8 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result, "db_pending")
-        db.claim_post_for_publish.assert_awaited_once_with(910, 22)
+        db.claim_post_for_publish.assert_awaited_once_with(
+            910, 22, return_claim_version=True)
         db.mark_post_published.assert_not_awaited()
         db.release_post_publish_claim.assert_not_awaited()
         db.increment_post_fail.assert_not_awaited()
@@ -834,7 +837,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         db = SimpleNamespace(
             has_active_subscription=AsyncMock(return_value=True),
             get_next_post=AsyncMock(return_value={"id": 913}),
-            claim_post_for_publish=AsyncMock(return_value=True),
+            claim_post_for_publish=AsyncMock(return_value=1),
             release_post_publish_claim=AsyncMock(return_value=True),
             mark_published_and_advance=AsyncMock(return_value=True),
             increment_post_fail=AsyncMock(),
@@ -865,7 +868,8 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result, "db_pending")
         db.claim_post_for_publish.assert_awaited_once_with(
-            913, 22, require_due_schedule=True)
+            913, 22, require_due_schedule=True,
+            return_claim_version=True)
         db.release_post_publish_claim.assert_not_awaited()
         db.mark_published_and_advance.assert_not_awaited()
         db.increment_post_fail.assert_not_awaited()
@@ -877,7 +881,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         db = SimpleNamespace(
             has_active_subscription=AsyncMock(return_value=True),
             get_next_post=AsyncMock(return_value={"id": 918}),
-            claim_post_for_publish=AsyncMock(return_value=True),
+            claim_post_for_publish=AsyncMock(return_value=1),
             ban_channel_after_publish_forbidden=AsyncMock(return_value=True),
             execute=AsyncMock(return_value=1),
             increment_post_fail=AsyncMock(),
@@ -909,7 +913,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIs(result, False)
         db.ban_channel_after_publish_forbidden.assert_awaited_once_with(
-            22, 918, release_claim=True)
+            22, 918, release_claim=True, claim_version=1)
         self.assertEqual(db.execute.await_count, 1)
         self.assertIn("DELETE FROM posts", db.execute.await_args.args[0])
         safe_send_mock.assert_awaited_once()
@@ -921,7 +925,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         db = SimpleNamespace(
             has_active_subscription=AsyncMock(return_value=True),
             get_next_post=AsyncMock(return_value={"id": 922}),
-            claim_post_for_publish=AsyncMock(return_value=True),
+            claim_post_for_publish=AsyncMock(return_value=1),
             ban_channel_after_publish_forbidden=AsyncMock(return_value=False),
             execute=AsyncMock(return_value=1),
             increment_post_fail=AsyncMock(),
@@ -953,7 +957,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result, "db_pending")
         db.ban_channel_after_publish_forbidden.assert_awaited_once_with(
-            22, 922, release_claim=True)
+            22, 922, release_claim=True, claim_version=1)
         db.execute.assert_not_awaited()
         safe_send_mock.assert_awaited_once()
 
@@ -964,7 +968,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         db = SimpleNamespace(
             has_active_subscription=AsyncMock(return_value=True),
             get_next_post=AsyncMock(return_value={"id": 919}),
-            claim_post_for_publish=AsyncMock(return_value=True),
+            claim_post_for_publish=AsyncMock(return_value=1),
             ban_channel_after_publish_forbidden=AsyncMock(return_value=True),
             execute=AsyncMock(return_value=1),
             increment_post_fail=AsyncMock(),
@@ -996,7 +1000,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result, "db_pending")
         db.ban_channel_after_publish_forbidden.assert_awaited_once_with(
-            22, 919, release_claim=False)
+            22, 919, release_claim=False, claim_version=1)
         self.assertEqual(db.execute.await_count, 1)
         safe_send_mock.assert_awaited_once()
 
@@ -1017,7 +1021,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             record_permanent_failure=unittest.mock.Mock(),
         )
         db = SimpleNamespace(
-            claim_post_for_publish=AsyncMock(return_value=True),
+            claim_post_for_publish=AsyncMock(return_value=1),
             ban_channel_after_publish_forbidden=AsyncMock(return_value=True),
             fetchone=AsyncMock(return_value={"cnt": 0}),
             execute=AsyncMock(return_value=0),
@@ -1056,7 +1060,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIs(result, False)
         db.ban_channel_after_publish_forbidden.assert_awaited_once_with(
-            22, 920, release_claim=True)
+            22, 920, release_claim=True, claim_version=1)
         db.fetchone.assert_awaited_once()
         db.execute.assert_not_awaited()
 
@@ -1077,7 +1081,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             record_permanent_failure=unittest.mock.Mock(),
         )
         db = SimpleNamespace(
-            claim_post_for_publish=AsyncMock(return_value=True),
+            claim_post_for_publish=AsyncMock(return_value=1),
             ban_channel_after_publish_forbidden=AsyncMock(return_value=False),
             fetchone=AsyncMock(return_value={"cnt": 1}),
             execute=AsyncMock(return_value=1),
@@ -1116,7 +1120,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result, "db_pending")
         db.ban_channel_after_publish_forbidden.assert_awaited_once_with(
-            22, 921, release_claim=True)
+            22, 921, release_claim=True, claim_version=1)
         db.fetchone.assert_not_awaited()
         db.execute.assert_not_awaited()
 
@@ -1139,7 +1143,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             record_permanent_failure=unittest.mock.Mock(),
         )
         db = SimpleNamespace(
-            claim_post_for_publish=AsyncMock(return_value=True),
+            claim_post_for_publish=AsyncMock(return_value=1),
             release_post_publish_claim=AsyncMock(return_value=True),
             mark_post_published=AsyncMock(return_value=True),
             increment_post_fail=AsyncMock(),
@@ -1215,7 +1219,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             record_permanent_failure=unittest.mock.Mock(),
         )
         db = SimpleNamespace(
-            claim_post_for_publish=AsyncMock(return_value=True),
+            claim_post_for_publish=AsyncMock(return_value=1),
             mark_published_and_advance=AsyncMock(return_value=True),
             release_post_publish_claim=AsyncMock(),
             increment_post_fail=AsyncMock(),
@@ -1255,7 +1259,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         db = SimpleNamespace(
             has_active_subscription=AsyncMock(return_value=True),
             get_next_post=AsyncMock(return_value={"id": 925}),
-            claim_post_for_publish=AsyncMock(return_value=True),
+            claim_post_for_publish=AsyncMock(return_value=1),
             release_post_publish_claim=AsyncMock(return_value=True),
             increment_post_fail=AsyncMock(),
         )
@@ -1280,7 +1284,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             published_count=0, has_sub=True,
         )
         self.assertIs(result, False)
-        db.release_post_publish_claim.assert_awaited_once_with(925, 22)
+        db.release_post_publish_claim.assert_awaited_once_with(925, 22, claim_version=1)
         db.increment_post_fail.assert_not_awaited()
 
     async def test_manual_rate_limit_before_delivery_releases_without_incrementing_fail_count(self):
@@ -1300,7 +1304,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             record_permanent_failure=unittest.mock.Mock(),
         )
         db = SimpleNamespace(
-            claim_post_for_publish=AsyncMock(return_value=True),
+            claim_post_for_publish=AsyncMock(return_value=1),
             release_post_publish_claim=AsyncMock(return_value=True),
             increment_post_fail=AsyncMock(),
             mark_published_and_advance=AsyncMock(),
@@ -1330,7 +1334,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             None, bot, 22, -10022, {"id": 926, "text": "hello"}
         )
         self.assertIs(result, False)
-        db.release_post_publish_claim.assert_awaited_once_with(926, 22)
+        db.release_post_publish_claim.assert_awaited_once_with(926, 22, claim_version=1)
         db.increment_post_fail.assert_not_awaited()
         db.mark_published_and_advance.assert_not_awaited()
         bot.send_message.assert_awaited_once()

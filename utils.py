@@ -3856,6 +3856,7 @@ class BackgroundTasks:
     async def _publish_single_channel(bot, ch, published_count,
                                        has_sub: bool = None) -> bool | str:
         claim_attempted = False
+        claim_version = None
         try:
             user_id = ch.get('user_id') if isinstance(ch, dict) else None
             if has_sub is None:
@@ -3878,10 +3879,20 @@ class BackgroundTasks:
                     expected_schedule_marker=post.get("publish_schedule_marker"),
                     validate_schedule_marker=True,
                 )
+            claim_kwargs["return_claim_version"] = True
             claimed = await DB.claim_post_for_publish(
                 post['id'], ch['id'], **claim_kwargs)
             if not claimed:
                 return False
+            if type(claimed) is not int or claimed < 0:
+                logger.critical(
+                    "PUBLISH-CLAIM-VERSION-INVALID post=%s channel=%s; "
+                    "claim retained and delivery blocked",
+                    post["id"], ch["id"],
+                )
+                return "db_pending"
+            claim_version = claimed
+            claim_version_kwargs = {"claim_version": claim_version}
 
             delivery = await BackgroundTasks._publish_post(
                 bot, ch['channel_id'], post)
@@ -3891,6 +3902,7 @@ class BackgroundTasks:
                     ban_confirmed = await DB.ban_channel_after_publish_forbidden(
                         ch["id"], post["id"],
                         release_claim=(delivery == "forbidden"),
+                        **claim_version_kwargs,
                     )
                 except Exception as ban_error:
                     logger.critical(
@@ -3943,7 +3955,7 @@ class BackgroundTasks:
 
             if delivery == "rate_limited":
                 released = await DB.release_post_publish_claim(
-                    post['id'], ch['id'])
+                    post['id'], ch['id'], **claim_version_kwargs)
                 if not released:
                     logger.critical(
                         "PUBLISH-RATE-LIMIT-CLAIM-RELEASE-UNCONFIRMED "
@@ -3977,7 +3989,8 @@ class BackgroundTasks:
                 for attempt in range(3):
                     try:
                         mark_ok = await DB.mark_published_and_advance(
-                            ch['id'], post['id']) is True
+                            ch['id'], post['id'],
+                            **claim_version_kwargs) is True
                         if mark_ok:
                             break
                         last_err = RuntimeError(
@@ -4020,7 +4033,7 @@ class BackgroundTasks:
             # False is reserved for a pre-send validation failure. Release
             # first; increment_post_fail itself refuses claimed rows.
             released = await DB.release_post_publish_claim(
-                post['id'], ch['id'])
+                post['id'], ch['id'], **claim_version_kwargs)
             if released:
                 await DB.increment_post_fail(post['id'])
             try:

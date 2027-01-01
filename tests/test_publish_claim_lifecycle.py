@@ -124,6 +124,71 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("UPDATE posts SET published = 2",
                       db._execute_with_conn.await_args.args[1])
 
+    async def test_claim_returns_monotonic_attempt_identity_when_requested(self):
+        claim = _method(
+            "database_channels_posts.py",
+            "ChannelsPostsMixin",
+            "claim_post_for_publish",
+        )
+        db = type("DB", (), {})()
+
+        @asynccontextmanager
+        async def transaction():
+            yield object()
+
+        db.transaction = transaction
+        db._has_removed_at_column = AsyncMock(return_value=False)
+        db._fetchval_with_conn = AsyncMock(side_effect=[22, 0, 17])
+        db._execute_with_conn = AsyncMock(side_effect=[1, 1])
+        db._invalidate_post_cache = AsyncMock()
+
+        with patch.object(database, "DB_TYPE", "sqlite"):
+            result = await claim(db, 91, 22, return_claim_version=True)
+
+        self.assertEqual(result, 17)
+        claim_sql = db._execute_with_conn.await_args_list[1].args[1]
+        self.assertIn("publish_claim_version = COALESCE", claim_sql)
+        self.assertEqual(
+            db._fetchval_with_conn.await_args_list[2].args[1],
+            "SELECT publish_claim_version FROM posts "
+            "WHERE id = ? AND channel_db_id = ? AND published = 2",
+        )
+
+    async def test_release_rejects_a_stale_claim_version(self):
+        release = _method(
+            "database_channels_posts.py",
+            "ChannelsPostsMixin",
+            "release_post_publish_claim",
+        )
+        db = type("DB", (), {})()
+
+        @asynccontextmanager
+        async def transaction():
+            yield object()
+
+        db.transaction = transaction
+        db._fetchval_with_conn = AsyncMock(side_effect=[22, 1])
+        db._execute_with_conn = AsyncMock(return_value=0)
+        db._invalidate_post_cache = AsyncMock()
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            result = await release(db, 91, 22, claim_version=16)
+
+        self.assertFalse(result)
+        claim_sql, claim_params = (
+            db._fetchval_with_conn.await_args_list[1].args[1],
+            db._fetchval_with_conn.await_args_list[1].args[2:],
+        )
+        self.assertIn("publish_claim_version = ?", claim_sql)
+        self.assertEqual(claim_params, (91, 22, 16))
+        release_sql, release_params = (
+            db._execute_with_conn.await_args.args[1],
+            db._execute_with_conn.await_args.args[2:],
+        )
+        self.assertIn("publish_claim_version = ?", release_sql)
+        self.assertEqual(release_params, (91, 22, 16))
+        db._invalidate_post_cache.assert_not_awaited()
+
     async def test_release_only_changes_an_existing_inflight_claim(self):
         release = _method(
             "database_channels_posts.py",

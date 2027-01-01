@@ -7767,7 +7767,8 @@ class Database(
             mins * 60 - PUBLISH_POLLING_COMPENSATION_SECONDS)
 
     async def mark_published_and_advance(
-        self, channel_db_id: int, post_id: int,
+        self, channel_db_id: int, post_id: int, *,
+        claim_version: int | None = None,
     ) -> bool:
         if post_id is None or channel_db_id is None:
             return False
@@ -7811,12 +7812,17 @@ class Database(
                         channel_db_id, post_id,
                     )
                     return False
-                updated = await self._execute_with_conn(
-                    conn,
+                complete_sql = (
                     "UPDATE posts SET published = 1, "
                     "published_at = ?, fail_count = 0 "
-                    "WHERE id = ? AND channel_db_id = ? AND published = 2",
-                    now, post_id, channel_db_id)
+                    "WHERE id = ? AND channel_db_id = ? AND published = 2"
+                )
+                complete_params = [now, post_id, channel_db_id]
+                if claim_version is not None:
+                    complete_sql += " AND publish_claim_version = ?"
+                    complete_params.append(claim_version)
+                updated = await self._execute_with_conn(
+                    conn, complete_sql, *complete_params)
                 if not updated:
                     logger.warning(
                         f"⚠️ mark_published_and_advance: "
