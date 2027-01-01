@@ -91,7 +91,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         db.transaction = transaction
         db.fetchval = AsyncMock(return_value=None)
         db._execute_with_conn = AsyncMock(return_value=0)
-        db._fetchval_with_conn = AsyncMock(return_value=22)
+        db._fetchval_with_conn = AsyncMock(side_effect=[22, None])
 
         with patch.object(database, "DB_TYPE", "postgres"):
             result = await db.mark_published_and_advance(22, 901)
