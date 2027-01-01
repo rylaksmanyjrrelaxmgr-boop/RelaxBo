@@ -4015,24 +4015,41 @@ class BackgroundTasks:
             if delivery is True:
                 mark_ok = False
                 last_err = None
-                for attempt in range(3):
+                confirm_attempt = 0
+                while True:
                     try:
                         mark_ok = await DB.mark_published_and_advance(
                             ch['id'], post['id'],
+                            raise_on_error=True,
                             **claim_version_kwargs) is True
                         if mark_ok:
                             break
                         last_err = RuntimeError(
                             "mark_published_and_advance returned False")
                         break
+                    except asyncio.CancelledError:
+                        raise
                     except Exception as _e:
+                        # Telegram has already acknowledged this send. Retry
+                        # only the database completion; never call Telegram
+                        # again for this claim. The DB method is idempotent
+                        # for the case where COMMIT succeeded but its reply
+                        # was lost.
                         last_err = _e
-                        if attempt < 2:
-                            await asyncio.sleep(0.5 * (attempt + 1))
+                        confirm_attempt += 1
+                        retry_delay = min(
+                            60.0, float(2 ** min(confirm_attempt - 1, 6)))
+                        logger.error(
+                            "PUBLISH-DB-CONFIRM-RETRY post=%s channel=%s "
+                            "attempt=%s next_retry_in=%.1fs error=%s",
+                            post['id'], ch['id'], confirm_attempt,
+                            retry_delay, _e, exc_info=True,
+                        )
+                        await asyncio.sleep(retry_delay)
                 if not mark_ok:
                     logger.critical(
                         "🚨 Telegram accepted publish for %s, but database "
-                        "confirmation failed for post=%s: %s. "
+                        "completion was not confirmed for post=%s: %s. "
                         "Claim remains held; no automatic resend.",
                         ch['channel_id'], post['id'], last_err)
                     return "db_pending"
