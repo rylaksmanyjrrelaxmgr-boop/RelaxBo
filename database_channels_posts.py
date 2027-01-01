@@ -2100,6 +2100,8 @@ class ChannelsPostsMixin:
                 int(row["id"]) for row in (stale_rows or [])
                 if row.get("id") is not None
             ]
+            if not stale_post_ids:
+                return 0
             released = await self._execute_with_conn(
                 conn,
                 "UPDATE posts SET published = 0, publish_claimed_at = NULL, "
