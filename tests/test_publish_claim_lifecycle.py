@@ -5,12 +5,12 @@ import logging
 import unittest
 from contextlib import asynccontextmanager
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import database
 
 
-def _method(path, class_name, method_name):
+def _method(path, class_name, method_name, extra_globals=None):
     source = Path(path).read_text(encoding="utf-8")
     module = ast.parse(source)
     owner = next(
@@ -34,6 +34,7 @@ def _method(path, class_name, method_name):
         "RetryAfter": type("RetryAfter", (Exception,), {}),
         "Forbidden": type("Forbidden", (Exception,), {}),
     }
+    namespace.update(extra_globals or {})
     exec(compile(isolated, path, "exec"), namespace)
     return namespace[method_name]
 
@@ -562,30 +563,44 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(result, False)
         bot.send_photo.assert_not_awaited()
 
-    def test_no_eligible_post_invalidates_cached_due_channel_list(self):
-        source = Path("utils.py").read_text(encoding="utf-8")
-        module = ast.parse(source)
-        owner = next(
-            node for node in module.body
-            if isinstance(node, ast.ClassDef)
-            and node.name == "BackgroundTasks"
+    async def test_no_eligible_post_invalidates_cached_due_channel_list(self):
+        db = type("DB", (), {})()
+        db.release_expired_pre_delivery_claims = AsyncMock()
+        db.get_next_post = AsyncMock(return_value=None)
+        cache = {-10022: [{"id": 91}]}
+        logger = type("Logger", (), {"info": Mock()})()
+        background_tasks = type(
+            "BackgroundTasks",
+            (),
+            {"_unwrap_get_next_post": staticmethod(lambda result: (None, False))},
         )
-        method = next(
-            node for node in owner.body
-            if isinstance(node, ast.AsyncFunctionDef)
-            and node.name == "_publish_single_channel"
+
+        publish = _method(
+            "utils.py",
+            "BackgroundTasks",
+            "_publish_single_channel",
+            extra_globals={
+                "DB": db,
+                "BackgroundTasks": background_tasks,
+                "_channels_publish_cache": cache,
+                "logger": logger,
+            },
         )
-        no_post_branch = next(
-            node for node in ast.walk(method)
-            if isinstance(node, ast.If)
-            and isinstance(node.test, ast.UnaryOp)
-            and isinstance(node.test.op, ast.Not)
-            and isinstance(node.test.operand, ast.Name)
-            and node.test.operand.id == "post"
+
+        result = await publish(
+            object(), {"id": 22, "user_id": 7, "channel_id": -10022},
+            0, has_sub=True,
         )
-        branch_source = ast.get_source_segment(source, no_post_branch)
-        self.assertIn("_channels_publish_cache.clear()", branch_source)
-        self.assertIn("AUTO-PUBLISH-CHANNEL-CACHE-INVALIDATED", branch_source)
+
+        self.assertIs(result, False)
+        self.assertEqual(cache, {})
+        db.release_expired_pre_delivery_claims.assert_awaited_once_with(22)
+        db.get_next_post.assert_awaited_once_with(22, require_due_schedule=True)
+        logger.info.assert_called_once()
+        self.assertIn(
+            "AUTO-PUBLISH-CHANNEL-CACHE-INVALIDATED",
+            logger.info.call_args.args[0],
+        )
 
 if __name__ == "__main__":
     unittest.main()
