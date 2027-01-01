@@ -2604,6 +2604,13 @@ async def _safe_send_impl(bot, chat_id: int, text: str, reply_markup=None,
                 max_attempts, chat_id, _media_info, _text_len,
             )
             return None
+        except _PublishClaimNotOwned:
+            logger.error(
+                "PUBLISH-DELIVERY-BLOCKED post=%s channel=%s; "
+                "claim ownership lost before Telegram call",
+                post.get("id"), channel_id,
+            )
+            return False
         except Forbidden as e:
             err_lower = str(e).lower()
             if ("bot was blocked" in err_lower or
@@ -3683,7 +3690,7 @@ class BackgroundTasks:
             return []
 
     @staticmethod
-    async def _publish_post(bot, channel_id: int, post: dict) -> bool | str:
+    async def _publish_post(bot, channel_id: int, post: dict, *, before_send=None) -> bool | str:
         """Send once. Any transport/follow-up error is ambiguous, never retried."""
         _SEND_KWARGS = {
             "read_timeout": 60.0, "write_timeout": 60.0,
@@ -3710,6 +3717,9 @@ class BackgroundTasks:
         caption = text[:1024] if text else None
         delivery_confirmed = False
 
+        class _PublishClaimNotOwned(Exception):
+            pass
+
         async def _send_followup_text():
             nonlocal delivery_confirmed
             if not text:
@@ -3729,6 +3739,8 @@ class BackgroundTasks:
 
         async def _send():
             nonlocal delivery_confirmed
+            if before_send is not None and not await before_send():
+                raise _PublishClaimNotOwned()
             if media_type == 'photo' and media_file_id:
                 sent = await bot.send_photo(
                     channel_id, media_file_id, caption=caption,
@@ -3866,6 +3878,9 @@ class BackgroundTasks:
                 logger.info(
                     "⏭️ تخطي القناة %s لانتهاء الاشتراك", ch.get('id'))
                 return False
+            # Release only expired claims proven not to have reached Telegram.
+            # Legacy and ambiguous claims remain locked for manual review.
+            await DB.release_expired_pre_delivery_claims(ch['id'])
             raw_result = await DB.get_next_post(
                 ch['id'], require_due_schedule=True)
             post, recycled = BackgroundTasks._unwrap_get_next_post(raw_result)
@@ -3895,7 +3910,11 @@ class BackgroundTasks:
             claim_version_kwargs = {"claim_version": claim_version}
 
             delivery = await BackgroundTasks._publish_post(
-                bot, ch['channel_id'], post)
+                bot, ch['channel_id'], post,
+                before_send=lambda: DB.mark_publish_delivery_started(
+                    post['id'], ch['id'], claim_version=claim_version,
+                ),
+            )
             if delivery in ("forbidden", "forbidden_partial"):
                 ban_confirmed = False
                 try:
