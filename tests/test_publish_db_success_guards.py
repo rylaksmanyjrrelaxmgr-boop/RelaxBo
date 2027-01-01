@@ -95,10 +95,11 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result, "db_pending")
-        db.mark_published_and_advance.assert_awaited_once_with(22, 901, claim_version=1)
+        db.mark_published_and_advance.assert_awaited_once_with(
+            22, 901, claim_version=1, raise_on_error=True)
         db.increment_post_fail.assert_not_awaited()
 
-    async def test_automatic_publish_exceptions_do_not_become_success(self):
+    async def test_automatic_publish_retries_db_confirmation_without_resending(self):
         code = _extract_method(
             "utils.py", "BackgroundTasks", "_publish_single_channel"
         )
@@ -108,36 +109,58 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             claim_post_for_publish=AsyncMock(return_value=1),
             mark_publish_delivery_started=AsyncMock(return_value=True),
             mark_published_and_advance=AsyncMock(
-                side_effect=RuntimeError("database unavailable")
+                side_effect=[
+                    RuntimeError("database timeout"),
+                    RuntimeError("connection reset"),
+                    True,
+                ]
             ),
             increment_post_fail=AsyncMock(),
         )
+        publish_post = AsyncMock(return_value=True)
 
         class FakeBackgroundTasks:
             @staticmethod
             def _unwrap_get_next_post(result):
                 return result, False
 
-            @staticmethod
-            async def _publish_post(*args, **kwargs):
-                return True
+            _publish_post = publish_post
 
+        sleep = AsyncMock()
         namespace = {
             "DB": db,
             "BackgroundTasks": FakeBackgroundTasks,
-            "asyncio": SimpleNamespace(sleep=AsyncMock()),
+            "asyncio": SimpleNamespace(
+                sleep=sleep, CancelledError=asyncio.CancelledError),
             "logger": logging.getLogger(__name__),
             "suppress": __import__("contextlib").suppress,
             "safe_send": AsyncMock(),
         }
         exec(code, namespace)
-        result = await namespace["_publish_single_channel"](
-            object(), {"id": 22, "channel_id": -10022, "user_id": 7},
-            published_count=1, has_sub=True,
-        )
 
-        self.assertEqual(result, "db_pending")
+        import sys
+        from types import ModuleType
+        bot_module = ModuleType("bot")
+        bot_module.record_bot_metric = Mock()
+        with patch.dict(sys.modules, {"bot": bot_module}):
+            result = await namespace["_publish_single_channel"](
+                object(), {"id": 22, "channel_id": -10022, "user_id": 7},
+                published_count=1, has_sub=True,
+            )
+
+        self.assertIs(result, True)
         self.assertEqual(db.mark_published_and_advance.await_count, 3)
+        self.assertEqual(
+            [call.kwargs["raise_on_error"]
+             for call in db.mark_published_and_advance.await_args_list],
+            [True, True, True],
+        )
+        self.assertEqual(
+            [call.args for call in sleep.await_args_list],
+            [(1.0,), (2.0,)],
+        )
+        publish_post.assert_awaited_once()
+        db.increment_post_fail.assert_not_awaited()
 
     async def test_automatic_ambiguous_delivery_keeps_claim_without_retry(self):
         code = _extract_method(
