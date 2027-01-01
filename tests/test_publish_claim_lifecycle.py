@@ -69,7 +69,8 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("SET published = 2", claim_sql)
         self.assertIn("id = ? AND channel_db_id = ? AND published = 0", claim_sql)
         self.assertIn("fail_count < 3", claim_sql)
-        self.assertEqual(db._execute_with_conn.await_args_list[1].args[2:], (91, 22))
+        self.assertIsNotNone(db._execute_with_conn.await_args_list[1].args[2])
+        self.assertEqual(db._execute_with_conn.await_args_list[1].args[3:], (91, 22))
         db._invalidate_post_cache.assert_awaited_once_with(91)
 
     async def test_second_publisher_cannot_claim_already_claimed_post(self):
