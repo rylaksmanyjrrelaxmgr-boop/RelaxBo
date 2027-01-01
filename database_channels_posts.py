@@ -2337,7 +2337,8 @@ class ChannelsPostsMixin:
 
             if release_claim:
                 release_sql = (
-                    "UPDATE posts SET published = 0 "
+                    "UPDATE posts SET published = 0, publish_claimed_at = NULL, "
+                    "publish_delivery_started = 0 "
                     "WHERE id = ? AND channel_db_id = ? AND published = 2"
                 )
                 release_params = [post_id, channel_db_id]
