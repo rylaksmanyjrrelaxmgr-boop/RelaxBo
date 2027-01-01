@@ -1995,7 +1995,9 @@ class ChannelsPostsMixin:
             affected = await self._execute_with_conn(
                 conn,
                 "UPDATE posts SET published = 2, "
-                "publish_claim_version = COALESCE(publish_claim_version, 0) + 1 "
+                "publish_claim_version = COALESCE(publish_claim_version, 0) + 1, "
+                "publish_claimed_at = CURRENT_TIMESTAMP, "
+                "publish_delivery_started = 0 "
                 "WHERE id = ? AND channel_db_id = ? AND published = 0 "
                 "AND (fail_count IS NULL OR fail_count < 3)",
                 post_id, channel_db_id,
@@ -2049,6 +2051,124 @@ class ChannelsPostsMixin:
                     post_id, channel_db_id,
                 )
                 return False
+        return True
+
+    async def release_expired_pre_delivery_claims(
+        self, channel_db_id: int, *, lease_seconds: int = 600,
+    ) -> int:
+        """Release only new-format claims whose Telegram send never started.
+
+        Legacy claims have NULL publish_claimed_at and remain untouched.
+        The channel row lock serializes recovery against claim acquisition
+        and the delivery-start marker.
+        """
+        from database import DB_TYPE, TimeUtils
+        from datetime import timedelta
+
+        try:
+            lease_seconds = max(60, min(int(lease_seconds), 3600))
+        except (TypeError, ValueError):
+            lease_seconds = 600
+        cutoff = TimeUtils.utc_now() - timedelta(seconds=lease_seconds)
+        stale_post_ids = []
+        async with self.transaction() as conn:
+            if DB_TYPE == "sqlite":
+                await self._execute_with_conn(
+                    conn, "UPDATE user_channels SET id = id WHERE id = ?",
+                    channel_db_id,
+                )
+                channel_exists = await self._fetchval_with_conn(
+                    conn, "SELECT 1 FROM user_channels WHERE id = ?",
+                    channel_db_id,
+                )
+            else:
+                channel_exists = await self._fetchval_with_conn(
+                    conn, "SELECT id FROM user_channels WHERE id = ? FOR UPDATE",
+                    channel_db_id,
+                )
+            if not channel_exists:
+                return 0
+            stale_rows = await self._fetchall_with_conn(
+                conn,
+                "SELECT id FROM posts WHERE channel_db_id = ? "
+                "AND published = 2 AND publish_claimed_at IS NOT NULL "
+                "AND publish_claimed_at <= ? "
+                "AND COALESCE(publish_delivery_started, 0) = 0",
+                channel_db_id, cutoff,
+            )
+            stale_post_ids = [
+                int(row["id"]) for row in (stale_rows or [])
+                if row.get("id") is not None
+            ]
+            released = await self._execute_with_conn(
+                conn,
+                "UPDATE posts SET published = 0, publish_claimed_at = NULL, "
+                "publish_delivery_started = 0 "
+                "WHERE channel_db_id = ? AND published = 2 "
+                "AND publish_claimed_at IS NOT NULL "
+                "AND publish_claimed_at <= ? "
+                "AND COALESCE(publish_delivery_started, 0) = 0",
+                channel_db_id, cutoff,
+            )
+        if released > 0:
+            for stale_post_id in stale_post_ids:
+                try:
+                    await self._invalidate_post_cache(stale_post_id)
+                except Exception as cache_error:
+                    logger.warning(
+                        "PUBLISH-STALE-CLAIM-CACHE-INVALIDATE-FAILED "
+                        "post=%s error=%s",
+                        stale_post_id, cache_error, exc_info=True,
+                    )
+            logger.warning(
+                "PUBLISH-STALE-PRE-SEND-CLAIMS-RELEASED channel=%s count=%s "
+                "lease_seconds=%s",
+                channel_db_id, released, lease_seconds,
+            )
+        return int(released or 0)
+
+    async def mark_publish_delivery_started(
+        self, post_id: int, channel_db_id: int, *,
+        claim_version: int,
+    ) -> bool:
+        """Durably mark the Telegram send boundary before making the API call."""
+        from database import DB_TYPE
+
+        async with self.transaction() as conn:
+            if DB_TYPE == "sqlite":
+                await self._execute_with_conn(
+                    conn, "UPDATE user_channels SET id = id WHERE id = ?",
+                    channel_db_id,
+                )
+                channel_exists = await self._fetchval_with_conn(
+                    conn, "SELECT 1 FROM user_channels WHERE id = ?",
+                    channel_db_id,
+                )
+            else:
+                channel_exists = await self._fetchval_with_conn(
+                    conn, "SELECT id FROM user_channels WHERE id = ? FOR UPDATE",
+                    channel_db_id,
+                )
+            if not channel_exists:
+                return False
+            updated = await self._execute_with_conn(
+                conn,
+                "UPDATE posts SET publish_delivery_started = 1 "
+                "WHERE id = ? AND channel_db_id = ? AND published = 2 "
+                "AND publish_claim_version = ?",
+                post_id, channel_db_id, claim_version,
+            )
+        if updated <= 0:
+            logger.error(
+                "PUBLISH-DELIVERY-START-REJECTED post=%s channel=%s "
+                "version=%s; Telegram call blocked",
+                post_id, channel_db_id, claim_version,
+            )
+            return False
+        logger.info(
+            "PUBLISH-DELIVERY-STARTED post=%s channel=%s version=%s",
+            post_id, channel_db_id, claim_version,
+        )
         return True
 
     async def release_post_publish_claim(
@@ -2110,7 +2230,8 @@ class ChannelsPostsMixin:
                 return False
 
             release_sql = (
-                "UPDATE posts SET published = 0 "
+                "UPDATE posts SET published = 0, publish_claimed_at = NULL, "
+                "publish_delivery_started = 0 "
                 "WHERE id = ? AND channel_db_id = ? AND published = 2"
             )
             release_params = [post_id, channel_db_id]
@@ -2255,7 +2376,8 @@ class ChannelsPostsMixin:
 
         affected = await self.execute(
             "UPDATE posts SET published = 1, published_at = ?, "
-            "fail_count = 0 WHERE id = ? AND channel_db_id = ? "
+            "fail_count = 0, publish_claimed_at = NULL, "
+            "publish_delivery_started = 0 WHERE id = ? AND channel_db_id = ? "
             "AND published = 2",
             (TimeUtils.utc_now(), post_id, channel_db_id),
         )
