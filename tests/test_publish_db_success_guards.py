@@ -54,6 +54,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             db._fetchval_with_conn.await_args_list[1].args[2:],
             (901, 22),
         )
+        self.assertEqual(db._fetchval_with_conn.await_count, 2)
         db._execute_with_conn.assert_awaited_once()
 
     async def test_completion_can_reraise_database_errors_for_safe_retry(self):
