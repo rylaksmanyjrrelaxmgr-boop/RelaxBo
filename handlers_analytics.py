@@ -374,6 +374,7 @@ class _AuditReport:
     fixes_checked: bool = False
     coverage_total: int = 0
     coverage_omitted: int = 0
+    coverage_discovery_error: Optional[str] = None
 
 
 # 🆕 v1.3.7 FIX-DECLARED-6: أنماط محدَّثة لتطابق bot.py v5.7.16
@@ -3907,9 +3908,9 @@ async def cmd_audit_critical(update: Update,
         files = await _audit_collect_files(root)
         if not files and getattr(files, "discovery_error", None):
             text = (
-                "⚠️ <b>الفحص غير مكتمل</b>\\n"
-                "━━━━━━━━━━━━━━━━━━━━━━\\n"
-                "تعذّر اكتشاف ملفات المشروع؛ لا يمكن إصدار نتيجة سلامة.\\n"
+                "⚠️ <b>الفحص غير مكتمل</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━━━\n"
+                "تعذّر اكتشاف ملفات المشروع؛ لا يمكن إصدار نتيجة سلامة.\n"
                 + _html_mod.escape(str(files.discovery_error)[:180])
             )
             if query:
