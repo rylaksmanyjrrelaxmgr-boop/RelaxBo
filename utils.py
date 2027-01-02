@@ -3885,16 +3885,9 @@ class BackgroundTasks:
         claim_attempted = False
         claim_version = None
         try:
-            user_id = ch.get('user_id') if isinstance(ch, dict) else None
-            if has_sub is None:
-                has_sub = (await DB.has_active_subscription(user_id)
-                           if user_id else False)
-            if not has_sub:
-                logger.info(
-                    "⏭️ تخطي القناة %s لانتهاء الاشتراك", ch.get('id'))
-                return False
-            # A persisted Telegram API receipt is proof of delivery. Recover
-            # such claims after restarts before considering another post.
+            # Reconcile already-delivered posts before subscription gating.
+            # Delivery happened in Telegram even if the subscription expired
+            # while DB confirmation was unavailable; finish that state safely.
             reconcile_claims = getattr(
                 DB, "reconcile_delivered_publish_claims", None
             )
@@ -3905,6 +3898,14 @@ class BackgroundTasks:
                         "PUBLISH-CLAIM-RECOVERY channel=%s reconciled=%s",
                         ch['id'], reconciled,
                     )
+            user_id = ch.get('user_id') if isinstance(ch, dict) else None
+            if has_sub is None:
+                has_sub = (await DB.has_active_subscription(user_id)
+                           if user_id else False)
+            if not has_sub:
+                logger.info(
+                    "⏭️ تخطي القناة %s لانتهاء الاشتراك", ch.get('id'))
+                return False
             # Release only expired claims proven not to have reached Telegram.
             # Legacy and ambiguous claims without a receipt remain protected.
             await DB.release_expired_pre_delivery_claims(ch['id'])
