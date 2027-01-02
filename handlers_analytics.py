@@ -975,7 +975,14 @@ def _audit_summary_html(reports: List[_AuditReport],
 
     critical_files: List[Tuple[str, List[_AuditFinding]]] = []
     for r in reports:
-        if r.parse_error:
+        status = getattr(r, "scan_status", None)
+        if not status:
+            status = "syntax_error" if str(r.parse_error or "").startswith("SyntaxError") else (
+                "error" if r.parse_error else "scanned"
+            )
+        # A SyntaxError is itself a confirmed CRITICAL finding; only skip
+        # reports whose scan did not reach analysis (timeout/read/worker error).
+        if status not in ("scanned", "syntax_error"):
             continue
         crits = [f for f in r.findings if f.severity == "CRITICAL"]
         if crits:
