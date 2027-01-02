@@ -118,6 +118,7 @@ _warmup_bg_tasks: set = set()
 _publish_trigger: Optional[asyncio.Event] = None
 _publish_trigger_lock = threading.Lock()
 _PUBLISH_SIGNAL_TIMEOUT_SECONDS = 15.0
+_PUBLISH_AMBIGUOUS_RECHECK_SECONDS = 60.0
 
 
 def _get_publish_trigger() -> asyncio.Event:
@@ -4186,6 +4187,8 @@ class BackgroundTasks:
                                         "was accepted but DB confirmation is "
                                         "pending; claim retained and no resend.",
                                         ch['id'])
+                                    await asyncio.sleep(
+                                        _PUBLISH_AMBIGUOUS_RECHECK_SECONDS)
                             except asyncio.CancelledError:
                                 logger.debug(
                                     "⏹️ auto_publish task ch=%s cancelled",
