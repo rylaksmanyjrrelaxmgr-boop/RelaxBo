@@ -5215,14 +5215,6 @@ async def should_delete_by_security(message: Any, ctx: Any = None):
             if _try_detector_call(det.get("contains_tg_scheme"), normalized):
                 return True, "tg_scheme"
 
-        # Enforce the explicit forwarded-message toggle independently of
-        # button/link checks. Forwarded channel posts may carry their URLs
-        # only in the original post's inline keyboard.
-        if settings.get("delete_forwarded", 0) and bool(
-            getattr(ctx, "is_forwarded", False)
-        ):
-            return True, "forwarded"
-
         if settings.get("delete_button_links", 0):
             button_urls = getattr(ctx, "button_link_urls", None) or []
             if button_urls:
