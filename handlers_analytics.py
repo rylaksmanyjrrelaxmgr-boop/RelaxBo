@@ -1284,7 +1284,12 @@ def _audit_collect_files_sync(root: Path) -> List[Path]:
     🆕 v1.3.8 FIX-COLLECT-FILES-SYNC: نسخة متزامنة.
     تُنفَّذ في `_AUDIT_EXECUTOR` بدلاً من الحلقة الرئيسية.
     """
+    # Keep only the alphabetically first N paths while counting every
+    # eligible file. Discovery memory therefore stays bounded by the scan cap.
+    import bisect as _bisect
     files: List[Path] = []
+    file_keys: List[str] = []
+    total_found = 0
     # 🆕 FIX-SELF-SCAN-5: استثناء self من self-scan
     try:
         _self_path = Path(__file__).resolve()
@@ -1308,18 +1313,24 @@ def _audit_collect_files_sync(root: Path) -> List[Path]:
                         continue
                 except Exception:
                     pass
-            files.append(py_file)
+            total_found += 1
+            key = str(py_file).lower()
+            index = _bisect.bisect_left(file_keys, key)
+            if index < _MAX_AUDIT_FILES:
+                file_keys.insert(index, key)
+                files.insert(index, py_file)
+                if len(files) > _MAX_AUDIT_FILES:
+                    file_keys.pop()
+                    files.pop()
     except Exception as e:
         discovery_error = f"{type(e).__name__}: {str(e)[:160]}"
         logger.warning("AUDIT-DISCOVERY-INCOMPLETE error=%s", discovery_error)
 
-    files.sort(key=lambda p: str(p).lower())
-    total_found = len(files)
-    selected = files[:_MAX_AUDIT_FILES]
-    if total_found > _MAX_AUDIT_FILES:
+    selected = files
+    if discovery_error is None and total_found > _MAX_AUDIT_FILES:
         logger.warning(
             "AUDIT-FILE-CAP reached=%d discovered=%d omitted=%d",
-            _MAX_AUDIT_FILES, total_found, total_found - _MAX_AUDIT_FILES,
+            _MAX_AUDIT_FILES, total_found, total_found - len(selected),
         )
     return _AuditFileList(
         selected, total_found=total_found, limit=_MAX_AUDIT_FILES,
@@ -3193,30 +3204,40 @@ def _cmd_files_scan_sync(root: Path) -> Tuple[List, List, List, int, int, Option
     أول 8KB من كل ملف + استخراج الإصدار من docstring عبر
     _audit_extract_version (نفس أسلوب /audit) — صفر استيراد.
     """
+    # Retain only the alphabetically first N candidates; count the full
+    # discovery without keeping every Path object in memory.
+    import bisect as _bisect
     py_files: List[Path] = []
+    file_keys: List[str] = []
+    total_found = 0
     discovery_error = None
     try:
         for py_file in root.rglob("*.py"):
             try:
-                parts = py_file.relative_to(root).parts
+                rel = py_file.relative_to(root)
             except ValueError:
                 continue
-            if any(p in _EXCLUDED_DIRS for p in parts[:-1]):
+            if any(p in _EXCLUDED_DIRS for p in rel.parts[:-1]):
                 continue
             if py_file.name in _SKIP_FILENAMES:
                 continue
-            py_files.append(py_file)
+            total_found += 1
+            key = str(rel).lower()
+            index = _bisect.bisect_left(file_keys, key)
+            if index < _MAX_FILES_SCAN:
+                file_keys.insert(index, key)
+                py_files.insert(index, py_file)
+                if len(py_files) > _MAX_FILES_SCAN:
+                    file_keys.pop()
+                    py_files.pop()
     except Exception as e:
         discovery_error = f"{type(e).__name__}: {str(e)[:160]}"
         logger.warning("FILES-DISCOVERY-INCOMPLETE error=%s", discovery_error)
 
-    py_files.sort(key=lambda p: str(p.relative_to(root)).lower())
-    total_found = len(py_files)
-    py_files = py_files[:_MAX_FILES_SCAN]
-    if total_found > _MAX_FILES_SCAN:
+    if discovery_error is None and total_found > _MAX_FILES_SCAN:
         logger.warning(
             "FILES-SCAN-CAP reached=%d discovered=%d omitted=%d",
-            _MAX_FILES_SCAN, total_found, total_found - _MAX_FILES_SCAN,
+            _MAX_FILES_SCAN, total_found, total_found - len(py_files),
         )
 
     loaded: List[Dict[str, Any]] = []
