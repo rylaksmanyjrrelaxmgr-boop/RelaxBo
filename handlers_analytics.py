@@ -905,9 +905,17 @@ def _audit_file_sync(path: Path) -> _AuditReport:
 def _audit_summary_html(reports: List[_AuditReport],
                         root: Optional[Path] = None) -> str:
     """بناء ملخص HTML من عدة تقارير."""
+    coverage = next(
+        (r for r in reports if getattr(r, "scan_status", "") == "coverage_limit"),
+        None,
+    )
+    audit_reports = [
+        r for r in reports
+        if getattr(r, "scan_status", "") != "coverage_limit"
+    ]
     by_sev_total = {s: 0 for s in _SEVERITY_ORDER}
     total_findings = 0
-    total_files = len(reports)
+    total_files = len(audit_reports)
     completed_files = 0
     syntax_errors: List[Tuple[str, str]] = []
     incomplete_files: List[Tuple[str, str, str]] = []
@@ -916,7 +924,7 @@ def _audit_summary_html(reports: List[_AuditReport],
     fixes_missing_total = 0
     fixes_checked = False
 
-    for r in reports:
+    for r in audit_reports:
         status = getattr(r, "scan_status", None)
         if not status:
             status = "syntax_error" if str(r.parse_error or "").startswith("SyntaxError") else (
@@ -950,7 +958,10 @@ def _audit_summary_html(reports: List[_AuditReport],
         "🔍 <b>تقرير الفحص الشامل</b>",
         "━━━━━━━━━━━━━━━━━━━━━━",
         "",
-        f"📂 الملفات المستهدفة: <b>{total_files}</b>",
+        f"📂 الملفات المحددة للفحص: <b>{total_files}</b>",
+        *([f"📊 الملفات المكتشفة: <b>{coverage.coverage_total}</b> | "
+           f"لم تدخل الفحص بسبب السقف: <b>{coverage.coverage_omitted}</b>"]
+          if coverage else []),
         f"✅ اكتمل فحصها: <b>{completed_files}</b>",
         f"❌ أخطاء صياغة مؤكدة: <b>{len(syntax_errors)}</b>",
         f"⏳ لم يكتمل فحصها: <b>{len(incomplete_files)}</b>",
@@ -1035,7 +1046,7 @@ def _audit_summary_html(reports: List[_AuditReport],
                 f"     <i>{_html_mod.escape(detail[:100])}</i>"
             )
 
-    if incomplete_files:
+    if incomplete_files or coverage:
         lines.append("")
         lines.append(
             "⚠️ <b>الفحص غير مكتمل؛ لا يمكن اعتبار التقرير إثباتاً "
@@ -3456,6 +3467,18 @@ async def cmd_audit(update: Update,
             return
 
         reports = await _audit_run_reports(files)
+        if getattr(files, "truncated_count", 0):
+            reports.append(_AuditReport(
+                file="[coverage-limit]",
+                scan_status="coverage_limit",
+                parse_error=(
+                    f"اكتُشف {files.total_found} ملفاً؛ "
+                    f"لم يدخل الفحص {files.truncated_count} ملف بسبب سقف "
+                    f"{files.limit}."
+                ),
+                coverage_total=files.total_found,
+                coverage_omitted=files.truncated_count,
+            ))
         summary = _audit_summary_html(reports, root)
 
         kb = InlineKeyboardMarkup([
@@ -3808,6 +3831,18 @@ async def cmd_audit_critical(update: Update,
         root = _find_project_root()
         files = await _audit_collect_files(root)
         reports = await _audit_run_reports(files)
+        if getattr(files, "truncated_count", 0):
+            reports.append(_AuditReport(
+                file="[coverage-limit]",
+                scan_status="coverage_limit",
+                parse_error=(
+                    f"اكتُشف {files.total_found} ملفاً؛ "
+                    f"لم يدخل الفحص {files.truncated_count} ملف بسبب سقف "
+                    f"{files.limit}."
+                ),
+                coverage_total=files.total_found,
+                coverage_omitted=files.truncated_count,
+            ))
 
         text = _format_critical_audit_result(reports)
 
