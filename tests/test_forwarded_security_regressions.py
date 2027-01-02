@@ -1,80 +1,81 @@
-"""Regression tests for the explicit forwarded-message security toggle.
-
-The test extracts the production function so it can run without importing the
-the bot's full Telegram/database dependency graph.
-"""
+"""Regression tests for forwarded-message versus inline-button moderation priority."""
 import ast
-import asyncio
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "utils.py").read_text(encoding="utf-8")
+SOURCE = (ROOT / "handlers" / "handlers_message.py").read_text(encoding="utf-8")
 TREE = ast.parse(SOURCE)
 FUNCTION = next(
     node for node in TREE.body
-    if isinstance(node, ast.AsyncFunctionDef)
-    and node.name == "should_delete_by_security"
+    if isinstance(node, ast.FunctionDef)
+    and node.name == "_resolve_forwarded_or_button_violation"
 )
+namespace = {}
+module = ast.Module(body=[FUNCTION], type_ignores=[])
+exec(compile(ast.fix_missing_locations(module), "<forward-priority-test>", "exec"), namespace)
+resolve_violation = namespace["_resolve_forwarded_or_button_violation"]
 
-def _build_checker(settings):
-    async def get_settings(_chat_id):
-        return settings
-
-    async def load_detectors():
-        return {}
-
-    namespace = {
-        "Any": Any,
-        "asyncio": asyncio,
-        "get_security_settings": get_settings,
-        "_lazy_import_detectors_async": load_detectors,
-        "_try_detector_call": lambda *_args, **_kwargs: False,
-        "logger": SimpleNamespace(error=lambda *_a, **_k: None),
-    }
-    module = ast.Module(body=[FUNCTION], type_ignores=[])
-    exec(
-        compile(ast.fix_missing_locations(module), "<forward-security-test>", "exec"),
-        namespace,
-    )
-    return namespace["should_delete_by_security"]
-
-def _message():
-    return SimpleNamespace(chat=SimpleNamespace(id=-100123, type="supergroup"))
-
-class ForwardedSecurityRegressionTests(unittest.IsolatedAsyncioTestCase):
-    async def test_forwarded_channel_post_with_inline_buttons_is_deleted(self):
-        check = _build_checker({"delete_forwarded": 1, "delete_button_links": 0})
-        # Channel forwards may carry URLs in the source post keyboard,
-        # even when the forwarded message text itself contains no URL.
-        ctx = SimpleNamespace(
+class ForwardedMessagePriorityTests(unittest.TestCase):
+    def test_forwarded_channel_post_with_buttons_uses_forwarded_rule(self):
+        reason = resolve_violation(
+            delete_forwarded=True,
             is_forwarded=True,
-            is_auto_fwd=True,
-            button_link_urls=["https://example.org/channel-post"],
+            is_auto_forwarded=False,
+            is_protected_forward=False,
+            is_protected_any_forward=False,
+            button_links_enabled=True,
+            has_button_link=True,
         )
-        should_delete, reason = await check(_message(), ctx)
-        self.assertTrue(should_delete)
         self.assertEqual(reason, "forwarded")
 
-    async def test_forwarded_toggle_off_preserves_existing_behavior(self):
-        check = _build_checker({"delete_forwarded": 0, "delete_button_links": 0})
-        ctx = SimpleNamespace(
-            is_forwarded=True,
-            is_auto_fwd=False,
-            button_link_urls=["https://example.org/channel-post"],
-        )
-        self.assertEqual(await check(_message(), ctx), (False, None))
-
-    async def test_non_forwarded_message_is_not_deleted_by_forward_toggle(self):
-        check = _build_checker({"delete_forwarded": 1, "delete_button_links": 0})
-        ctx = SimpleNamespace(
+    def test_automatic_forward_with_buttons_uses_forwarded_rule(self):
+        reason = resolve_violation(
+            delete_forwarded=True,
             is_forwarded=False,
-            is_auto_fwd=False,
-            button_link_urls=[],
+            is_auto_forwarded=True,
+            is_protected_forward=False,
+            is_protected_any_forward=False,
+            button_links_enabled=True,
+            has_button_link=True,
         )
-        self.assertEqual(await check(_message(), ctx), (False, None))
+        self.assertEqual(reason, "forwarded")
+
+    def test_button_link_rule_still_applies_when_forward_rule_is_off(self):
+        reason = resolve_violation(
+            delete_forwarded=False,
+            is_forwarded=True,
+            is_auto_forwarded=False,
+            is_protected_forward=False,
+            is_protected_any_forward=False,
+            button_links_enabled=True,
+            has_button_link=True,
+        )
+        self.assertEqual(reason, "button_link")
+
+    def test_forwarded_rule_does_not_delete_non_forwarded_message(self):
+        reason = resolve_violation(
+            delete_forwarded=True,
+            is_forwarded=False,
+            is_auto_forwarded=False,
+            is_protected_forward=False,
+            is_protected_any_forward=False,
+            button_links_enabled=False,
+            has_button_link=True,
+        )
+        self.assertIsNone(reason)
+
+    def test_protected_forward_fallback_uses_forwarded_rule(self):
+        reason = resolve_violation(
+            delete_forwarded=True,
+            is_forwarded=False,
+            is_auto_forwarded=False,
+            is_protected_forward=True,
+            is_protected_any_forward=False,
+            button_links_enabled=True,
+            has_button_link=True,
+        )
+        self.assertEqual(reason, "forwarded")
 
 if __name__ == "__main__":
     unittest.main()
