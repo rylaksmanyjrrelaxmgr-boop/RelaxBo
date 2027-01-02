@@ -354,6 +354,8 @@ class _AuditReport:
     declared_version: Optional[str] = None
     fixes_found: List[str] = _dc_field(default_factory=list)
     fixes_missing: List[str] = _dc_field(default_factory=list)
+    scan_status: str = "scanned"
+    fixes_checked: bool = False
 
 
 # 🆕 v1.3.7 FIX-DECLARED-6: أنماط محدَّثة لتطابق bot.py v5.7.16
@@ -417,6 +419,23 @@ _DECLARED_FIXES_V5713: Dict[str, List[str]] = {
         r"keep_alive:\s*معطّل",
     ],
 }
+
+
+def _audit_check_declared_fixes(path: Path, text: str, report: _AuditReport) -> None:
+    """Evaluate project-wide markers only in their owning file (bot.py)."""
+    if path.name != "bot.py":
+        return
+    report.fixes_checked = True
+    for fix_name, patterns in _DECLARED_FIXES_V5713.items():
+        try:
+            found = all(
+                _re_mod.search(pattern, text, _re_mod.MULTILINE)
+                for pattern in patterns
+            )
+            (report.fixes_found if found else report.fixes_missing).append(fix_name)
+        except Exception:
+            report.fixes_missing.append(fix_name)
+
 
 # 🆕 v1.3.7 — الأنماط مُصحَّحة:
 #   • SQL_STRING_FORMAT → SQL_FSTRING_REAL (بدون DOTALL، بدون %s/?)
@@ -779,6 +798,7 @@ def _audit_file_sync(path: Path) -> _AuditReport:
     report = _AuditReport(
         timestamp=datetime.now().isoformat(timespec="seconds"))
     if not path.exists():
+        report.scan_status = "missing"
         report.parse_error = f"الملف غير موجود: {path}"
         return report
 
@@ -796,9 +816,11 @@ def _audit_file_sync(path: Path) -> _AuditReport:
             with open(path, "r", encoding="latin-1") as f:
                 text = f.read()
         except Exception as e:
+            report.scan_status = "read_error"
             report.parse_error = f"تعذّر القراءة: {e}"
             return report
     except Exception as e:
+        report.scan_status = "read_error"
         report.parse_error = f"تعذّر القراءة: {e}"
         return report
 
@@ -810,6 +832,7 @@ def _audit_file_sync(path: Path) -> _AuditReport:
     try:
         tree = _ast_mod.parse(text, filename=str(path))
     except SyntaxError as e:
+        report.scan_status = "syntax_error"
         report.parse_error = f"SyntaxError at line {e.lineno}: {e.msg}"
         report.findings.append(_AuditFinding(
             rule_id="SYNTAX_ERROR", severity="CRITICAL",
@@ -860,18 +883,7 @@ def _audit_file_sync(path: Path) -> _AuditReport:
     except Exception:
         pass
 
-    for fix_name, patterns in _DECLARED_FIXES_V5713.items():
-        try:
-            found = all(
-                _re_mod.search(p, text, _re_mod.MULTILINE)
-                for p in patterns
-            )
-            if found:
-                report.fixes_found.append(fix_name)
-            else:
-                report.fixes_missing.append(fix_name)
-        except Exception:
-            report.fixes_missing.append(fix_name)
+    _audit_check_declared_fixes(path, text, report)
 
     report.findings.sort(key=lambda f: (
         _SEVERITY_ORDER.get(f.severity, 99), f.line))
@@ -1074,9 +1086,10 @@ async def _audit_run_reports(
                 except asyncio.TimeoutError:
                     reports[index] = _AuditReport(
                         file=str(path),
+                        scan_status="timeout",
                         parse_error=(
-                            f"timeout بعد {timeout}s؛ "
-                            "أُوقف إرسال ملفات جديدة لهذا العامل"
+                            f"انتهت مهلة فحص الملف بعد {timeout}s؛ "
+                            "لم يكتمل التحليل"
                         ),
                     )
                     return
@@ -1085,6 +1098,7 @@ async def _audit_run_reports(
                 except Exception as exc:
                     reports[index] = _AuditReport(
                         file=str(path),
+                        scan_status="worker_error",
                         parse_error=f"{type(exc).__name__}: {str(exc)[:100]}",
                     )
 
@@ -1123,9 +1137,10 @@ async def _audit_run_reports(
         if report is None:
             reports[index] = _AuditReport(
                 file=str(files[index]),
+                scan_status="timeout",
                 parse_error=(
-                    "لم يُفحص الملف بسبب انتهاء المهلة الإجمالية "
-                    "أو استنفاد عمال الفحص"
+                    "لم يبدأ فحص الملف أو لم يكتمل بسبب انتهاء "
+                    "المهلة الإجمالية"
                 ),
             )
     return [report for report in reports if report is not None]
