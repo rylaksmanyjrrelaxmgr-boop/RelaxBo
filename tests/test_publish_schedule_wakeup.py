@@ -101,6 +101,51 @@ class PublishScheduleWakeupTests(unittest.TestCase):
             for node in ast.walk(method)
         ))
 
+    def test_subscription_db_retry_invalidates_due_channel_cache(self):
+        source = Path("utils.py").read_text(encoding="utf-8")
+        module = ast.parse(source)
+        background_tasks = next(
+            node for node in module.body
+            if isinstance(node, ast.ClassDef)
+            and node.name == "BackgroundTasks"
+        )
+        method = next(
+            node for node in background_tasks.body
+            if isinstance(node, ast.AsyncFunctionDef)
+            and node.name == "auto_publish"
+        )
+        retry_branch = next(
+            node for node in ast.walk(method)
+            if isinstance(node, ast.Compare)
+            and isinstance(node.left, ast.Name)
+            and node.left.id == "success"
+            and any(
+                isinstance(op, ast.Eq) for op in node.ops
+            )
+            and any(
+                isinstance(value, ast.Constant)
+                and value.value == "db_retry"
+                for value in node.comparators
+            )
+        )
+        parent = next(
+            node for node in ast.walk(method)
+            if isinstance(node, ast.If) and node.test is retry_branch
+        )
+        calls = [
+            node for node in ast.walk(parent)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "invalidate_publish_channels_cache"
+        ]
+        self.assertTrue(calls)
+        self.assertTrue(any(
+            node.args
+            and isinstance(node.args[0], ast.Constant)
+            and node.args[0].value == "subscription_database_retry"
+            for node in calls
+        ))
+
     def test_schedule_handlers_check_next_publish_update_and_wake_worker(self):
         channel_handler = Path(
             "handlers/handlers_channels_list.py"
