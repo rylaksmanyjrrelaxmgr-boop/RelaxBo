@@ -3891,8 +3891,20 @@ class BackgroundTasks:
         try:
             user_id = ch.get('user_id') if isinstance(ch, dict) else None
             if has_sub is None:
-                has_sub = (await DB.has_active_subscription(user_id)
-                           if user_id else False)
+                try:
+                    has_sub = (await DB.has_active_subscription(user_id)
+                               if user_id else False)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as subscription_error:
+                    logger.warning(
+                        "AUTO-PUBLISH-SUBSCRIPTION-DB-RETRY channel=%s "
+                        "user=%s error=%s: %s",
+                        ch.get("id"), user_id,
+                        type(subscription_error).__name__, subscription_error,
+                        exc_info=True,
+                    )
+                    return "db_retry"
             if not has_sub:
                 logger.info(
                     "⏭️ تخطي القناة %s لانتهاء الاشتراك", ch.get('id'))
@@ -4157,13 +4169,9 @@ class BackgroundTasks:
                                 and not active[channel_id].done()):
                             continue
                         published_count = ch.get('published_count', 0)
-                        user_id = ch.get('user_id') if isinstance(
-                            ch, dict) else None
-                        try:
-                            has_sub = (await DB.has_active_subscription(user_id)
-                                       if user_id else False)
-                        except Exception:
-                            has_sub = False
+                        # Resolve subscription inside the channel task so
+                        # transient DB errors cannot masquerade as expired plans.
+                        has_sub = None
 
                         async def run_publish(ch=ch, bot=bot,
                                               published_count=published_count,
@@ -4189,6 +4197,14 @@ class BackgroundTasks:
                                         ch['id'])
                                     await asyncio.sleep(
                                         _PUBLISH_AMBIGUOUS_RECHECK_SECONDS)
+                                elif success == "db_retry":
+                                    logger.warning(
+                                        "AUTO-PUBLISH-CHANNEL-RETRY channel=%s "
+                                        "reason=subscription_database_error "
+                                        "retry_in=15s",
+                                        ch["id"],
+                                    )
+                                    await asyncio.sleep(15)
                             except asyncio.CancelledError:
                                 logger.debug(
                                     "⏹️ auto_publish task ch=%s cancelled",
