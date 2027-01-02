@@ -2288,8 +2288,7 @@ class ChannelsPostsMixin:
                 "AND p.publish_telegram_chat_id = uc.channel_id "
                 "AND p.publish_telegram_chat_id = ? "
                 "AND p.publish_telegram_message_ids IS NOT NULL "
-                "AND p.publish_telegram_message_ids <> '[]' "
-                "AND p.publish_telegram_delivery_complete = 1",
+                "AND p.publish_telegram_message_ids <> '[]'",
                 post_id, channel_db_id, claim_version, telegram_chat_id,
             )
             if not valid_receipt:
@@ -2348,7 +2347,8 @@ class ChannelsPostsMixin:
                 "WHERE p.channel_db_id = ? AND p.published = 2 "
                 "AND p.publish_telegram_chat_id = uc.channel_id "
                 "AND p.publish_telegram_message_ids IS NOT NULL "
-                "AND p.publish_telegram_message_ids <> '[]'",
+                "AND p.publish_telegram_message_ids <> '[]' "
+                "AND p.publish_telegram_delivery_complete = 1",
                 channel_db_id,
             )
 
