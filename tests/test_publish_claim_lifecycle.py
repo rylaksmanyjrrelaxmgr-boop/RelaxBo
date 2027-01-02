@@ -74,6 +74,33 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(db._execute_with_conn.await_args_list[1].args[3:], (91, 22))
         db._invalidate_post_cache.assert_awaited_once_with(91)
 
+    async def test_automatic_claim_accepts_channel_without_schedule_row(self):
+        claim = _method(
+            "database_channels_posts.py",
+            "ChannelsPostsMixin",
+            "claim_post_for_publish",
+        )
+        db = type("DB", (), {})()
+
+        @asynccontextmanager
+        async def transaction():
+            yield object()
+
+        db.transaction = transaction
+        db._has_removed_at_column = AsyncMock(return_value=False)
+        db._fetchval_with_conn = AsyncMock(side_effect=[22, 0, 1])
+        db._execute_with_conn = AsyncMock(side_effect=[1, 1])
+        db._invalidate_post_cache = AsyncMock()
+
+        with patch.object(database, "DB_TYPE", "sqlite"):
+            result = await claim(db, 91, 22, require_due_schedule=True)
+
+        self.assertTrue(result)
+        schedule_sql = db._fetchval_with_conn.await_args_list[2].args[1]
+        self.assertIn("LEFT JOIN schedule s", schedule_sql)
+        self.assertIn("s.next_publish_date IS NULL", schedule_sql)
+        self.assertIn("s.next_publish_date <= ?", schedule_sql)
+
     async def test_second_publisher_cannot_claim_already_claimed_post(self):
         claim = _method(
             "database_channels_posts.py",
