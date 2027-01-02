@@ -596,6 +596,41 @@ class AuditFileCapCoverageTests(unittest.TestCase):
                 self.assertEqual(scanned + expected_omitted, discovered)
                 self.assertEqual(len(loaded) + len(no_version) + len(failed), scanned)
 
+    def test_both_collectors_keep_only_alphabetically_first_files(self):
+        namespace = self._load_collectors()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            candidates = []
+            for name in ("zeta.py", "mu.py", "alpha.py", "beta.py", "gamma.py"):
+                candidate = root / name
+                candidate.write_text("# test", encoding="utf-8")
+                candidates.append(candidate)
+
+            # Simulate an unfavourable filesystem traversal order.
+            def reversed_rglob(_path, _pattern):
+                return iter(reversed(candidates))
+
+            with patch.object(Path, "rglob", reversed_rglob):
+                audit_files = namespace["_audit_collect_files_sync"](root)
+                self.assertEqual(
+                    [path.name for path in audit_files],
+                    ["alpha.py", "beta.py"],
+                )
+                self.assertEqual(audit_files.total_found, len(candidates))
+                self.assertLessEqual(len(audit_files), namespace["_MAX_AUDIT_FILES"])
+
+                loaded, no_version, failed, scanned, discovered, discovery_error = (
+                    namespace["_cmd_files_scan_sync"](root)
+                )
+                self.assertEqual(
+                    [item["name"] for item in no_version],
+                    ["alpha.py", "beta.py"],
+                )
+                self.assertEqual(scanned, namespace["_MAX_FILES_SCAN"])
+                self.assertEqual(discovered, len(candidates))
+                self.assertIsNone(discovery_error)
+                self.assertLessEqual(scanned, namespace["_MAX_FILES_SCAN"])
+
     def test_both_collectors_report_partial_discovery_on_iteration_error(self):
         namespace = self._load_collectors()
         with tempfile.TemporaryDirectory() as temp_dir:
