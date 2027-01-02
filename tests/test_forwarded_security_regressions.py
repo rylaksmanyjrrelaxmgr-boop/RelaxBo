@@ -11,10 +11,16 @@ FUNCTION = next(
     if isinstance(node, ast.FunctionDef)
     and node.name == "_resolve_forwarded_or_button_violation"
 )
+PRIMARY_FUNCTION = next(
+    node for node in TREE.body
+    if isinstance(node, ast.FunctionDef)
+    and node.name == "_resolve_primary_moderation_violation"
+)
 namespace = {}
-module = ast.Module(body=[FUNCTION], type_ignores=[])
+module = ast.Module(body=[FUNCTION, PRIMARY_FUNCTION], type_ignores=[])
 exec(compile(ast.fix_missing_locations(module), "<forward-priority-test>", "exec"), namespace)
 resolve_violation = namespace["_resolve_forwarded_or_button_violation"]
+resolve_primary_violation = namespace["_resolve_primary_moderation_violation"]
 
 class ForwardedMessagePriorityTests(unittest.TestCase):
     def test_forwarded_channel_post_with_buttons_uses_forwarded_rule(self):
@@ -78,6 +84,58 @@ class ForwardedMessagePriorityTests(unittest.TestCase):
         self.assertEqual(reason, "forwarded")
 
 
+    def test_forwarded_rule_precedes_button_link_and_postbot_hard_block(self):
+        reason = resolve_primary_violation(
+            delete_forwarded=True,
+            is_forwarded=True,
+            is_auto_forwarded=False,
+            is_protected_forward=False,
+            is_protected_any_forward=False,
+            button_links_enabled=True,
+            has_button_link=True,
+            postbot_hard_block=True,
+        )
+        self.assertEqual(reason, "forwarded")
+
+    def test_button_link_keeps_precedence_over_postbot_hard_block(self):
+        reason = resolve_primary_violation(
+            delete_forwarded=False,
+            is_forwarded=False,
+            is_auto_forwarded=False,
+            is_protected_forward=False,
+            is_protected_any_forward=False,
+            button_links_enabled=True,
+            has_button_link=True,
+            postbot_hard_block=True,
+        )
+        self.assertEqual(reason, "button_link")
+
+    def test_postbot_hard_block_applies_when_no_forward_or_button_rule_matches(self):
+        reason = resolve_primary_violation(
+            delete_forwarded=False,
+            is_forwarded=False,
+            is_auto_forwarded=False,
+            is_protected_forward=False,
+            is_protected_any_forward=False,
+            button_links_enabled=False,
+            has_button_link=False,
+            postbot_hard_block=True,
+        )
+        self.assertEqual(reason, "postbot_pattern")
+
+    def test_no_primary_violation_returns_none(self):
+        reason = resolve_primary_violation(
+            delete_forwarded=False,
+            is_forwarded=False,
+            is_auto_forwarded=False,
+            is_protected_forward=False,
+            is_protected_any_forward=False,
+            button_links_enabled=False,
+            has_button_link=False,
+            postbot_hard_block=False,
+        )
+        self.assertIsNone(reason)
+
 class ModerationDispatchRegressionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -86,15 +144,14 @@ class ModerationDispatchRegressionTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         cls.message_tree = ast.parse(cls.message_source)
 
-    def test_postbot_hard_block_precedes_forwarded_button_resolution(self):
-        hard_block_action = self.message_source.index(
-            "        if _postbot_hard_block:\n"
-            "            await MessageHandlers._delete_and_warn("
-        )
+    def test_primary_dispatch_uses_explicit_priority_order(self):
         resolver_dispatch = self.message_source.index(
-            "_forward_or_button_violation = _resolve_forwarded_or_button_violation("
+            "_primary_moderation_violation = _resolve_primary_moderation_violation("
         )
-        self.assertLess(hard_block_action, resolver_dispatch)
+        hard_block_dispatch = self.message_source.index(
+            'if _primary_moderation_violation == "postbot_pattern":'
+        )
+        self.assertLess(resolver_dispatch, hard_block_dispatch)
 
     def test_forwarded_and_button_routes_keep_distinct_violation_types(self):
         resolver_assignment = next(
