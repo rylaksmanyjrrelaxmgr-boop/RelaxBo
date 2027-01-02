@@ -327,6 +327,16 @@ _MAX_AUDIT_FILES = 200
 _AUDIT_TIMEOUT_SEC = 30
 
 
+class _AuditFileList(list):
+    """Selected audit files plus exact discovery coverage metadata."""
+    def __init__(self, items=(), *, total_found=0, limit=0):
+        super().__init__(items)
+        self.total_found = int(total_found)
+        self.limit = int(limit)
+        self.truncated_count = max(0, self.total_found - len(self))
+        self.truncated = self.truncated_count > 0
+
+
 @_dataclass
 class _AuditFinding:
     rule_id: str
@@ -356,6 +366,8 @@ class _AuditReport:
     fixes_missing: List[str] = _dc_field(default_factory=list)
     scan_status: str = "scanned"
     fixes_checked: bool = False
+    coverage_total: int = 0
+    coverage_omitted: int = 0
 
 
 # 🆕 v1.3.7 FIX-DECLARED-6: أنماط محدَّثة لتطابق bot.py v5.7.16
@@ -1255,13 +1267,20 @@ def _audit_collect_files_sync(root: Path) -> List[Path]:
                 except Exception:
                     pass
             files.append(py_file)
-            if len(files) >= _MAX_AUDIT_FILES:
-                break
     except Exception as e:
         logger.warning(f"_audit_collect_files_sync: {e}")
 
     files.sort(key=lambda p: str(p).lower())
-    return files
+    total_found = len(files)
+    selected = files[:_MAX_AUDIT_FILES]
+    if total_found > _MAX_AUDIT_FILES:
+        logger.warning(
+            "AUDIT-FILE-CAP reached=%d discovered=%d omitted=%d",
+            _MAX_AUDIT_FILES, total_found, total_found - _MAX_AUDIT_FILES,
+        )
+    return _AuditFileList(
+        selected, total_found=total_found, limit=_MAX_AUDIT_FILES
+    )
 
 
 async def _audit_collect_files(root: Path) -> List[Path]:
@@ -3117,7 +3136,7 @@ async def show_autotune(update: Update,
 # 12c) /files — عرض كل ملفات المشروع
 # ═══════════════════════════════════════════════════════════════════════
 
-def _cmd_files_scan_sync(root: Path) -> Tuple[List, List, List, int]:
+def _cmd_files_scan_sync(root: Path) -> Tuple[List, List, List, int, int]:
     """
     🆕 v9.7.37 FIX-FILES-NOIMPORT-V9737: قراءة فقط — بلا importlib.
     الإصدار السابق (v1.3.8) كان يستورد كل وحدات المشروع داخل thread:
@@ -3138,16 +3157,17 @@ def _cmd_files_scan_sync(root: Path) -> Tuple[List, List, List, int]:
             if py_file.name in _SKIP_FILENAMES:
                 continue
             py_files.append(py_file)
-            if len(py_files) >= _MAX_FILES_SCAN:
-                logger.warning(
-                    "cmd_files: reached %d files, truncating",
-                    _MAX_FILES_SCAN,
-                )
-                break
     except Exception as e:
         logger.warning(f"_cmd_files_scan_sync rglob: {e}")
 
     py_files.sort(key=lambda p: str(p.relative_to(root)).lower())
+    total_found = len(py_files)
+    py_files = py_files[:_MAX_FILES_SCAN]
+    if total_found > _MAX_FILES_SCAN:
+        logger.warning(
+            "FILES-SCAN-CAP reached=%d discovered=%d omitted=%d",
+            _MAX_FILES_SCAN, total_found, total_found - _MAX_FILES_SCAN,
+        )
 
     loaded: List[Dict[str, Any]] = []
     no_version: List[Dict[str, Any]] = []
@@ -3172,7 +3192,7 @@ def _cmd_files_scan_sync(root: Path) -> Tuple[List, List, List, int]:
                 "reason": f"{type(e).__name__}: {str(e)[:80]}",
             })
 
-    return loaded, no_version, failed, len(py_files)
+    return loaded, no_version, failed, len(py_files), total_found
 
 
 async def cmd_files(update: Update,
@@ -3216,7 +3236,7 @@ async def cmd_files(update: Update,
 
         # /files shares the tracked executor guard with /audit.
         try:
-            loaded, no_version, failed, total = await _run_tracked_audit_job(
+            loaded, no_version, failed, total, total_found = await _run_tracked_audit_job(
                 "files", _cmd_files_scan_sync, root, timeout=60.0
             )
         except asyncio.TimeoutError:
@@ -3237,7 +3257,12 @@ async def cmd_files(update: Update,
         lines.append("📂 <b>ملفات المشروع (.py)</b>")
         lines.append("━━━━━━━━━━━━━━━━━━━━━━")
         lines.append("")
-        lines.append(f"📊 إجمالي: <b>{total}</b> ملف")
+        lines.append(f"📊 الملفات المكتشفة: <b>{total_found}</b>")
+        lines.append(f"🔍 الملفات التي فُحصت: <b>{total}</b>")
+        if total_found > total:
+            lines.append(
+                f"⚠️ تجاوز سقف الفحص: <b>{total_found - total}</b> ملف لم تُفحص"
+            )
         lines.append(f"✅ بإصدار: <b>{len(loaded)}</b>")
         lines.append(f"🟡 بلا إصدار: <b>{len(no_version)}</b>")
         lines.append(f"❌ فشل القراءة: <b>{len(failed)}</b>")
