@@ -329,11 +329,17 @@ _AUDIT_TIMEOUT_SEC = 30
 
 class _AuditFileList(list):
     """Selected audit files plus exact discovery coverage metadata."""
-    def __init__(self, items=(), *, total_found=0, limit=0):
+    def __init__(self, items=(), *, total_found=0, limit=0,
+                 discovery_error=None):
         super().__init__(items)
         self.total_found = int(total_found)
         self.limit = int(limit)
-        self.truncated_count = max(0, self.total_found - len(self))
+        self.discovery_error = str(discovery_error) if discovery_error else None
+        self.discovery_complete = self.discovery_error is None
+        self.truncated_count = (
+            max(0, self.total_found - len(self))
+            if self.discovery_complete else 0
+        )
         self.truncated = self.truncated_count > 0
 
 
@@ -906,7 +912,9 @@ def _audit_summary_html(reports: List[_AuditReport],
                         root: Optional[Path] = None) -> str:
     """بناء ملخص HTML من عدة تقارير."""
     coverage = next(
-        (r for r in reports if getattr(r, "coverage_omitted", 0)),
+        (r for r in reports
+         if getattr(r, "coverage_omitted", 0)
+         or getattr(r, "coverage_discovery_error", None)),
         None,
     )
     audit_reports = reports
@@ -956,8 +964,10 @@ def _audit_summary_html(reports: List[_AuditReport],
         "━━━━━━━━━━━━━━━━━━━━━━",
         "",
         f"📂 الملفات المحددة للفحص: <b>{total_files}</b>",
-        *([f"📊 الملفات المكتشفة: <b>{coverage.coverage_total}</b> | "
-           f"لم تدخل الفحص بسبب السقف: <b>{coverage.coverage_omitted}</b>"]
+        *([f"📊 الملفات التي عُثر عليها: <b>{coverage.coverage_total}</b>"
+           + (" (عدد جزئي؛ تعذّر إكمال استعراض المجلدات)"
+              if getattr(coverage, "coverage_discovery_error", None)
+              else f" | لم تدخل الفحص بسبب السقف: <b>{coverage.coverage_omitted}</b>")]
           if coverage else []),
         f"✅ اكتمل فحصها: <b>{completed_files}</b>",
         f"❌ أخطاء صياغة مؤكدة: <b>{len(syntax_errors)}</b>",
@@ -1045,6 +1055,11 @@ def _audit_summary_html(reports: List[_AuditReport],
 
     if incomplete_files or coverage:
         lines.append("")
+        if coverage and getattr(coverage, "coverage_discovery_error", None):
+            lines.append(
+                "⚠️ <b>تعذّر اكتشاف كل الملفات:</b> "
+                + _html_mod.escape(str(coverage.coverage_discovery_error)[:180])
+            )
         lines.append(
             "⚠️ <b>الفحص غير مكتمل؛ لا يمكن اعتبار التقرير إثباتاً "
             "لخلو المشروع من المشاكل.</b>"
@@ -1086,10 +1101,16 @@ def _audit_to_markdown(reports: List[_AuditReport],
     md_lines.append(f"**أخطاء صياغة مؤكدة**: {syntax_count}")
     md_lines.append(f"**لم يكتمل فحصها**: {incomplete}")
     if coverage:
-        md_lines.append(
-            f"**الملفات المكتشفة**: {coverage.coverage_total}; "
-            f"**لم تدخل الفحص بسبب السقف**: {coverage.coverage_omitted}"
-        )
+        if getattr(coverage, "coverage_discovery_error", None):
+            md_lines.append(
+                f"**الملفات التي عُثر عليها (عدد جزئي)**: {coverage.coverage_total}; "
+                f"**تعذّر إكمال الاستعراض**: {coverage.coverage_discovery_error}"
+            )
+        else:
+            md_lines.append(
+                f"**الملفات المكتشفة**: {coverage.coverage_total}; "
+                f"**لم تدخل الفحص بسبب السقف**: {coverage.coverage_omitted}"
+            )
     if incomplete or coverage:
         md_lines.append("> ⚠️ الفحص غير مكتمل؛ لا يمكن إعلان سلامة المشروع.")
     md_lines.append("")
@@ -1267,6 +1288,7 @@ def _audit_collect_files_sync(root: Path) -> List[Path]:
     except Exception:
         _self_path = None
 
+    discovery_error = None
     try:
         for py_file in root.rglob("*.py"):
             try:
@@ -1285,7 +1307,8 @@ def _audit_collect_files_sync(root: Path) -> List[Path]:
                     pass
             files.append(py_file)
     except Exception as e:
-        logger.warning(f"_audit_collect_files_sync: {e}")
+        discovery_error = f"{type(e).__name__}: {str(e)[:160]}"
+        logger.warning("AUDIT-DISCOVERY-INCOMPLETE error=%s", discovery_error)
 
     files.sort(key=lambda p: str(p).lower())
     total_found = len(files)
@@ -1296,7 +1319,8 @@ def _audit_collect_files_sync(root: Path) -> List[Path]:
             _MAX_AUDIT_FILES, total_found, total_found - _MAX_AUDIT_FILES,
         )
     return _AuditFileList(
-        selected, total_found=total_found, limit=_MAX_AUDIT_FILES
+        selected, total_found=total_found, limit=_MAX_AUDIT_FILES,
+        discovery_error=discovery_error,
     )
 
 
@@ -3163,6 +3187,7 @@ def _cmd_files_scan_sync(root: Path) -> Tuple[List, List, List, int, int]:
     _audit_extract_version (نفس أسلوب /audit) — صفر استيراد.
     """
     py_files: List[Path] = []
+    discovery_error = None
     try:
         for py_file in root.rglob("*.py"):
             try:
@@ -3175,7 +3200,8 @@ def _cmd_files_scan_sync(root: Path) -> Tuple[List, List, List, int, int]:
                 continue
             py_files.append(py_file)
     except Exception as e:
-        logger.warning(f"_cmd_files_scan_sync rglob: {e}")
+        discovery_error = f"{type(e).__name__}: {str(e)[:160]}"
+        logger.warning("FILES-DISCOVERY-INCOMPLETE error=%s", discovery_error)
 
     py_files.sort(key=lambda p: str(p.relative_to(root)).lower())
     total_found = len(py_files)
@@ -3274,7 +3300,16 @@ async def cmd_files(update: Update,
         lines.append("📂 <b>ملفات المشروع (.py)</b>")
         lines.append("━━━━━━━━━━━━━━━━━━━━━━")
         lines.append("")
-        lines.append(f"📊 الملفات المكتشفة: <b>{total_found}</b>")
+        lines.append(
+            f"📊 الملفات التي عُثر عليها: <b>{total_found}</b>"
+            + (" (عدد جزئي؛ تعذّر إكمال استعراض المجلدات)"
+               if discovery_error else "")
+        )
+        if discovery_error:
+            lines.append(
+                "⚠️ <b>فشل اكتشاف الملفات بالكامل:</b> "
+                + _html_mod.escape(discovery_error[:180])
+            )
         lines.append(f"🔍 الملفات التي فُحصت: <b>{total}</b>")
         if total_found > total:
             lines.append(
@@ -3473,9 +3508,11 @@ async def cmd_audit(update: Update,
             return
 
         reports = await _audit_run_reports(files)
-        if getattr(files, "truncated_count", 0) and reports:
+        if (getattr(files, "truncated_count", 0)
+                or getattr(files, "discovery_error", None)) and reports:
             reports[0].coverage_total = files.total_found
             reports[0].coverage_omitted = files.truncated_count
+            reports[0].coverage_discovery_error = files.discovery_error
         summary = _audit_summary_html(reports, root)
 
         kb = InlineKeyboardMarkup([
@@ -3714,6 +3751,10 @@ def _format_critical_audit_result(reports: List[_AuditReport]) -> str:
     )
     discovered = coverage.coverage_total if coverage else len(reports)
     omitted = coverage.coverage_omitted if coverage else 0
+    discovery_error = (
+        getattr(coverage, "coverage_discovery_error", None)
+        if coverage else None
+    )
 
     def _scan_status(report):
         status = getattr(report, "scan_status", None)
@@ -3750,11 +3791,16 @@ def _format_critical_audit_result(reports: List[_AuditReport]) -> str:
         )
 
     if not critical_only and (incomplete or coverage):
+        detail = (
+            f"⚠️ تعذّر إكمال اكتشاف الملفات: {discovery_error}\n"
+            if discovery_error else
+            f"⏳ لم يكتمل فحص {len(incomplete)} ملف؛ لم يدخل الفحص {omitted} بسبب السقف\n"
+        )
         return (
             "⚠️ <b>الفحص غير مكتمل</b>\n"
             "━━━━━━━━━━━━━━━━━━━━━━\n"
-            f"📂 اكتمل فحص {scanned} من {discovered} ملف مكتشف\n"
-            f"⏳ لم يكتمل فحص {len(incomplete)} ملف؛ لم يدخل الفحص {omitted} بسبب السقف\n\n"
+            f"📂 اكتمل فحص {scanned} من {discovered} ملف عُثر عليه\n"
+            + detail + "\n"
             "لا يمكن اعتبار هذه النتيجة دليلاً على خلو المشروع "
             "من مشاكل CRITICAL/HIGH."
         )
@@ -3764,7 +3810,11 @@ def _format_critical_audit_result(reports: List[_AuditReport]) -> str:
             "✅ <b>لا توجد مشاكل CRITICAL/HIGH في الملفات المفحوصة</b>\n"
             "━━━━━━━━━━━━━━━━━━━━━━\n\n"
             f"📂 فُحص {scanned} ملف"
-            + (f" من أصل {discovered} مكتشف؛ استُبعد {omitted} بسبب السقف." if coverage else "")
+            + (
+                f" من الملفات التي عُثر عليها؛ تعذّر إكمال اكتشاف البقية: {discovery_error}"
+                if discovery_error else
+                (f" من أصل {discovered} مكتشف؛ استُبعد {omitted} بسبب السقف." if coverage else "")
+            )
         )
 
     lines = [
@@ -3774,13 +3824,17 @@ def _format_critical_audit_result(reports: List[_AuditReport]) -> str:
         f"📂 فُحص {scanned} من {discovered} ملف مكتشف",
     ]
     if incomplete or coverage:
+        detail = (
+            f"تعذّر إكمال اكتشاف الملفات: {discovery_error}."
+            if discovery_error else
+            f"{len(incomplete)} لم يكتمل، و{omitted} لم يدخل الفحص بسبب السقف."
+        )
         lines.extend([
             "⚠️ <b>الفحص غير مكتمل:</b> "
-            f"{scanned}/{discovered} ملف مكتشف اكتمل تحليله؛ "
-            f"{len(incomplete)} لم يكتمل، و{omitted} لم يدخل الفحص بسبب السقف.",
+            f"{scanned}/{discovered} ملف عُثر عليه واكتمل تحليله؛ {detail}",
             "لا تعتبر النتائج تغطية كاملة للمشروع.",
         ])
-        if coverage:
+        if coverage and not discovery_error:
             lines.append(f"استُبعد {omitted} ملف بسبب سقف الفحص.")
     total = sum(len(findings) for _, findings in critical_only)
     lines.append(f"📊 الإجمالي: <b>{total}</b>")
@@ -3838,9 +3892,11 @@ async def cmd_audit_critical(update: Update,
         root = _find_project_root()
         files = await _audit_collect_files(root)
         reports = await _audit_run_reports(files)
-        if getattr(files, "truncated_count", 0) and reports:
+        if (getattr(files, "truncated_count", 0)
+                or getattr(files, "discovery_error", None)) and reports:
             reports[0].coverage_total = files.total_found
             reports[0].coverage_omitted = files.truncated_count
+            reports[0].coverage_discovery_error = files.discovery_error
 
         text = _format_critical_audit_result(reports)
 
