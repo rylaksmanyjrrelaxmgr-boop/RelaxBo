@@ -7886,7 +7886,7 @@ class Database(
                     row = await self._fetchone_with_conn(
                         conn,
                         "SELECT schedule_type, interval_minutes, "
-                        "interval_hours, interval_days "
+                        "interval_hours, interval_days, publish_time "
                         "FROM schedule WHERE channel_db_id = ?",
                         channel_db_id)
                     if row:
@@ -7896,11 +7896,18 @@ class Database(
                     row = {}
                 elif not isinstance(row, dict):
                     row = dict(row)
-                row["gi"] = (
-                    gi_raw if gi_raw
-                    else str(DEFAULT_PUBLISH_INTERVAL_MINUTES))
-                interval_sec = self._compute_publish_interval(row)
-                next_date = now + timedelta(seconds=interval_sec)
+                if row.get("schedule_type") == "specific_dates":
+                    next_date = _compute_next_daily_publish_utc(
+                        row.get("publish_time"),
+                        now_utc=now,
+                        last_publish_utc=now,
+                    )
+                else:
+                    row["gi"] = (
+                        gi_raw if gi_raw
+                        else str(DEFAULT_PUBLISH_INTERVAL_MINUTES))
+                    interval_sec = self._compute_publish_interval(row)
+                    next_date = now + timedelta(seconds=interval_sec)
                 await self._execute_with_conn(
                     conn,
                     "INSERT INTO schedule "
