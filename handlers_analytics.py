@@ -1023,7 +1023,7 @@ def _audit_summary_html(reports: List[_AuditReport],
                 f"     <i>{_html_mod.escape(detail[:100])}</i>"
             )
 
-    if total_files and completed_files < total_files:
+    if incomplete_files:
         lines.append("")
         lines.append(
             "⚠️ <b>الفحص غير مكتمل؛ لا يمكن اعتبار التقرير إثباتاً "
