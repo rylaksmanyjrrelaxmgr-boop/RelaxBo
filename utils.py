@@ -4210,6 +4210,13 @@ class BackgroundTasks:
                                         "subscription_database_retry"
                                     )
                                     await asyncio.sleep(15)
+                                    # Wake the outer loop after the cooldown; the earlier
+                                    # invalidation signal may already have been consumed.
+                                    trigger_auto_publish()
+                                    logger.info(
+                                        "AUTO-PUBLISH-CHANNEL-RETRY-WAKE channel=%s",
+                                        ch["id"],
+                                    )
                             except asyncio.CancelledError:
                                 logger.debug(
                                     "⏹️ auto_publish task ch=%s cancelled",
