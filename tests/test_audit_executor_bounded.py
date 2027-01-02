@@ -383,6 +383,7 @@ class AuditSummaryAccuracyRegressionTests(unittest.TestCase):
     @staticmethod
     def _load_helpers():
         import html
+        import re
         from types import SimpleNamespace
 
         source = (ROOT / "handlers_analytics.py").read_text(encoding="utf-8")
