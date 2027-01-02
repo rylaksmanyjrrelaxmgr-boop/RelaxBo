@@ -91,6 +91,22 @@ class DailyPublishScheduleTests(unittest.TestCase):
         self.assertIn("_compute_next_daily_publish_utc(", method)
         self.assertIn('schedule.get("publish_time")', method)
 
+    def test_successful_publish_keeps_daily_schedule(self):
+        start = DATABASE_SOURCE.index("async def mark_published_and_advance(")
+        end = DATABASE_SOURCE.index("async def _verify_pairs_belong(", start)
+        method = DATABASE_SOURCE[start:end]
+        self.assertIn("interval_days, publish_time", method)
+        self.assertIn('if row.get("schedule_type") == "specific_dates":', method)
+        self.assertIn("_compute_next_daily_publish_utc(", method)
+
+    def test_batch_publish_keeps_daily_schedule(self):
+        start = DATABASE_SOURCE.index("async def mark_published_batch(")
+        end = DATABASE_SOURCE.index("async def update_last_publish(", start)
+        method = DATABASE_SOURCE[start:end]
+        self.assertIn("interval_days, publish_time", method)
+        self.assertIn('if row.get("schedule_type") == "specific_dates":', method)
+        self.assertIn("_compute_next_daily_publish_utc(", method)
+
     def test_text_handler_rejects_invalid_clock_values(self):
         self.assertIn(
             're.match(r"^(?:[01]?\\d|2[0-3]):[0-5]\\d$", text)',
