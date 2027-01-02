@@ -1956,6 +1956,38 @@ class TimeUtils:
             return None
 
 
+def _compute_next_daily_publish_utc(
+    publish_time: str,
+    *,
+    now_utc: Optional[datetime] = None,
+    last_publish_utc: Optional[datetime] = None,
+) -> datetime:
+    """Return the next daily HH:MM slot in the app's Mecca (UTC+3) timezone."""
+    try:
+        hour_text, minute_text = str(publish_time or "").strip().split(":", 1)
+        hour, minute = int(hour_text), int(minute_text)
+    except (TypeError, ValueError):
+        raise ValueError("publish_time must use HH:MM format")
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        raise ValueError("publish_time must be a valid 24-hour time")
+
+    now = now_utc or TimeUtils.utc_now()
+    local_now = TimeUtils.utc_to_mecca(now)
+    candidate_local = local_now.replace(
+        hour=hour, minute=minute, second=0, microsecond=0,
+    )
+    candidate_utc = TimeUtils.mecca_to_utc(candidate_local)
+    floor_utc = now
+    if last_publish_utc is not None and last_publish_utc > floor_utc:
+        floor_utc = last_publish_utc
+    while candidate_utc <= floor_utc:
+        candidate_local += timedelta(days=1)
+        candidate_utc = TimeUtils.mecca_to_utc(candidate_local)
+    return candidate_utc
+
+
+
+
 # =====================================================================
 # 3) فئة Database
 # =====================================================================
@@ -7661,53 +7693,64 @@ class Database(
                 last_time = TimeUtils.utc_now()
             schedule_type = schedule.get(
                 "schedule_type", "interval_minutes")
-            try:
-                global_interval_str = await self._fetchval_with_conn(
-                    conn, _sql_get_setting_value(),
-                    "min_publish_interval")
-                global_interval = (
-                    int(global_interval_str)
-                    if global_interval_str else 0)
-            except Exception:
-                global_interval = 0
-            if schedule_type == "interval_minutes":
-                sched_mins = schedule.get("interval_minutes") or 0
-                try:
-                    sched_mins = int(sched_mins)
-                except (ValueError, TypeError):
-                    sched_mins = 0
-                if (sched_mins
-                        and sched_mins != DEFAULT_PUBLISH_INTERVAL_MINUTES):
-                    interval_minutes = max(1, sched_mins)
-                elif global_interval > 0:
-                    interval_minutes = max(1, global_interval)
-                else:
-                    interval_minutes = DEFAULT_PUBLISH_INTERVAL_MINUTES
-                interval_seconds = interval_minutes * 60
-            elif schedule_type == "interval_hours":
-                interval_seconds = max(
-                    1, schedule.get("interval_hours", 1)) * 3600
-            elif schedule_type == "interval_days":
-                interval_seconds = max(
-                    1, schedule.get("interval_days", 1)) * 86400
+
+            if schedule_type == "specific_dates":
+                # The UI's sched_time option is a daily wall-clock time.
+                # Convert it from the app's Mecca timezone to stored UTC.
+                next_date = _compute_next_daily_publish_utc(
+                    schedule.get("publish_time"),
+                    now_utc=TimeUtils.utc_now(),
+                    last_publish_utc=last_time,
+                )
             else:
-                if global_interval > 0:
-                    interval_seconds = global_interval * 60
+                try:
+                    global_interval_str = await self._fetchval_with_conn(
+                        conn, _sql_get_setting_value(),
+                        "min_publish_interval")
+                    global_interval = (
+                        int(global_interval_str)
+                        if global_interval_str else 0)
+                except Exception:
+                    global_interval = 0
+                if schedule_type == "interval_minutes":
+                    sched_mins = schedule.get("interval_minutes") or 0
+                    try:
+                        sched_mins = int(sched_mins)
+                    except (ValueError, TypeError):
+                        sched_mins = 0
+                    if (sched_mins
+                            and sched_mins != DEFAULT_PUBLISH_INTERVAL_MINUTES):
+                        interval_minutes = max(1, sched_mins)
+                    elif global_interval > 0:
+                        interval_minutes = max(1, global_interval)
+                    else:
+                        interval_minutes = DEFAULT_PUBLISH_INTERVAL_MINUTES
+                    interval_seconds = interval_minutes * 60
+                elif schedule_type == "interval_hours":
+                    interval_seconds = max(
+                        1, schedule.get("interval_hours", 1)) * 3600
+                elif schedule_type == "interval_days":
+                    interval_seconds = max(
+                        1, schedule.get("interval_days", 1)) * 86400
                 else:
-                    interval_seconds = (
-                        DEFAULT_PUBLISH_INTERVAL_MINUTES * 60)
-            compensated_seconds = max(
-                60,
-                interval_seconds - PUBLISH_POLLING_COMPENSATION_SECONDS)
-            next_date = last_time + timedelta(
-                seconds=compensated_seconds)
-            now = TimeUtils.utc_now()
-            if next_date <= now:
-                delta = now - last_time
-                intervals_needed = (
-                    int(delta.total_seconds() // compensated_seconds) + 1)
+                    if global_interval > 0:
+                        interval_seconds = global_interval * 60
+                    else:
+                        interval_seconds = (
+                            DEFAULT_PUBLISH_INTERVAL_MINUTES * 60)
+                compensated_seconds = max(
+                    60,
+                    interval_seconds - PUBLISH_POLLING_COMPENSATION_SECONDS)
                 next_date = last_time + timedelta(
-                    seconds=compensated_seconds * intervals_needed)
+                    seconds=compensated_seconds)
+                now = TimeUtils.utc_now()
+                if next_date <= now:
+                    delta = now - last_time
+                    intervals_needed = (
+                        int(delta.total_seconds() // compensated_seconds) + 1)
+                    next_date = last_time + timedelta(
+                        seconds=compensated_seconds * intervals_needed)
+
             await self._execute_with_conn(
                 conn,
                 "UPDATE schedule SET next_publish_date = ? "
