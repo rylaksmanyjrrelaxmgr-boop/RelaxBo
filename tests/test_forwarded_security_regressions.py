@@ -77,5 +77,81 @@ class ForwardedMessagePriorityTests(unittest.TestCase):
         )
         self.assertEqual(reason, "forwarded")
 
+
+class ModerationDispatchRegressionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.message_source = (
+            ROOT / "handlers" / "handlers_message.py"
+        ).read_text(encoding="utf-8")
+        cls.message_tree = ast.parse(cls.message_source)
+
+    def test_postbot_hard_block_precedes_forwarded_button_resolution(self):
+        hard_block_action = self.message_source.index(
+            "        if _postbot_hard_block:\n"
+            "            await MessageHandlers._delete_and_warn("
+        )
+        resolver_dispatch = self.message_source.index(
+            "_forward_or_button_violation = _resolve_forwarded_or_button_violation("
+        )
+        self.assertLess(hard_block_action, resolver_dispatch)
+
+    def test_forwarded_and_button_routes_keep_distinct_violation_types(self):
+        resolver_assignment = next(
+            node for node in ast.walk(self.message_tree)
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name)
+                and target.id == "_forward_or_button_violation"
+                for target in node.targets
+            )
+        )
+        dispatch_function = next(
+            node for node in ast.walk(self.message_tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and any(
+                isinstance(child, ast.Assign)
+                and any(
+                    isinstance(target, ast.Name)
+                    and target.id == "_forward_or_button_violation"
+                    for target in child.targets
+                )
+                for child in ast.walk(node)
+            )
+        )
+        calls = [
+            node for node in ast.walk(dispatch_function)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "_delete_and_warn"
+        ]
+        violation_types = {
+            arg.value
+            for call in calls
+            for arg in call.args
+            if isinstance(arg, ast.Constant)
+            and isinstance(arg.value, str)
+        }
+        self.assertIn("forwarded", violation_types)
+        self.assertIn("button_link", violation_types)
+        self.assertIsNotNone(resolver_assignment)
+
+    def test_delete_and_warn_uses_durable_violation_counter(self):
+        moderation_method = next(
+            node for node in ast.walk(self.message_tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == "_delete_and_warn"
+        )
+        counter_calls = [
+            node for node in ast.walk(moderation_method)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "increment_violation_count"
+        ]
+        self.assertTrue(
+            counter_calls,
+            "_delete_and_warn must increment the durable DB counter",
+        )
+
 if __name__ == "__main__":
     unittest.main()
