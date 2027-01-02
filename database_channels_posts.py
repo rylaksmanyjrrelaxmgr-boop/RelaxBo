@@ -1788,9 +1788,11 @@ class ChannelsPostsMixin:
         async with await self._get_channel_lock(channel_db_id):
             if require_due_schedule:
                 schedule_due = await self.fetchval(
-                    "SELECT 1 FROM schedule WHERE channel_db_id = ? "
-                    "AND next_publish_date IS NOT NULL "
-                    "AND next_publish_date <= ?",
+                    "SELECT 1 FROM user_channels uc "
+                    "LEFT JOIN schedule s ON s.channel_db_id = uc.id "
+                    "WHERE uc.id = ? "
+                    "AND (s.next_publish_date IS NULL "
+                    "OR s.next_publish_date <= ?)",
                     (channel_db_id, TimeUtils.utc_now()), default=0,
                 )
                 if not schedule_due:
@@ -1865,9 +1867,11 @@ class ChannelsPostsMixin:
                 if require_due_schedule:
                     schedule_due = await self._fetchval_with_conn(
                         conn,
-                        "SELECT 1 FROM schedule WHERE channel_db_id = ? "
-                        "AND next_publish_date IS NOT NULL "
-                        "AND next_publish_date <= ?",
+                        "SELECT 1 FROM user_channels uc "
+                        "LEFT JOIN schedule s ON s.channel_db_id = uc.id "
+                        "WHERE uc.id = ? "
+                        "AND (s.next_publish_date IS NULL "
+                        "OR s.next_publish_date <= ?)",
                         channel_db_id, TimeUtils.utc_now(), default=0,
                     )
                     if not schedule_due:
@@ -1981,9 +1985,11 @@ class ChannelsPostsMixin:
                 from database import TimeUtils
                 schedule_due = await self._fetchval_with_conn(
                     conn,
-                    "SELECT 1 FROM schedule WHERE channel_db_id = ? "
-                    "AND next_publish_date IS NOT NULL "
-                    "AND next_publish_date <= ?",
+                    "SELECT 1 FROM user_channels uc "
+                    "LEFT JOIN schedule s ON s.channel_db_id = uc.id "
+                    "WHERE uc.id = ? "
+                    "AND (s.next_publish_date IS NULL "
+                    "OR s.next_publish_date <= ?)",
                     channel_db_id, TimeUtils.utc_now(), default=0,
                 )
                 if not schedule_due:
