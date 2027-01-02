@@ -145,6 +145,28 @@ class PublishScheduleWakeupTests(unittest.TestCase):
             and node.args[0].value == "subscription_database_retry"
             for node in calls
         ))
+        retry_sleep_index = next(
+            index for index, node in enumerate(parent.body)
+            if isinstance(node, ast.Expr)
+            and isinstance(node.value, ast.Await)
+            and isinstance(node.value.value, ast.Call)
+            and isinstance(node.value.value.func, ast.Attribute)
+            and isinstance(node.value.value.func.value, ast.Name)
+            and node.value.value.func.value.id == "asyncio"
+            and node.value.value.func.attr == "sleep"
+            and node.value.value.args
+            and isinstance(node.value.value.args[0], ast.Constant)
+            and node.value.value.args[0].value == 15
+        )
+        wake_index = next(
+            index for index, node in enumerate(parent.body)
+            if index > retry_sleep_index
+            and isinstance(node, ast.Expr)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Name)
+            and node.value.func.id == "trigger_auto_publish"
+        )
+        self.assertGreater(wake_index, retry_sleep_index)
 
     def test_schedule_handlers_check_next_publish_update_and_wake_worker(self):
         channel_handler = Path(
