@@ -159,7 +159,7 @@ class ModerationDispatchRegressionTests(unittest.TestCase):
             if isinstance(node, ast.Assign)
             and any(
                 isinstance(target, ast.Name)
-                and target.id == "_forward_or_button_violation"
+                and target.id == "_primary_moderation_violation"
                 for target in node.targets
             )
         )
@@ -170,7 +170,7 @@ class ModerationDispatchRegressionTests(unittest.TestCase):
                 isinstance(child, ast.Assign)
                 and any(
                     isinstance(target, ast.Name)
-                    and target.id == "_forward_or_button_violation"
+                    and target.id == "_primary_moderation_violation"
                     for target in child.targets
                 )
                 for child in ast.walk(node)
