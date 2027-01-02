@@ -4079,6 +4079,39 @@ class BackgroundTasks:
                 return "db_pending"
 
             if delivery is True:
+                complete_delivery = getattr(
+                    DB, "mark_publish_telegram_delivery_complete", None
+                )
+                if complete_delivery is not None:
+                    complete_attempt = 0
+                    while True:
+                        try:
+                            complete_ok = await complete_delivery(
+                                post['id'], ch['id'], ch['channel_id'],
+                                claim_version=claim_version,
+                            )
+                            if complete_ok:
+                                break
+                            logger.critical(
+                                "PUBLISH-DELIVERY-COMPLETE-UNCONFIRMED "
+                                "post=%s channel=%s; claim retained",
+                                post['id'], ch['id'],
+                            )
+                            return "db_pending"
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as complete_error:
+                            complete_attempt += 1
+                            complete_delay = min(
+                                60.0, float(2 ** min(complete_attempt - 1, 6)))
+                            logger.error(
+                                "PUBLISH-DELIVERY-COMPLETE-RETRY "
+                                "post=%s channel=%s attempt=%s retry_in=%.1fs "
+                                "error=%s",
+                                post['id'], ch['id'], complete_attempt,
+                                complete_delay, complete_error, exc_info=True,
+                            )
+                            await asyncio.sleep(complete_delay)
                 mark_ok = False
                 last_err = None
                 confirm_attempt = 0
