@@ -438,6 +438,23 @@ class AuditSummaryAccuracyRegressionTests(unittest.TestCase):
         self.assertIn("SyntaxError at line 7", result)
         self.assertNotIn("لم يكتمل فحصها: <b>1</b>", result)
 
+    def test_syntax_error_is_included_in_critical_highlights(self):
+        namespace, Report = self._load_helpers()
+        finding = Report(
+            severity="CRITICAL", line=7, rule_id="SYNTAX_ERROR",
+            message="invalid syntax",
+        )
+        report = Report(
+            file="broken.py", scan_status="syntax_error",
+            parse_error="SyntaxError at line 7", total_lines=9,
+            findings=[finding], fixes_found=[], fixes_missing=[],
+            fixes_checked=False,
+        )
+        result = namespace["_audit_summary_html"]([report])
+        self.assertIn("broken.py", result)
+        self.assertIn("(1 CRITICAL)", result)
+        self.assertNotIn("لا توجد مشاكل CRITICAL في الملفات المفحوصة", result)
+
     def test_declared_fixes_are_only_checked_in_bot_py(self):
         namespace, Report = self._load_helpers()
         other = Report(fixes_found=[], fixes_missing=[], fixes_checked=False)
