@@ -1075,7 +1075,9 @@ def _audit_to_markdown(reports: List[_AuditReport],
                        root: Optional[Path] = None) -> str:
     """بناء تقرير Markdown من عدة تقارير."""
     coverage = next(
-        (r for r in reports if getattr(r, "coverage_omitted", 0)),
+        (r for r in reports
+         if getattr(r, "coverage_omitted", 0)
+         or getattr(r, "coverage_discovery_error", None)),
         None,
     )
     md_lines = [
@@ -3177,7 +3179,7 @@ async def show_autotune(update: Update,
 # 12c) /files — عرض كل ملفات المشروع
 # ═══════════════════════════════════════════════════════════════════════
 
-def _cmd_files_scan_sync(root: Path) -> Tuple[List, List, List, int, int]:
+def _cmd_files_scan_sync(root: Path) -> Tuple[List, List, List, int, int, Optional[str]]:
     """
     🆕 v9.7.37 FIX-FILES-NOIMPORT-V9737: قراءة فقط — بلا importlib.
     الإصدار السابق (v1.3.8) كان يستورد كل وحدات المشروع داخل thread:
@@ -3235,7 +3237,7 @@ def _cmd_files_scan_sync(root: Path) -> Tuple[List, List, List, int, int]:
                 "reason": f"{type(e).__name__}: {str(e)[:80]}",
             })
 
-    return loaded, no_version, failed, len(py_files), total_found
+    return loaded, no_version, failed, len(py_files), total_found, discovery_error
 
 
 async def cmd_files(update: Update,
@@ -3279,7 +3281,7 @@ async def cmd_files(update: Update,
 
         # /files shares the tracked executor guard with /audit.
         try:
-            loaded, no_version, failed, total, total_found = await _run_tracked_audit_job(
+            loaded, no_version, failed, total, total_found, discovery_error = await _run_tracked_audit_job(
                 "files", _cmd_files_scan_sync, root, timeout=60.0
             )
         except asyncio.TimeoutError:
@@ -3746,7 +3748,9 @@ async def cmd_audit_full(update: Update,
 def _format_critical_audit_result(reports: List[_AuditReport]) -> str:
     """Never present a clean result when some files were not actually scanned."""
     coverage = next(
-        (r for r in reports if getattr(r, "coverage_omitted", 0)),
+        (r for r in reports
+         if getattr(r, "coverage_omitted", 0)
+         or getattr(r, "coverage_discovery_error", None)),
         None,
     )
     discovered = coverage.coverage_total if coverage else len(reports)
