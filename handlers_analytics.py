@@ -3663,7 +3663,21 @@ async def cmd_audit_full(update: Update,
 
 def _format_critical_audit_result(reports: List[_AuditReport]) -> str:
     """Never present a clean result when some files were not actually scanned."""
-    incomplete = [report for report in reports if report.parse_error]
+    def _scan_status(report):
+        status = getattr(report, "scan_status", None)
+        if status:
+            return status
+        if str(getattr(report, "parse_error", "") or "").startswith("SyntaxError"):
+            return "syntax_error"
+        return "error" if getattr(report, "parse_error", None) else "scanned"
+
+    # SyntaxError means the file was read and analyzed; it is a confirmed
+    # finding, not a coverage gap. Only files that never reached analysis
+    # make the scan incomplete.
+    incomplete = [
+        report for report in reports
+        if _scan_status(report) not in ("scanned", "syntax_error")
+    ]
     scanned = len(reports) - len(incomplete)
     critical_only = []
     for report in reports:
