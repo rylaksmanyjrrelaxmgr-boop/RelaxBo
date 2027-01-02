@@ -3143,7 +3143,7 @@ class CommandHandlers:
             StateManager.clear(user_id)
             if not ch_id:
                 return
-            if not re.match(r"^\d{1,2}:\d{2}$", text):
+            if not re.match(r"^(?:[01]?\d|2[0-3]):[0-5]\d$", text):
                 await _safe_edit_or_send(
                     update, context,
                     await _trans('invalid_time_format', lang,
