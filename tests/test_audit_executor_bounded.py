@@ -373,7 +373,7 @@ class CriticalAuditCompletenessRegressionTests(unittest.TestCase):
         result = formatter(reports)
 
         self.assertIn("الفحص غير مكتمل", result)
-        self.assertIn("SYNTAX_ERROR", result)
+        self.assertIn("SyntaxError at line 7", result)
         self.assertIn("invalid syntax", result)
 
 
