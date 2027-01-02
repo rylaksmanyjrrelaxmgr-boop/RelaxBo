@@ -9,6 +9,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import List, Optional
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -522,6 +523,7 @@ class AuditFileCapCoverageTests(unittest.TestCase):
             "Path": Path,
             "List": List,
             "Tuple": tuple,
+            "Optional": Optional,
             "Dict": dict,
             "Any": object,
             "_EXCLUDED_DIRS": frozenset({
@@ -567,13 +569,68 @@ class AuditFileCapCoverageTests(unittest.TestCase):
                 case.mkdir()
                 for index in range(count):
                     (case / f"module_{index}.py").write_text("# test", encoding="utf-8")
-                loaded, no_version, failed, scanned, discovered = (
+                loaded, no_version, failed, scanned, discovered, discovery_error = (
                     namespace["_cmd_files_scan_sync"](case)
                 )
+                self.assertIsNone(discovery_error)
                 self.assertEqual(scanned, min(count, 2))
                 self.assertEqual(discovered, count)
                 self.assertEqual(scanned + expected_omitted, discovered)
                 self.assertEqual(len(loaded) + len(no_version) + len(failed), scanned)
+
+    def test_both_collectors_report_partial_discovery_on_iteration_error(self):
+        namespace = self._load_collectors()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            first = root / "first.py"
+            first.write_text("# partial", encoding="utf-8")
+
+            def failing_rglob(_path, _pattern):
+                yield first
+                raise PermissionError("directory denied")
+
+            with patch.object(Path, "rglob", failing_rglob):
+                audit_files = namespace["_audit_collect_files_sync"](root)
+                self.assertEqual(len(audit_files), 1)
+                self.assertEqual(audit_files.total_found, 1)
+                self.assertFalse(audit_files.discovery_complete)
+                self.assertIn("PermissionError", audit_files.discovery_error)
+                self.assertEqual(audit_files.truncated_count, 0)
+
+                loaded, no_version, failed, scanned, discovered, discovery_error = (
+                    namespace["_cmd_files_scan_sync"](root)
+                )
+                self.assertEqual(scanned, 1)
+                self.assertEqual(discovered, 1)
+                self.assertIn("PermissionError", discovery_error)
+                self.assertEqual(len(loaded) + len(no_version) + len(failed), 1)
+
+    def test_discovery_error_prevents_clean_critical_audit_result(self):
+        namespace = self._load_collectors()
+        source = (ROOT / "handlers_analytics.py").read_text(encoding="utf-8")
+        module = ast.parse(source)
+        critical_fn = next(
+            node for node in module.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_format_critical_audit_result"
+        )
+        critical_ns = {
+            "List": List,
+            "Path": Path,
+            "_html_mod": __import__("html"),
+            "_SEVERITY_ICONS": {"CRITICAL": "🔴", "HIGH": "🟠"},
+        }
+        exec(compile(ast.Module(body=[critical_fn], type_ignores=[]),
+                     "handlers_analytics.py", "exec"), critical_ns)
+        report = _Report(
+            file="first.py", scan_status="scanned", parse_error=None,
+            findings=[], coverage_total=1, coverage_omitted=0,
+            coverage_discovery_error="PermissionError: directory denied",
+        )
+        result = critical_ns["_format_critical_audit_result"]([report])
+        self.assertIn("الفحص غير مكتمل", result)
+        self.assertIn("تعذّر إكمال اكتشاف الملفات", result)
+        self.assertNotIn("لا توجد مشاكل CRITICAL/HIGH", result)
 
 
 
