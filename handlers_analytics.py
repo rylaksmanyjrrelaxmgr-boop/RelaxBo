@@ -896,36 +896,55 @@ def _audit_summary_html(reports: List[_AuditReport],
     by_sev_total = {s: 0 for s in _SEVERITY_ORDER}
     total_findings = 0
     total_files = len(reports)
-    ok_files = 0
-    err_files = 0
+    completed_files = 0
+    syntax_errors: List[Tuple[str, str]] = []
+    incomplete_files: List[Tuple[str, str, str]] = []
     total_lines = 0
     fixes_found_total = 0
     fixes_missing_total = 0
-    parse_errors: List[Tuple[str, str]] = []
+    fixes_checked = False
 
     for r in reports:
-        if r.parse_error:
-            err_files += 1
-            parse_errors.append((Path(r.file).name, r.parse_error))
-            continue
-        ok_files += 1
-        total_lines += r.total_lines
-        fixes_found_total += len(r.fixes_found)
-        fixes_missing_total += len(r.fixes_missing)
-        total_findings += len(r.findings)
-        for f in r.findings:
-            if f.severity in by_sev_total:
-                by_sev_total[f.severity] += 1
+        status = getattr(r, "scan_status", None)
+        if not status:
+            status = "syntax_error" if str(r.parse_error or "").startswith("SyntaxError") else (
+                "error" if r.parse_error else "scanned"
+            )
+        if status == "scanned":
+            completed_files += 1
+        elif status == "syntax_error":
+            syntax_errors.append((Path(r.file).name, r.parse_error or "SyntaxError"))
+        else:
+            incomplete_files.append((
+                Path(r.file).name, status, r.parse_error or "لم يكتمل الفحص"
+            ))
+
+        if status in ("scanned", "syntax_error"):
+            total_lines += r.total_lines
+            total_findings += len(r.findings)
+            for finding in r.findings:
+                if finding.severity in by_sev_total:
+                    by_sev_total[finding.severity] += 1
+
+        if getattr(r, "fixes_checked", False) or (
+            Path(r.file).name == "bot.py" and
+            (r.fixes_found or r.fixes_missing)
+        ):
+            fixes_checked = True
+            fixes_found_total += len(r.fixes_found)
+            fixes_missing_total += len(r.fixes_missing)
 
     lines = [
         "🔍 <b>تقرير الفحص الشامل</b>",
         "━━━━━━━━━━━━━━━━━━━━━━",
         "",
-        f"📂 الملفات المفحوصة: <b>{total_files}</b>",
-        f"✅ سليمة: <b>{ok_files}</b> | ❌ أخطاء: <b>{err_files}</b>",
-        f"📏 إجمالي الأسطر: <b>{total_lines:,}</b>",
+        f"📂 الملفات المستهدفة: <b>{total_files}</b>",
+        f"✅ اكتمل فحصها: <b>{completed_files}</b>",
+        f"❌ أخطاء صياغة مؤكدة: <b>{len(syntax_errors)}</b>",
+        f"⏳ لم يكتمل فحصها: <b>{len(incomplete_files)}</b>",
+        f"📏 الأسطر في الملفات التي أمكن تحليلها: <b>{total_lines:,}</b>",
         "",
-        f"🔎 إجمالي النتائج: <b>{total_findings}</b>",
+        f"🔎 النتائج في الملفات التي أمكن تحليلها: <b>{total_findings}</b>",
     ]
 
     for sev in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"):
@@ -934,10 +953,15 @@ def _audit_summary_html(reports: List[_AuditReport],
             lines.append(f"{_SEVERITY_ICONS[sev]} {sev}: <b>{n}</b>")
 
     lines.append("")
-    lines.append(
-        f"🛠️ إصلاحات v5.7.13+: ✅{fixes_found_total} "
-        f"| ❌{fixes_missing_total}"
-    )
+    if fixes_checked:
+        lines.append(
+            f"🛠️ علامات الإصلاح داخل bot.py فقط: "
+            f"✅{fixes_found_total} | ❌{fixes_missing_total}"
+        )
+    else:
+        lines.append(
+            "🛠️ علامات الإصلاح: <i>لم تُقيّم؛ bot.py غير مفحوص بالكامل</i>"
+        )
 
     if root:
         lines.append("")
@@ -973,14 +997,31 @@ def _audit_summary_html(reports: List[_AuditReport],
             if len(crits) > 3:
                 lines.append(f"  … و{len(crits) - 3} آخر")
 
-    if parse_errors:
+    if syntax_errors:
         lines.append("")
-        lines.append("<b>❌ أخطاء صياغة:</b>")
-        for fname, err in parse_errors[:5]:
+        lines.append("<b>❌ أخطاء صياغة Python المؤكدة:</b>")
+        for fname, err in syntax_errors[:10]:
             lines.append(
                 f"  ❌ <code>{_html_mod.escape(fname)}</code>\n"
                 f"     <i>{_html_mod.escape(err[:100])}</i>"
             )
+
+    if incomplete_files:
+        lines.append("")
+        lines.append("<b>⏳ ملفات لم يكتمل فحصها (ليست أخطاء صياغة مؤكدة):</b>")
+        for fname, status, detail in incomplete_files[:10]:
+            lines.append(
+                f"  ⏳ <code>{_html_mod.escape(fname)}</code> "
+                f"({_html_mod.escape(status)})\n"
+                f"     <i>{_html_mod.escape(detail[:100])}</i>"
+            )
+
+    if total_files and completed_files < total_files:
+        lines.append("")
+        lines.append(
+            "⚠️ <b>الفحص غير مكتمل؛ لا يمكن اعتبار التقرير إثباتاً "
+            "لخلو المشروع من المشاكل.</b>"
+        )
 
     lines.append("")
     lines.append(f"🕐 <i>{TimeUtils.mecca_iso()[:19]}</i>")
@@ -998,7 +1039,23 @@ def _audit_to_markdown(reports: List[_AuditReport],
     ]
     if root:
         md_lines.append(f"**المسح من**: `{root}`")
-    md_lines.append(f"**عدد الملفات**: {len(reports)}")
+    complete = sum(
+        1 for report in reports
+        if getattr(report, "scan_status", "scanned") == "scanned"
+        and not report.parse_error
+    )
+    syntax_count = sum(
+        1 for report in reports
+        if getattr(report, "scan_status", "") == "syntax_error"
+        or str(report.parse_error or "").startswith("SyntaxError")
+    )
+    incomplete = len(reports) - complete - syntax_count
+    md_lines.append(f"**عدد الملفات المستهدفة**: {len(reports)}")
+    md_lines.append(f"**اكتمل فحصها بالكامل**: {complete}")
+    md_lines.append(f"**أخطاء صياغة مؤكدة**: {syntax_count}")
+    md_lines.append(f"**لم يكتمل فحصها**: {incomplete}")
+    if incomplete:
+        md_lines.append("> ⚠️ الفحص غير مكتمل؛ لا يمكن إعلان سلامة المشروع.")
     md_lines.append("")
 
     for r in reports:
@@ -1008,8 +1065,20 @@ def _audit_to_markdown(reports: List[_AuditReport],
             name = r.file
         md_lines.append(f"## 📄 `{name}`")
         md_lines.append("")
-        if r.parse_error:
-            md_lines.append(f"❌ **خطأ صياغة**: {r.parse_error}")
+        status = getattr(r, "scan_status", None)
+        if not status:
+            status = "syntax_error" if str(r.parse_error or "").startswith("SyntaxError") else (
+                "error" if r.parse_error else "scanned"
+            )
+        if status != "scanned":
+            label = "خطأ صياغة مؤكد" if status == "syntax_error" else "فحص غير مكتمل"
+            md_lines.append(f"❌ **{label} ({status})**: {r.parse_error or 'لم يكتمل الفحص'}")
+            if r.findings:
+                for finding in r.findings:
+                    md_lines.append(
+                        f"- {finding.severity} `{finding.rule_id}` "
+                        f"(L{finding.line}): {finding.message}"
+                    )
             md_lines.append("")
             continue
 
@@ -1019,10 +1088,14 @@ def _audit_to_markdown(reports: List[_AuditReport],
         if r.declared_version:
             md_lines.append(f"- **الإصدار**: v{r.declared_version}")
         md_lines.append(f"- **النتائج**: {len(r.findings)}")
-        md_lines.append(
-            f"- **إصلاحات v5.7.13+**: "
-            f"✅{len(r.fixes_found)} / ❌{len(r.fixes_missing)}"
-        )
+        if getattr(r, "fixes_checked", False) or (
+            Path(r.file).name == "bot.py" and
+            (r.fixes_found or r.fixes_missing)
+        ):
+            md_lines.append(
+                f"- **علامات الإصلاح في bot.py**: "
+                f"✅{len(r.fixes_found)} / ❌{len(r.fixes_missing)}"
+            )
         md_lines.append("")
 
         if r.findings:
