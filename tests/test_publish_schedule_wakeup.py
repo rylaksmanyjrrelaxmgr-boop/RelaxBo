@@ -76,6 +76,18 @@ class PublishScheduleWakeupTests(unittest.TestCase):
             and node.args[0].id == "sleep_seconds"
         ]
         self.assertEqual(sleep_seconds_calls, [])
+        ambiguous_cooldown_calls = [
+            node for node in ast.walk(method)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "asyncio"
+            and node.func.attr == "sleep"
+            and node.args
+            and isinstance(node.args[0], ast.Name)
+            and node.args[0].id == "_PUBLISH_AMBIGUOUS_RECHECK_SECONDS"
+        ]
+        self.assertEqual(len(ambiguous_cooldown_calls), 1)
         self.assertTrue(any(
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
