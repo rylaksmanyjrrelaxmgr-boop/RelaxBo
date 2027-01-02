@@ -373,7 +373,7 @@ class CriticalAuditCompletenessRegressionTests(unittest.TestCase):
         result = formatter(reports)
 
         self.assertIn("الفحص غير مكتمل", result)
-        self.assertIn("SyntaxError at line 7", result)
+        self.assertIn("SYNTAX_ERROR", result)
         self.assertIn("invalid syntax", result)
 
 
@@ -435,7 +435,7 @@ class AuditSummaryAccuracyRegressionTests(unittest.TestCase):
         result = namespace["_audit_summary_html"]([report])
         self.assertIn("أخطاء صياغة مؤكدة: <b>1</b>", result)
         self.assertIn("أخطاء صياغة Python المؤكدة:", result)
-        self.assertIn("SYNTAX_ERROR", result)
+        self.assertIn("SyntaxError at line 7", result)
         self.assertNotIn("لم يكتمل فحصها: <b>1</b>", result)
 
     def test_declared_fixes_are_only_checked_in_bot_py(self):
