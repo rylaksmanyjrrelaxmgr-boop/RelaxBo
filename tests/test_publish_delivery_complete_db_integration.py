@@ -14,6 +14,14 @@ import database
 from database_channels_posts import ChannelsPostsMixin
 
 
+def _postgres_placeholders(query):
+    parts = query.split("?")
+    return "".join(
+        (f"${index}" if index else "") + part
+        for index, part in enumerate(parts)
+    )
+
+
 class _DeliveryCompletionHarness(ChannelsPostsMixin):
     def __init__(self, connection, db_type):
         self.connection = connection
@@ -48,24 +56,18 @@ class _DeliveryCompletionHarness(ChannelsPostsMixin):
                 await cursor.execute(query.replace("?", "%s"), params)
                 row = await cursor.fetchone()
                 return row[0] if row else None
-        sql = re.sub(r"\\?", lambda _: f"${next(self._placeholder_counter)}", query)
-        return await conn.fetchval(sql, *params)
+        return await conn.fetchval(_postgres_placeholders(query), *params)
 
     async def _execute_with_conn(self, conn, query, *params):
         if self.db_type == "mysql":
             async with conn.cursor() as cursor:
                 await cursor.execute(query.replace("?", "%s"), params)
                 return cursor.rowcount
-        self._placeholder_counter = iter(range(1, len(params) + 1))
-        sql = re.sub(r"\\?", lambda _: f"${next(self._placeholder_counter)}", query)
-        result = await conn.execute(sql, *params)
+        result = await conn.execute(_postgres_placeholders(query), *params)
         try:
             return int(result.rsplit(" ", 1)[-1])
         except (ValueError, TypeError):
             return 0
-
-    async def _reset_placeholder_counter(self):
-        self._placeholder_counter = iter(range(1, 100))
 
 
 class PublishDeliveryCompleteDatabaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
