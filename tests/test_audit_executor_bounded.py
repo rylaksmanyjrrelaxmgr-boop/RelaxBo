@@ -395,11 +395,12 @@ class AuditSummaryAccuracyRegressionTests(unittest.TestCase):
         selected = [
             node for node in module.body
             if isinstance(node, ast.FunctionDef)
-            and node.name in {"_audit_summary_html", "_audit_check_declared_fixes"}
+            and node.name in {"_audit_summary_html", "_audit_to_markdown", "_audit_check_declared_fixes"}
         ]
         namespace = {
             "List": List,
             "Tuple": tuple,
+            "datetime": __import__("datetime").datetime,
             "Optional": Optional,
             "Path": Path,
             "_html_mod": html,
@@ -506,6 +507,23 @@ class AuditSummaryAccuracyRegressionTests(unittest.TestCase):
         self.assertIn("أخطاء صياغة مؤكدة: <b>1</b>", result)
         self.assertNotIn("الفحص غير مكتمل؛ لا يمكن اعتبار التقرير إثباتاً", result)
         self.assertNotIn("⏳ لم يكتمل فحصها: <b>1</b>", result)
+
+    def test_discovery_failure_is_visible_in_html_and_markdown(self):
+        namespace, Report = self._load_helpers()
+        report = Report(
+            file="first.py", scan_status="scanned", parse_error=None,
+            total_lines=10, code_lines=8, comment_lines=1, blank_lines=1,
+            file_size_bytes=100, declared_version=None, findings=[],
+            fixes_found=[], fixes_missing=[], fixes_checked=False,
+            coverage_total=1, coverage_omitted=0,
+            coverage_discovery_error="PermissionError: directory denied",
+        )
+        html_result = namespace["_audit_summary_html"]([report])
+        markdown_result = namespace["_audit_to_markdown"]([report])
+        for result in (html_result, markdown_result):
+            self.assertIn("تعذّر إكمال", result)
+            self.assertIn("PermissionError", result)
+            self.assertIn("الفحص غير مكتمل", result)
 
 
 class AuditFileCapCoverageTests(unittest.TestCase):
