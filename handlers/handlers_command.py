@@ -73,6 +73,7 @@ from utils import (
     export_auto_replies,
     safe_send,
     invalidate_banned_words_cache_async,
+    invalidate_publish_channels_cache,
 )
 
 try:
@@ -3114,20 +3115,26 @@ class CommandHandlers:
                     owns = await DB.is_channel_owner(user_id, ch_id)
                     if not owns:
                         return
-                await DB.update_schedule(ch_id, **{
+                schedule_updated = await DB.update_schedule(ch_id, **{
                     sched_col: value,
                     "schedule_type": f"interval_{sched_col.split('_')[1]}",
                 })
-                try:
-                    await DB.update_next_publish(ch_id)
-                except Exception:
-                    pass
+                if not schedule_updated:
+                    raise RuntimeError("update_schedule returned false")
+                next_publish_updated = await DB.update_next_publish(ch_id)
+                if not next_publish_updated:
+                    raise RuntimeError("update_next_publish returned false")
+                invalidate_publish_channels_cache("text_schedule_updated")
                 await _safe_edit_or_send(
                     update, context,
                     await _trans('schedule_saved', lang, "✅ تم الحفظ")
                 )
             except Exception as e:
-                logger.warning("handle_text/schedule: %s", e)
+                logger.warning("handle_text/schedule: %s", e, exc_info=True)
+                await _safe_edit_or_send(
+                    update, context,
+                    "⚠️ تعذر إكمال تحديث الجدولة. تحقق من الإعداد ثم أعد المحاولة."
+                )
             return
 
         if state_name == "WAIT_PUB_TIME":
@@ -3144,17 +3151,26 @@ class CommandHandlers:
                 )
                 return
             try:
-                await DB.update_schedule(
+                schedule_updated = await DB.update_schedule(
                     ch_id, publish_time=text,
                     schedule_type="specific_dates",
                 )
-                await DB.update_next_publish(ch_id)
+                if not schedule_updated:
+                    raise RuntimeError("update_schedule returned false")
+                next_publish_updated = await DB.update_next_publish(ch_id)
+                if not next_publish_updated:
+                    raise RuntimeError("update_next_publish returned false")
+                invalidate_publish_channels_cache("text_publish_time_updated")
                 await _safe_edit_or_send(
                     update, context,
                     await _trans('schedule_saved', lang, "✅ تم الحفظ")
                 )
             except Exception as e:
-                logger.warning("handle_text/pub_time: %s", e)
+                logger.warning("handle_text/pub_time: %s", e, exc_info=True)
+                await _safe_edit_or_send(
+                    update, context,
+                    "⚠️ تعذر إكمال تحديث موعد النشر. تحقق من الوقت ثم أعد المحاولة."
+                )
             return
 
         if state_name == "WAIT_BROADCAST":
