@@ -1342,8 +1342,12 @@ async def _audit_collect_files(root: Path) -> List[Path]:
     except _AuditBusyError:
         raise
     except Exception as exc:
-        logger.warning("_audit_collect_files: %s", exc)
-        return []
+        detail = f"{type(exc).__name__}: {str(exc)[:160]}"
+        logger.warning("AUDIT-DISCOVERY-INCOMPLETE wrapper_error=%s", detail)
+        return _AuditFileList(
+            [], total_found=0, limit=_MAX_AUDIT_FILES,
+            discovery_error=detail,
+        )
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -3313,7 +3317,7 @@ async def cmd_files(update: Update,
                 + _html_mod.escape(discovery_error[:180])
             )
         lines.append(f"🔍 الملفات التي فُحصت: <b>{total}</b>")
-        if total_found > total:
+        if not discovery_error and total_found > total:
             lines.append(
                 f"⚠️ تجاوز سقف الفحص: <b>{total_found - total}</b> ملف لم تُفحص"
             )
@@ -3502,7 +3506,13 @@ async def cmd_audit(update: Update,
         root = _find_project_root()
         files = await _audit_collect_files(root)
         if not files:
-            err = "⚠️ لم يتم العثور على ملفات .py للفحص."
+            err = (
+                "⚠️ تعذّر اكتشاف ملفات المشروع بالكامل؛ "
+                "لا يمكن إصدار تقرير سلامة.\n"
+                + _html_mod.escape(str(files.discovery_error)[:180])
+                if getattr(files, "discovery_error", None)
+                else "⚠️ لم يتم العثور على ملفات .py للفحص."
+            )
             if query:
                 await _safe_edit(query, err, _back_keyboard("admin_analytics"))
             elif chat_id is not None:
@@ -3895,6 +3905,18 @@ async def cmd_audit_critical(update: Update,
     try:
         root = _find_project_root()
         files = await _audit_collect_files(root)
+        if not files and getattr(files, "discovery_error", None):
+            text = (
+                "⚠️ <b>الفحص غير مكتمل</b>\\n"
+                "━━━━━━━━━━━━━━━━━━━━━━\\n"
+                "تعذّر اكتشاف ملفات المشروع؛ لا يمكن إصدار نتيجة سلامة.\\n"
+                + _html_mod.escape(str(files.discovery_error)[:180])
+            )
+            if query:
+                await _safe_edit(query, text, _back_keyboard("admin_analytics"))
+            elif chat_id is not None:
+                await safe_send(context.bot, chat_id, text)
+            return
         reports = await _audit_run_reports(files)
         if (getattr(files, "truncated_count", 0)
                 or getattr(files, "discovery_error", None)) and reports:
