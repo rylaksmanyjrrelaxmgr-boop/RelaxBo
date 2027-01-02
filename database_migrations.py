@@ -344,6 +344,8 @@ _MIGRATIONS_TYPES: Dict[str, List[Tuple[str, str]]] = {
         ("publish_telegram_chat_id", "BIGINT"),
         ("publish_telegram_message_ids", "TEXT DEFAULT '[]'"),
         ("publish_telegram_receipt_at", "TIMESTAMP"),
+        # Reconcile only after every Telegram message chunk was accepted.
+        ("publish_telegram_delivery_complete", "INTEGER DEFAULT 0"),
     ],
     "user_reminder_settings": [
         ("subscription_reminder", "INTEGER DEFAULT 1"),
