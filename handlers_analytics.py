@@ -1059,6 +1059,10 @@ def _audit_summary_html(reports: List[_AuditReport],
 def _audit_to_markdown(reports: List[_AuditReport],
                        root: Optional[Path] = None) -> str:
     """بناء تقرير Markdown من عدة تقارير."""
+    coverage = next(
+        (r for r in reports if getattr(r, "coverage_omitted", 0)),
+        None,
+    )
     md_lines = [
         "# 🔍 تقرير الفحص الشامل",
         "",
@@ -1081,7 +1085,12 @@ def _audit_to_markdown(reports: List[_AuditReport],
     md_lines.append(f"**اكتمل فحصها بالكامل**: {complete}")
     md_lines.append(f"**أخطاء صياغة مؤكدة**: {syntax_count}")
     md_lines.append(f"**لم يكتمل فحصها**: {incomplete}")
-    if incomplete:
+    if coverage:
+        md_lines.append(
+            f"**الملفات المكتشفة**: {coverage.coverage_total}; "
+            f"**لم تدخل الفحص بسبب السقف**: {coverage.coverage_omitted}"
+        )
+    if incomplete or coverage:
         md_lines.append("> ⚠️ الفحص غير مكتمل؛ لا يمكن إعلان سلامة المشروع.")
     md_lines.append("")
 
@@ -3699,6 +3708,13 @@ async def cmd_audit_full(update: Update,
 
 def _format_critical_audit_result(reports: List[_AuditReport]) -> str:
     """Never present a clean result when some files were not actually scanned."""
+    coverage = next(
+        (r for r in reports if getattr(r, "coverage_omitted", 0)),
+        None,
+    )
+    discovered = coverage.coverage_total if coverage else len(reports)
+    omitted = coverage.coverage_omitted if coverage else 0
+
     def _scan_status(report):
         status = getattr(report, "scan_status", None)
         if status:
@@ -3733,12 +3749,12 @@ def _format_critical_audit_result(reports: List[_AuditReport]) -> str:
             "تعذّر جمع ملفات المشروع؛ لا يمكن إصدار نتيجة سلامة."
         )
 
-    if not critical_only and incomplete:
+    if not critical_only and (incomplete or coverage):
         return (
             "⚠️ <b>الفحص غير مكتمل</b>\n"
             "━━━━━━━━━━━━━━━━━━━━━━\n"
-            f"📂 اكتمل فحص {scanned} من {len(reports)} ملف\n"
-            f"⏳ لم يكتمل فحص {len(incomplete)} ملف\n\n"
+            f"📂 اكتمل فحص {scanned} من {discovered} ملف مكتشف\n"
+            f"⏳ لم يكتمل فحص {len(incomplete)} ملف؛ لم يدخل الفحص {omitted} بسبب السقف\n\n"
             "لا يمكن اعتبار هذه النتيجة دليلاً على خلو المشروع "
             "من مشاكل CRITICAL/HIGH."
         )
@@ -3748,21 +3764,24 @@ def _format_critical_audit_result(reports: List[_AuditReport]) -> str:
             "✅ <b>لا توجد مشاكل CRITICAL/HIGH في الملفات المفحوصة</b>\n"
             "━━━━━━━━━━━━━━━━━━━━━━\n\n"
             f"📂 فُحص {scanned} ملف"
+            + (f" من أصل {discovered} مكتشف؛ استُبعد {omitted} بسبب السقف." if coverage else "")
         )
 
     lines = [
         "🔴 <b>مشاكل CRITICAL/HIGH فقط</b>",
         "━━━━━━━━━━━━━━━━━━━━━━",
         "",
+        f"📂 فُحص {scanned} من {discovered} ملف مكتشف",
     ]
-    if incomplete:
+    if incomplete or coverage:
         lines.extend([
             "⚠️ <b>الفحص غير مكتمل:</b> "
             f"{scanned}/{len(reports)} ملف اكتمل؛ "
             f"{len(incomplete)} لم يكتمل.",
             "لا تعتبر النتائج تغطية كاملة للمشروع.",
-            "",
         ])
+        if coverage:
+            lines.append(f"استُبعد {omitted} ملف بسبب سقف الفحص.")
     total = sum(len(findings) for _, findings in critical_only)
     lines.append(f"📊 الإجمالي: <b>{total}</b>")
     lines.append("")
