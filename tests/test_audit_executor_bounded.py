@@ -264,6 +264,7 @@ class CriticalAuditCompletenessRegressionTests(unittest.TestCase):
     @staticmethod
     def _load_formatter():
         import html
+        import re
         from types import SimpleNamespace
 
         source = (ROOT / "handlers_analytics.py").read_text(encoding="utf-8")
@@ -397,6 +398,7 @@ class AuditSummaryAccuracyRegressionTests(unittest.TestCase):
             "Optional": Optional,
             "Path": Path,
             "_html_mod": html,
+            "_re_mod": re,
             "_SEVERITY_ORDER": {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4},
             "_SEVERITY_ICONS": {"CRITICAL": "🔴", "HIGH": "🟠", "MEDIUM": "🟡", "LOW": "🔵", "INFO": "⚪"},
             "_DECLARED_FIXES_V5713": {"TEST-FIX": [r"FIX_MARKER"]},
@@ -430,7 +432,8 @@ class AuditSummaryAccuracyRegressionTests(unittest.TestCase):
             findings=[finding], fixes_found=[], fixes_missing=[], fixes_checked=False,
         )
         result = namespace["_audit_summary_html"]([report])
-        self.assertIn("أخطاء صياغة Python المؤكدة: <b>1</b>", result)
+        self.assertIn("أخطاء صياغة مؤكدة: <b>1</b>", result)
+        self.assertIn("أخطاء صياغة Python المؤكدة:", result)
         self.assertIn("SYNTAX_ERROR", result)
         self.assertNotIn("لم يكتمل فحصها: <b>1</b>", result)
 
@@ -451,12 +454,12 @@ class AuditSummaryAccuracyRegressionTests(unittest.TestCase):
     def test_summary_does_not_count_marker_absence_in_unrelated_files(self):
         namespace, Report = self._load_helpers()
         unrelated = Report(
-            file="handlers_command.py", scan_status="scanned", total_lines=10,
+            file="handlers_command.py", scan_status="scanned", parse_error=None, total_lines=10,
             findings=[], fixes_found=[], fixes_missing=["not evaluated"],
             fixes_checked=False,
         )
         bot = Report(
-            file="bot.py", scan_status="scanned", total_lines=20,
+            file="bot.py", scan_status="scanned", parse_error=None, total_lines=20,
             findings=[], fixes_found=["FIX-1"], fixes_missing=["FIX-2"],
             fixes_checked=True,
         )
