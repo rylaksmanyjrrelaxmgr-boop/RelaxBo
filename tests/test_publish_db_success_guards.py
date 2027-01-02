@@ -101,6 +101,8 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             result = await db.reconcile_delivered_publish_claims(22)
 
         self.assertEqual(result, 1)
+        reconcile_sql = db._fetchall_with_conn.await_args.args[1]
+        self.assertIn("publish_telegram_delivery_complete = 1", reconcile_sql)
         db.mark_published_and_advance.assert_awaited_once_with(
             22, 901, claim_version=7, raise_on_error=True)
 
@@ -136,6 +138,28 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
             [10, 11],
         )
         before_send.assert_awaited_once()
+
+    async def test_delivery_complete_requires_matching_saved_receipt(self):
+        db = database.Database.__new__(database.Database)
+
+        @asynccontextmanager
+        async def transaction():
+            yield object()
+
+        db.transaction = transaction
+        db._fetchval_with_conn = AsyncMock(side_effect=[22, 1])
+        db._execute_with_conn = AsyncMock(return_value=1)
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            result = await db.mark_publish_telegram_delivery_complete(
+                901, 22, -10022, claim_version=7)
+
+        self.assertTrue(result)
+        receipt_sql = db._fetchval_with_conn.await_args_list[1].args[1]
+        self.assertIn("publish_telegram_message_ids <> '[]'", receipt_sql)
+        self.assertIn("publish_claim_version = ?", receipt_sql)
+        update_sql = db._execute_with_conn.await_args.args[1]
+        self.assertIn("publish_telegram_delivery_complete = 1", update_sql)
 
     async def test_completion_retry_is_idempotent_after_commit_response_loss(self):
         db = database.Database.__new__(database.Database)
