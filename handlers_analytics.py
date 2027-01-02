@@ -906,13 +906,10 @@ def _audit_summary_html(reports: List[_AuditReport],
                         root: Optional[Path] = None) -> str:
     """بناء ملخص HTML من عدة تقارير."""
     coverage = next(
-        (r for r in reports if getattr(r, "scan_status", "") == "coverage_limit"),
+        (r for r in reports if getattr(r, "coverage_omitted", 0)),
         None,
     )
-    audit_reports = [
-        r for r in reports
-        if getattr(r, "scan_status", "") != "coverage_limit"
-    ]
+    audit_reports = reports
     by_sev_total = {s: 0 for s in _SEVERITY_ORDER}
     total_findings = 0
     total_files = len(audit_reports)
@@ -3467,18 +3464,9 @@ async def cmd_audit(update: Update,
             return
 
         reports = await _audit_run_reports(files)
-        if getattr(files, "truncated_count", 0):
-            reports.append(_AuditReport(
-                file="[coverage-limit]",
-                scan_status="coverage_limit",
-                parse_error=(
-                    f"اكتُشف {files.total_found} ملفاً؛ "
-                    f"لم يدخل الفحص {files.truncated_count} ملف بسبب سقف "
-                    f"{files.limit}."
-                ),
-                coverage_total=files.total_found,
-                coverage_omitted=files.truncated_count,
-            ))
+        if getattr(files, "truncated_count", 0) and reports:
+            reports[0].coverage_total = files.total_found
+            reports[0].coverage_omitted = files.truncated_count
         summary = _audit_summary_html(reports, root)
 
         kb = InlineKeyboardMarkup([
@@ -3831,18 +3819,9 @@ async def cmd_audit_critical(update: Update,
         root = _find_project_root()
         files = await _audit_collect_files(root)
         reports = await _audit_run_reports(files)
-        if getattr(files, "truncated_count", 0):
-            reports.append(_AuditReport(
-                file="[coverage-limit]",
-                scan_status="coverage_limit",
-                parse_error=(
-                    f"اكتُشف {files.total_found} ملفاً؛ "
-                    f"لم يدخل الفحص {files.truncated_count} ملف بسبب سقف "
-                    f"{files.limit}."
-                ),
-                coverage_total=files.total_found,
-                coverage_omitted=files.truncated_count,
-            ))
+        if getattr(files, "truncated_count", 0) and reports:
+            reports[0].coverage_total = files.total_found
+            reports[0].coverage_omitted = files.truncated_count
 
         text = _format_critical_audit_result(reports)
 
