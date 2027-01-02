@@ -2255,6 +2255,67 @@ class ChannelsPostsMixin:
         )
         return True
 
+    async def mark_publish_telegram_delivery_complete(
+        self, post_id: int, channel_db_id: int, telegram_chat_id: int, *,
+        claim_version: int,
+    ) -> bool:
+        """Mark all chunks delivered only after the complete send routine returns."""
+        from database import DB_TYPE
+
+        async with self.transaction() as conn:
+            if DB_TYPE == "sqlite":
+                await self._execute_with_conn(
+                    conn, "UPDATE user_channels SET id = id WHERE id = ?",
+                    channel_db_id,
+                )
+                channel_exists = await self._fetchval_with_conn(
+                    conn, "SELECT 1 FROM user_channels WHERE id = ?",
+                    channel_db_id,
+                )
+            else:
+                channel_exists = await self._fetchval_with_conn(
+                    conn, "SELECT id FROM user_channels WHERE id = ? FOR UPDATE",
+                    channel_db_id,
+                )
+            if not channel_exists:
+                return False
+            valid_receipt = await self._fetchval_with_conn(
+                conn,
+                "SELECT 1 FROM posts p JOIN user_channels uc "
+                "ON uc.id = p.channel_db_id "
+                "WHERE p.id = ? AND p.channel_db_id = ? "
+                "AND p.published = 2 AND p.publish_claim_version = ? "
+                "AND p.publish_telegram_chat_id = uc.channel_id "
+                "AND p.publish_telegram_chat_id = ? "
+                "AND p.publish_telegram_message_ids IS NOT NULL "
+                "AND p.publish_telegram_message_ids <> '[]' "
+                "AND p.publish_telegram_delivery_complete = 1",
+                post_id, channel_db_id, claim_version, telegram_chat_id,
+            )
+            if not valid_receipt:
+                logger.error(
+                    "PUBLISH-DELIVERY-COMPLETE-REJECTED post=%s channel=%s "
+                    "version=%s",
+                    post_id, channel_db_id, claim_version,
+                )
+                return False
+            affected = await self._execute_with_conn(
+                conn,
+                "UPDATE posts SET publish_telegram_delivery_complete = 1 "
+                "WHERE id = ? AND channel_db_id = ? AND published = 2 "
+                "AND publish_claim_version = ? "
+                "AND publish_telegram_chat_id = ?",
+                post_id, channel_db_id, claim_version, telegram_chat_id,
+            )
+        if affected > 0:
+            logger.info(
+                "PUBLISH-TELEGRAM-DELIVERY-COMPLETE post=%s channel=%s "
+                "version=%s",
+                post_id, channel_db_id, claim_version,
+            )
+            return True
+        return False
+
     async def reconcile_delivered_publish_claims(
         self, channel_db_id: int,
     ) -> int:
