@@ -602,5 +602,44 @@ class PublishClaimLifecycleTests(unittest.IsolatedAsyncioTestCase):
             logger.info.call_args.args[0],
         )
 
+
+    async def test_subscription_database_error_retries_channel_instead_of_skipping(self):
+        db = type("DB", (), {})()
+        db.has_active_subscription = AsyncMock(
+            side_effect=RuntimeError("temporary database outage")
+        )
+        logger = type("Logger", (), {"warning": Mock()})()
+        background_tasks = type(
+            "BackgroundTasks",
+            (),
+            {"_unwrap_get_next_post": staticmethod(lambda result: (None, False))},
+        )
+
+        publish = _method(
+            "utils.py",
+            "BackgroundTasks",
+            "_publish_single_channel",
+            extra_globals={
+                "DB": db,
+                "BackgroundTasks": background_tasks,
+                "logger": logger,
+            },
+        )
+
+        result = await publish(
+            object(),
+            {"id": 22, "user_id": 7, "channel_id": -10022},
+            0,
+            has_sub=None,
+        )
+
+        self.assertEqual(result, "db_retry")
+        db.has_active_subscription.assert_awaited_once_with(7)
+        logger.warning.assert_called_once()
+        self.assertIn(
+            "AUTO-PUBLISH-SUBSCRIPTION-DB-RETRY",
+            logger.warning.call_args.args[0],
+        )
+
 if __name__ == "__main__":
     unittest.main()
