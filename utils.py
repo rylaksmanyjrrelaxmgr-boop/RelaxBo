@@ -154,6 +154,24 @@ def trigger_auto_publish() -> None:
         logger.debug("trigger_auto_publish failed: %s", e)
 
 
+def invalidate_publish_channels_cache(
+    reason: str = "schedule_changed",
+) -> None:
+    """Invalidate cached due channels and wake the automatic publisher."""
+    try:
+        _channels_publish_cache.clear()
+        logger.info(
+            "AUTO-PUBLISH-CHANNEL-CACHE-INVALIDATED reason=%s",
+            reason,
+        )
+    except Exception as e:
+        logger.warning(
+            "AUTO-PUBLISH-CHANNEL-CACHE-INVALIDATION-FAILED reason=%s error=%s",
+            reason, e,
+        )
+    trigger_auto_publish()
+
+
 def get_publish_trigger_status() -> Dict[str, Any]:
     """🆕 تشخيص — هل الإشارة مُفعَّلة الآن؟"""
     try:
@@ -4097,8 +4115,6 @@ class BackgroundTasks:
         """
         await asyncio.sleep(10)
         max_channels = getattr(CONFIG, 'MAX_CHANNELS_PER_CYCLE', 20)
-        min_interval_minutes = await get_min_publish_interval()
-        sleep_seconds = min_interval_minutes * 60
 
         def _get_semaphore_size(n: int) -> int:
             # v7.10.28 FIX-SLOW-POOL-STORM: دائماً 3 — pool safety أولاً
@@ -4149,7 +4165,6 @@ class BackgroundTasks:
                             has_sub = False
 
                         async def run_publish(ch=ch, bot=bot,
-                                              sleep_seconds=sleep_seconds,
                                               published_count=published_count,
                                               semaphore=semaphore,
                                               has_sub=has_sub):
@@ -4160,17 +4175,17 @@ class BackgroundTasks:
                                         has_sub=has_sub)
                                 if success is True:
                                     logger.info(
-                                        "✅ قناة %s نشرت وتم تأكيد حفظها. "
-                                        "انتظار %d دقيقة...",
-                                        ch['id'], sleep_seconds // 60)
-                                    await asyncio.sleep(sleep_seconds)
+                                        "✅ قناة %s نشرت وتم تأكيد حفظها؛ "
+                                        "موعد النشر التالي تحكمه الجدولة المحفوظة.",
+                                        ch['id'])
+                                    invalidate_publish_channels_cache(
+                                        "publish_completed")
                                 elif success == "db_pending":
                                     logger.critical(
                                         "⚠️ Telegram publish for channel %s "
                                         "was accepted but DB confirmation is "
-                                        "pending; cooling down to avoid resend.",
+                                        "pending; claim retained and no resend.",
                                         ch['id'])
-                                    await asyncio.sleep(sleep_seconds)
                             except asyncio.CancelledError:
                                 logger.debug(
                                     "⏹️ auto_publish task ch=%s cancelled",
