@@ -8048,7 +8048,7 @@ class Database(
                             conn,
                             "SELECT channel_db_id, schedule_type, "
                             f"interval_minutes, interval_hours, "
-                            f"interval_days "
+                            f"interval_days, publish_time "
                             "FROM schedule "
                             "WHERE channel_db_id IN "
                             f"({ch_placeholders})",
@@ -8076,8 +8076,15 @@ class Database(
                     else:
                         row = dict(row)
                         row["gi"] = gi_str
-                    interval_sec = self._compute_publish_interval(row)
-                    next_date = now + timedelta(seconds=interval_sec)
+                    if row.get("schedule_type") == "specific_dates":
+                        next_date = _compute_next_daily_publish_utc(
+                            row.get("publish_time"),
+                            now_utc=now,
+                            last_publish_utc=now,
+                        )
+                    else:
+                        interval_sec = self._compute_publish_interval(row)
+                        next_date = now + timedelta(seconds=interval_sec)
                     schedule_params.append((ch_id, next_date))
                 if schedule_params:
                     await self._executemany_with_conn(
