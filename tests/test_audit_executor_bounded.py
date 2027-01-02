@@ -485,5 +485,23 @@ class AuditSummaryAccuracyRegressionTests(unittest.TestCase):
         self.assertIn("علامات الإصلاح داخل bot.py فقط: ✅1 | ❌1", result)
         self.assertNotIn("❌2", result)
 
+
+    def test_syntax_error_alone_does_not_mark_scan_incomplete(self):
+        namespace, Report = self._load_helpers()
+        finding = Report(
+            severity="CRITICAL", line=3, rule_id="SYNTAX_ERROR",
+            message="invalid syntax",
+        )
+        report = Report(
+            file="broken.py", scan_status="syntax_error",
+            parse_error="SyntaxError at line 3", total_lines=5,
+            findings=[finding], fixes_found=[], fixes_missing=[],
+            fixes_checked=False,
+        )
+        result = namespace["_audit_summary_html"]([report])
+        self.assertIn("أخطاء صياغة مؤكدة: <b>1</b>", result)
+        self.assertNotIn("الفحص غير مكتمل؛ لا يمكن اعتبار التقرير إثباتاً", result)
+        self.assertNotIn("⏳ لم يكتمل فحصها: <b>1</b>", result)
+
 if __name__ == "__main__":
     unittest.main()
