@@ -636,6 +636,7 @@ class AuditFileCapCoverageTests(unittest.TestCase):
             "List": List,
             "Path": Path,
             "_html_mod": __import__("html"),
+            "_AuditReport": _Report,
             "_SEVERITY_ICONS": {"CRITICAL": "🔴", "HIGH": "🟠"},
         }
         exec(compile(ast.Module(body=[critical_fn], type_ignores=[]),
