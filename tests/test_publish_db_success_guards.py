@@ -1550,5 +1550,37 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         db.mark_published_and_advance.assert_not_awaited()
         bot.send_message.assert_awaited_once()
 
+
+    async def test_auto_reconciles_delivered_claim_before_expired_subscription_gate(self):
+        code = _extract_method(
+            "utils.py", "BackgroundTasks", "_publish_single_channel"
+        )
+        db = SimpleNamespace(
+            reconcile_delivered_publish_claims=AsyncMock(return_value=1),
+            has_active_subscription=AsyncMock(return_value=False),
+            release_expired_pre_delivery_claims=AsyncMock(return_value=0),
+        )
+        namespace = {
+            "DB": db,
+            "BackgroundTasks": SimpleNamespace(),
+            "asyncio": asyncio,
+            "logger": logging.getLogger(__name__),
+            "suppress": __import__("contextlib").suppress,
+            "safe_send": AsyncMock(),
+        }
+        exec(code, namespace)
+
+        result = await namespace["_publish_single_channel"](
+            object(),
+            {"id": 22, "channel_id": -10022, "user_id": 7},
+            published_count=0,
+            has_sub=False,
+        )
+
+        self.assertIs(result, False)
+        db.reconcile_delivered_publish_claims.assert_awaited_once_with(22)
+        db.has_active_subscription.assert_not_awaited()
+        db.release_expired_pre_delivery_claims.assert_not_awaited()
+
 if __name__ == "__main__":
     unittest.main()
