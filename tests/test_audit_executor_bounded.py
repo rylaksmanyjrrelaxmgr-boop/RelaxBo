@@ -14,9 +14,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class _Report:
-    def __init__(self, file="", parse_error=None):
+    def __init__(self, file="", parse_error=None, scan_status="scanned", **kwargs):
         self.file = file
         self.parse_error = parse_error
+        self.scan_status = scan_status
+        for key, value in kwargs.items():
+            setattr(self, key, value)
 
 
 def _load_runner(executor, audit_file):
@@ -92,6 +95,7 @@ class AuditExecutorBoundedTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(started), 2)
         self.assertEqual(len(reports), len(files))
         self.assertTrue(all(report.parse_error for report in reports))
+        self.assertTrue(all(report.scan_status == "timeout" for report in reports))
         self.assertTrue(namespace["_AUDIT_RUN_LOCK"].locked())
 
         with self.assertRaises(namespace["_AuditBusyError"]):
@@ -242,6 +246,10 @@ class AuditExecutorBoundedTests(unittest.IsolatedAsyncioTestCase):
             "انتهاء المهلة الإجمالية" in (report.parse_error or "")
             for report in reports
         ))
+        self.assertTrue(all(
+            report.scan_status == "timeout"
+            for report in reports if report.parse_error
+        ))
         self.assertTrue(namespace["_AUDIT_RUN_LOCK"].locked())
 
         release.set()
@@ -367,6 +375,94 @@ class CriticalAuditCompletenessRegressionTests(unittest.TestCase):
         self.assertIn("SYNTAX_ERROR", result)
         self.assertIn("invalid syntax", result)
 
+
+
+
+class AuditSummaryAccuracyRegressionTests(unittest.TestCase):
+    @staticmethod
+    def _load_helpers():
+        import html
+        from types import SimpleNamespace
+
+        source = (ROOT / "handlers_analytics.py").read_text(encoding="utf-8")
+        module = ast.parse(source)
+        selected = [
+            node for node in module.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name in {"_audit_summary_html", "_audit_check_declared_fixes"}
+        ]
+        namespace = {
+            "List": List,
+            "Tuple": tuple,
+            "Optional": Optional,
+            "Path": Path,
+            "_html_mod": html,
+            "_SEVERITY_ORDER": {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4},
+            "_SEVERITY_ICONS": {"CRITICAL": "🔴", "HIGH": "🟠", "MEDIUM": "🟡", "LOW": "🔵", "INFO": "⚪"},
+            "_DECLARED_FIXES_V5713": {"TEST-FIX": [r"FIX_MARKER"]},
+            "_AuditReport": SimpleNamespace,
+            "TimeUtils": SimpleNamespace(mecca_iso=lambda: "2027-01-02T00:00:00"),
+        }
+        isolated = ast.Module(body=selected, type_ignores=[])
+        ast.fix_missing_locations(isolated)
+        exec(compile(isolated, "handlers_analytics.py", "exec"), namespace)
+        return namespace, SimpleNamespace
+
+    def test_timeout_is_not_misreported_as_syntax_error(self):
+        namespace, Report = self._load_helpers()
+        report = Report(
+            file="handlers_command.py", scan_status="timeout",
+            parse_error="overall timeout", total_lines=0, findings=[],
+            fixes_found=[], fixes_missing=[], fixes_checked=False,
+        )
+        result = namespace["_audit_summary_html"]([report])
+        self.assertIn("لم يكتمل فحصها", result)
+        self.assertIn("فحص غير مكتمل", result)
+        self.assertNotIn("أخطاء صياغة Python المؤكدة", result)
+        self.assertIn("الفحص غير مكتمل", result)
+
+    def test_actual_syntax_error_is_separated_from_timeout(self):
+        namespace, Report = self._load_helpers()
+        finding = Report(severity="CRITICAL", line=7, rule_id="SYNTAX_ERROR", message="invalid syntax")
+        report = Report(
+            file="broken.py", scan_status="syntax_error",
+            parse_error="SyntaxError at line 7", total_lines=9,
+            findings=[finding], fixes_found=[], fixes_missing=[], fixes_checked=False,
+        )
+        result = namespace["_audit_summary_html"]([report])
+        self.assertIn("أخطاء صياغة Python المؤكدة: <b>1</b>", result)
+        self.assertIn("SYNTAX_ERROR", result)
+        self.assertNotIn("لم يكتمل فحصها: <b>1</b>", result)
+
+    def test_declared_fixes_are_only_checked_in_bot_py(self):
+        namespace, Report = self._load_helpers()
+        other = Report(fixes_found=[], fixes_missing=[], fixes_checked=False)
+        namespace["_audit_check_declared_fixes"](Path("handlers_command.py"), "no marker", other)
+        self.assertEqual(other.fixes_found, [])
+        self.assertEqual(other.fixes_missing, [])
+        self.assertFalse(other.fixes_checked)
+
+        bot = Report(fixes_found=[], fixes_missing=[], fixes_checked=False)
+        namespace["_audit_check_declared_fixes"](Path("bot.py"), "FIX_MARKER", bot)
+        self.assertEqual(bot.fixes_found, ["TEST-FIX"])
+        self.assertEqual(bot.fixes_missing, [])
+        self.assertTrue(bot.fixes_checked)
+
+    def test_summary_does_not_count_marker_absence_in_unrelated_files(self):
+        namespace, Report = self._load_helpers()
+        unrelated = Report(
+            file="handlers_command.py", scan_status="scanned", total_lines=10,
+            findings=[], fixes_found=[], fixes_missing=["not evaluated"],
+            fixes_checked=False,
+        )
+        bot = Report(
+            file="bot.py", scan_status="scanned", total_lines=20,
+            findings=[], fixes_found=["FIX-1"], fixes_missing=["FIX-2"],
+            fixes_checked=True,
+        )
+        result = namespace["_audit_summary_html"]([unrelated, bot])
+        self.assertIn("علامات الإصلاح داخل bot.py فقط: ✅1 | ❌1", result)
+        self.assertNotIn("❌2", result)
 
 if __name__ == "__main__":
     unittest.main()
