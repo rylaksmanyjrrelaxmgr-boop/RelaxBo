@@ -161,6 +161,52 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         update_sql = db._execute_with_conn.await_args.args[1]
         self.assertIn("publish_telegram_delivery_complete = 1", update_sql)
 
+    async def test_delivery_complete_retry_accepts_already_saved_flag(self):
+        for db_type in ("mysql", "postgres"):
+            with self.subTest(db_type=db_type):
+                db = database.Database.__new__(database.Database)
+
+                @asynccontextmanager
+                async def transaction():
+                    yield object()
+
+                db.transaction = transaction
+                # Channel exists, receipt is valid, and the final lookup
+                # confirms the exact claim was already marked complete.
+                db._fetchval_with_conn = AsyncMock(side_effect=[22, 1, 1])
+                db._execute_with_conn = AsyncMock(return_value=0)
+
+                with patch.object(database, "DB_TYPE", db_type):
+                    result = await db.mark_publish_telegram_delivery_complete(
+                        901, 22, -10022, claim_version=7)
+
+                self.assertIs(result, True)
+                self.assertEqual(db._fetchval_with_conn.await_count, 3)
+                verify_sql = db._fetchval_with_conn.await_args_list[2].args[1]
+                self.assertIn("publish_telegram_delivery_complete = 1", verify_sql)
+                self.assertEqual(
+                    db._fetchval_with_conn.await_args_list[2].args[2:],
+                    (901, 22, 7, -10022),
+                )
+
+    async def test_delivery_complete_rejects_zero_rows_when_claim_is_not_complete(self):
+        db = database.Database.__new__(database.Database)
+
+        @asynccontextmanager
+        async def transaction():
+            yield object()
+
+        db.transaction = transaction
+        db._fetchval_with_conn = AsyncMock(side_effect=[22, 1, None])
+        db._execute_with_conn = AsyncMock(return_value=0)
+
+        with patch.object(database, "DB_TYPE", "mysql"):
+            result = await db.mark_publish_telegram_delivery_complete(
+                901, 22, -10022, claim_version=7)
+
+        self.assertIs(result, False)
+        self.assertEqual(db._fetchval_with_conn.await_count, 3)
+
     async def test_completion_retry_is_idempotent_after_commit_response_loss(self):
         db = database.Database.__new__(database.Database)
 
