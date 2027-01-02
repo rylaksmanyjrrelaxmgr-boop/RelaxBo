@@ -356,7 +356,7 @@ class CriticalAuditCompletenessRegressionTests(unittest.TestCase):
         self.assertIn("_format_critical_audit_result", calls)
 
 
-    def test_syntax_error_finding_is_not_hidden_by_incomplete_status(self):
+    def test_syntax_error_is_analyzed_not_counted_as_incomplete(self):
         formatter, SimpleNamespace = self._load_formatter()
         syntax_finding = SimpleNamespace(
             severity="CRITICAL", line=27, rule_id="SYNTAX_ERROR",
@@ -372,9 +372,11 @@ class CriticalAuditCompletenessRegressionTests(unittest.TestCase):
 
         result = formatter(reports)
 
-        self.assertIn("الفحص غير مكتمل", result)
+        self.assertIn("مشاكل CRITICAL/HIGH فقط", result)
         self.assertIn("SYNTAX_ERROR", result)
         self.assertIn("invalid syntax", result)
+        self.assertNotIn("الفحص غير مكتمل", result)
+        self.assertIn("فُحص 1 ملف", result)
 
 
 
