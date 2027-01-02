@@ -5057,6 +5057,12 @@ class MessageHandlers:
             except Exception as e:
                 logger.debug("postbot forward check: %s", e)
 
+        if _postbot_hard_block:
+            await MessageHandlers._delete_and_warn(
+                update, context, chat_id, user_id,
+                "postbot_pattern", settings, is_anonymous=is_anonymous)
+            return
+
         _forward_or_button_violation = _resolve_forwarded_or_button_violation(
             delete_forwarded=_df_bool,
             is_forwarded=ctx.is_forwarded,
@@ -5086,12 +5092,6 @@ class MessageHandlers:
             await MessageHandlers._delete_and_warn(
                 update, context, chat_id, user_id,
                 "button_link", settings, is_anonymous=is_anonymous)
-            return
-
-        if _postbot_hard_block:
-            await MessageHandlers._delete_and_warn(
-                update, context, chat_id, user_id,
-                "postbot_pattern", settings, is_anonymous=is_anonymous)
             return
 
         if _is_spam:
