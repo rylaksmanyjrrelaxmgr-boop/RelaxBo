@@ -4,19 +4,24 @@ import ast
 import asyncio
 import logging
 import threading
+import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import List, Optional
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class _Report:
-    def __init__(self, file="", parse_error=None):
+    def __init__(self, file="", parse_error=None, scan_status="scanned", **kwargs):
         self.file = file
         self.parse_error = parse_error
+        self.scan_status = scan_status
+        for key, value in kwargs.items():
+            setattr(self, key, value)
 
 
 def _load_runner(executor, audit_file):
@@ -92,6 +97,7 @@ class AuditExecutorBoundedTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(started), 2)
         self.assertEqual(len(reports), len(files))
         self.assertTrue(all(report.parse_error for report in reports))
+        self.assertTrue(all(report.scan_status == "timeout" for report in reports))
         self.assertTrue(namespace["_AUDIT_RUN_LOCK"].locked())
 
         with self.assertRaises(namespace["_AuditBusyError"]):
@@ -242,6 +248,10 @@ class AuditExecutorBoundedTests(unittest.IsolatedAsyncioTestCase):
             "انتهاء المهلة الإجمالية" in (report.parse_error or "")
             for report in reports
         ))
+        self.assertTrue(all(
+            report.scan_status == "timeout"
+            for report in reports if report.parse_error
+        ))
         self.assertTrue(namespace["_AUDIT_RUN_LOCK"].locked())
 
         release.set()
@@ -256,6 +266,7 @@ class CriticalAuditCompletenessRegressionTests(unittest.TestCase):
     @staticmethod
     def _load_formatter():
         import html
+        import re
         from types import SimpleNamespace
 
         source = (ROOT / "handlers_analytics.py").read_text(encoding="utf-8")
@@ -347,7 +358,7 @@ class CriticalAuditCompletenessRegressionTests(unittest.TestCase):
         self.assertIn("_format_critical_audit_result", calls)
 
 
-    def test_syntax_error_finding_is_not_hidden_by_incomplete_status(self):
+    def test_syntax_error_is_analyzed_not_counted_as_incomplete(self):
         formatter, SimpleNamespace = self._load_formatter()
         syntax_finding = SimpleNamespace(
             severity="CRITICAL", line=27, rule_id="SYNTAX_ERROR",
@@ -363,9 +374,318 @@ class CriticalAuditCompletenessRegressionTests(unittest.TestCase):
 
         result = formatter(reports)
 
-        self.assertIn("الفحص غير مكتمل", result)
+        self.assertIn("مشاكل CRITICAL/HIGH فقط", result)
         self.assertIn("SYNTAX_ERROR", result)
         self.assertIn("invalid syntax", result)
+        self.assertNotIn("الفحص غير مكتمل", result)
+        self.assertIn("فُحص 1 من 1 ملف مكتشف", result)
+
+
+
+
+class AuditSummaryAccuracyRegressionTests(unittest.TestCase):
+    @staticmethod
+    def _load_helpers():
+        import html
+        import re
+        from types import SimpleNamespace
+
+        source = (ROOT / "handlers_analytics.py").read_text(encoding="utf-8")
+        module = ast.parse(source)
+        selected = [
+            node for node in module.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name in {"_audit_summary_html", "_audit_to_markdown", "_audit_check_declared_fixes"}
+        ]
+        namespace = {
+            "List": List,
+            "Tuple": tuple,
+            "datetime": __import__("datetime").datetime,
+            "Optional": Optional,
+            "Path": Path,
+            "_html_mod": html,
+            "_re_mod": re,
+            "_SEVERITY_ORDER": {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4},
+            "_SEVERITY_ICONS": {"CRITICAL": "🔴", "HIGH": "🟠", "MEDIUM": "🟡", "LOW": "🔵", "INFO": "⚪"},
+            "_DECLARED_FIXES_V5713": {"TEST-FIX": [r"FIX_MARKER"]},
+            "_AuditReport": SimpleNamespace,
+            "TimeUtils": SimpleNamespace(mecca_iso=lambda: "2027-01-02T00:00:00"),
+        }
+        isolated = ast.Module(body=selected, type_ignores=[])
+        ast.fix_missing_locations(isolated)
+        exec(compile(isolated, "handlers_analytics.py", "exec"), namespace)
+        return namespace, SimpleNamespace
+
+    def test_timeout_is_not_misreported_as_syntax_error(self):
+        namespace, Report = self._load_helpers()
+        report = Report(
+            file="handlers_command.py", scan_status="timeout",
+            parse_error="overall timeout", total_lines=0, findings=[],
+            fixes_found=[], fixes_missing=[], fixes_checked=False,
+        )
+        result = namespace["_audit_summary_html"]([report])
+        self.assertIn("لم يكتمل فحصها", result)
+        self.assertIn("فحص غير مكتمل", result)
+        self.assertNotIn("أخطاء صياغة Python المؤكدة", result)
+        self.assertIn("الفحص غير مكتمل", result)
+
+    def test_actual_syntax_error_is_separated_from_timeout(self):
+        namespace, Report = self._load_helpers()
+        finding = Report(severity="CRITICAL", line=7, rule_id="SYNTAX_ERROR", message="invalid syntax")
+        report = Report(
+            file="broken.py", scan_status="syntax_error",
+            parse_error="SyntaxError at line 7", total_lines=9,
+            findings=[finding], fixes_found=[], fixes_missing=[], fixes_checked=False,
+        )
+        result = namespace["_audit_summary_html"]([report])
+        self.assertIn("أخطاء صياغة مؤكدة: <b>1</b>", result)
+        self.assertIn("أخطاء صياغة Python المؤكدة:", result)
+        self.assertIn("SyntaxError at line 7", result)
+        self.assertNotIn("لم يكتمل فحصها: <b>1</b>", result)
+
+    def test_syntax_error_is_included_in_critical_highlights(self):
+        namespace, Report = self._load_helpers()
+        finding = Report(
+            severity="CRITICAL", line=7, rule_id="SYNTAX_ERROR",
+            message="invalid syntax",
+        )
+        report = Report(
+            file="broken.py", scan_status="syntax_error",
+            parse_error="SyntaxError at line 7", total_lines=9,
+            findings=[finding], fixes_found=[], fixes_missing=[],
+            fixes_checked=False,
+        )
+        result = namespace["_audit_summary_html"]([report])
+        self.assertIn("broken.py", result)
+        self.assertIn("(1 CRITICAL)", result)
+        self.assertNotIn("لا توجد مشاكل CRITICAL في الملفات المفحوصة", result)
+
+    def test_declared_fixes_are_only_checked_in_bot_py(self):
+        namespace, Report = self._load_helpers()
+        other = Report(fixes_found=[], fixes_missing=[], fixes_checked=False)
+        namespace["_audit_check_declared_fixes"](Path("handlers_command.py"), "no marker", other)
+        self.assertEqual(other.fixes_found, [])
+        self.assertEqual(other.fixes_missing, [])
+        self.assertFalse(other.fixes_checked)
+
+        bot = Report(fixes_found=[], fixes_missing=[], fixes_checked=False)
+        namespace["_audit_check_declared_fixes"](Path("bot.py"), "FIX_MARKER", bot)
+        self.assertEqual(bot.fixes_found, ["TEST-FIX"])
+        self.assertEqual(bot.fixes_missing, [])
+        self.assertTrue(bot.fixes_checked)
+
+    def test_summary_does_not_count_marker_absence_in_unrelated_files(self):
+        namespace, Report = self._load_helpers()
+        unrelated = Report(
+            file="handlers_command.py", scan_status="scanned", parse_error=None, total_lines=10,
+            findings=[], fixes_found=[], fixes_missing=["not evaluated"],
+            fixes_checked=False,
+        )
+        bot = Report(
+            file="bot.py", scan_status="scanned", parse_error=None, total_lines=20,
+            findings=[], fixes_found=["FIX-1"], fixes_missing=["FIX-2"],
+            fixes_checked=True,
+        )
+        result = namespace["_audit_summary_html"]([unrelated, bot])
+        self.assertIn("علامات الإصلاح داخل bot.py فقط: ✅1 | ❌1", result)
+        self.assertNotIn("❌2", result)
+
+
+    def test_syntax_error_alone_does_not_mark_scan_incomplete(self):
+        namespace, Report = self._load_helpers()
+        finding = Report(
+            severity="CRITICAL", line=3, rule_id="SYNTAX_ERROR",
+            message="invalid syntax",
+        )
+        report = Report(
+            file="broken.py", scan_status="syntax_error",
+            parse_error="SyntaxError at line 3", total_lines=5,
+            findings=[finding], fixes_found=[], fixes_missing=[],
+            fixes_checked=False,
+        )
+        result = namespace["_audit_summary_html"]([report])
+        self.assertIn("أخطاء صياغة مؤكدة: <b>1</b>", result)
+        self.assertNotIn("الفحص غير مكتمل؛ لا يمكن اعتبار التقرير إثباتاً", result)
+        self.assertNotIn("⏳ لم يكتمل فحصها: <b>1</b>", result)
+
+    def test_discovery_failure_is_visible_in_html_and_markdown(self):
+        namespace, Report = self._load_helpers()
+        report = Report(
+            file="first.py", scan_status="scanned", parse_error=None,
+            total_lines=10, code_lines=8, comment_lines=1, blank_lines=1,
+            file_size_bytes=100, declared_version=None, findings=[],
+            fixes_found=[], fixes_missing=[], fixes_checked=False,
+            coverage_total=1, coverage_omitted=0,
+            coverage_discovery_error="PermissionError: directory denied",
+        )
+        html_result = namespace["_audit_summary_html"]([report])
+        markdown_result = namespace["_audit_to_markdown"]([report])
+        for result in (html_result, markdown_result):
+            self.assertIn("تعذّر إكمال", result)
+            self.assertIn("PermissionError", result)
+            self.assertIn("الفحص غير مكتمل", result)
+
+
+class AuditFileCapCoverageTests(unittest.TestCase):
+    @staticmethod
+    def _load_collectors():
+        source = (ROOT / "handlers_analytics.py").read_text(encoding="utf-8")
+        module = ast.parse(source)
+        selected = [
+            node for node in module.body
+            if isinstance(node, ast.ClassDef) and node.name == "_AuditFileList"
+            or isinstance(node, ast.FunctionDef)
+            and node.name in {"_audit_collect_files_sync", "_cmd_files_scan_sync"}
+        ]
+        namespace = {
+            "Path": Path,
+            "List": List,
+            "Tuple": tuple,
+            "Optional": Optional,
+            "Dict": dict,
+            "Any": object,
+            "_EXCLUDED_DIRS": frozenset({
+                ".git", "__pycache__", "venv", ".venv", "env", ".env",
+                "node_modules", "tests", "test", ".pytest_cache",
+                ".mypy_cache", ".tox", "build", "dist", ".eggs",
+                "site-packages", ".idea", ".vscode", ".vscode-test",
+                "migrations",
+            }),
+            "_SKIP_FILENAMES": frozenset({"setup.py", "conftest.py", "__init__.py"}),
+            "_MAX_AUDIT_FILES": 2,
+            "_MAX_FILES_SCAN": 2,
+            "_audit_extract_version": lambda content: None,
+            "logger": logging.getLogger(__name__),
+            "__file__": str(ROOT / "handlers_analytics.py"),
+        }
+        isolated = ast.Module(body=selected, type_ignores=[])
+        ast.fix_missing_locations(isolated)
+        exec(compile(isolated, "handlers_analytics.py", "exec"), namespace)
+        return namespace
+
+    def test_audit_collector_reports_exact_coverage_at_limit_boundaries(self):
+        namespace = self._load_collectors()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            for count, expected_omitted in ((1, 0), (2, 0), (3, 1)):
+                case = root / str(count)
+                case.mkdir()
+                for index in range(count):
+                    (case / f"module_{index}.py").write_text("# test", encoding="utf-8")
+                files = namespace["_audit_collect_files_sync"](case)
+                self.assertEqual(len(files), min(count, 2))
+                self.assertEqual(files.total_found, count)
+                self.assertEqual(files.truncated_count, expected_omitted)
+                self.assertEqual(files.truncated, expected_omitted > 0)
+
+    def test_files_command_scanner_reports_exact_coverage_at_limit_boundaries(self):
+        namespace = self._load_collectors()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            for count, expected_omitted in ((1, 0), (2, 0), (3, 1)):
+                case = root / str(count)
+                case.mkdir()
+                for index in range(count):
+                    (case / f"module_{index}.py").write_text("# test", encoding="utf-8")
+                loaded, no_version, failed, scanned, discovered, discovery_error = (
+                    namespace["_cmd_files_scan_sync"](case)
+                )
+                self.assertIsNone(discovery_error)
+                self.assertEqual(scanned, min(count, 2))
+                self.assertEqual(discovered, count)
+                self.assertEqual(scanned + expected_omitted, discovered)
+                self.assertEqual(len(loaded) + len(no_version) + len(failed), scanned)
+
+    def test_both_collectors_keep_only_alphabetically_first_files(self):
+        namespace = self._load_collectors()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            candidates = []
+            for name in ("zeta.py", "mu.py", "alpha.py", "beta.py", "gamma.py"):
+                candidate = root / name
+                candidate.write_text("# test", encoding="utf-8")
+                candidates.append(candidate)
+
+            # Simulate an unfavourable filesystem traversal order.
+            def reversed_rglob(_path, _pattern):
+                return iter(reversed(candidates))
+
+            with patch.object(Path, "rglob", reversed_rglob):
+                audit_files = namespace["_audit_collect_files_sync"](root)
+                self.assertEqual(
+                    [path.name for path in audit_files],
+                    ["alpha.py", "beta.py"],
+                )
+                self.assertEqual(audit_files.total_found, len(candidates))
+                self.assertLessEqual(len(audit_files), namespace["_MAX_AUDIT_FILES"])
+
+                loaded, no_version, failed, scanned, discovered, discovery_error = (
+                    namespace["_cmd_files_scan_sync"](root)
+                )
+                self.assertEqual(
+                    [item["name"] for item in no_version],
+                    ["alpha.py", "beta.py"],
+                )
+                self.assertEqual(scanned, namespace["_MAX_FILES_SCAN"])
+                self.assertEqual(discovered, len(candidates))
+                self.assertIsNone(discovery_error)
+                self.assertLessEqual(scanned, namespace["_MAX_FILES_SCAN"])
+
+    def test_both_collectors_report_partial_discovery_on_iteration_error(self):
+        namespace = self._load_collectors()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            first = root / "first.py"
+            first.write_text("# partial", encoding="utf-8")
+
+            def failing_rglob(_path, _pattern):
+                yield first
+                raise PermissionError("directory denied")
+
+            with patch.object(Path, "rglob", failing_rglob):
+                audit_files = namespace["_audit_collect_files_sync"](root)
+                self.assertEqual(len(audit_files), 1)
+                self.assertEqual(audit_files.total_found, 1)
+                self.assertFalse(audit_files.discovery_complete)
+                self.assertIn("PermissionError", audit_files.discovery_error)
+                self.assertEqual(audit_files.truncated_count, 0)
+
+                loaded, no_version, failed, scanned, discovered, discovery_error = (
+                    namespace["_cmd_files_scan_sync"](root)
+                )
+                self.assertEqual(scanned, 1)
+                self.assertEqual(discovered, 1)
+                self.assertIn("PermissionError", discovery_error)
+                self.assertEqual(len(loaded) + len(no_version) + len(failed), 1)
+
+    def test_discovery_error_prevents_clean_critical_audit_result(self):
+        namespace = self._load_collectors()
+        source = (ROOT / "handlers_analytics.py").read_text(encoding="utf-8")
+        module = ast.parse(source)
+        critical_fn = next(
+            node for node in module.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_format_critical_audit_result"
+        )
+        critical_ns = {
+            "List": List,
+            "Path": Path,
+            "_html_mod": __import__("html"),
+            "_AuditReport": _Report,
+            "_SEVERITY_ICONS": {"CRITICAL": "🔴", "HIGH": "🟠"},
+        }
+        exec(compile(ast.Module(body=[critical_fn], type_ignores=[]),
+                     "handlers_analytics.py", "exec"), critical_ns)
+        report = _Report(
+            file="first.py", scan_status="scanned", parse_error=None,
+            findings=[], coverage_total=1, coverage_omitted=0,
+            coverage_discovery_error="PermissionError: directory denied",
+        )
+        result = critical_ns["_format_critical_audit_result"]([report])
+        self.assertIn("الفحص غير مكتمل", result)
+        self.assertIn("تعذّر إكمال اكتشاف الملفات", result)
+        self.assertNotIn("لا توجد مشاكل CRITICAL/HIGH", result)
+
 
 
 if __name__ == "__main__":
