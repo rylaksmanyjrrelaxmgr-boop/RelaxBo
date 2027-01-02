@@ -4226,6 +4226,55 @@ async def _bwm_check_nonblocking(
 # ═════════════════════════════════════════════════════════════════════
 # v7.18.53 FIX-LITE-FALLBACK: سياق مصغّر
 # ═════════════════════════════════════════════════════════════════════
+def _resolve_forwarded_or_button_violation(
+    *, delete_forwarded, is_forwarded, is_auto_forwarded,
+    is_protected_forward, is_protected_any_forward,
+    button_links_enabled, has_button_link,
+):
+    """Choose the most specific configured violation before generic button links.
+
+    A forwarded channel post can contain inline keyboard URLs. When both
+    protections are enabled, classify it as forwarded so the forwarded
+    violation's configured penalty is used consistently.
+    """
+    if delete_forwarded and (
+        is_forwarded or is_auto_forwarded
+        or is_protected_forward or is_protected_any_forward
+    ):
+        return "forwarded"
+    if button_links_enabled and has_button_link:
+        return "button_link"
+    return None
+
+
+def _resolve_primary_moderation_violation(
+    *,
+    delete_forwarded,
+    is_forwarded,
+    is_auto_forwarded,
+    is_protected_forward,
+    is_protected_any_forward,
+    button_links_enabled,
+    has_button_link,
+    postbot_hard_block,
+):
+    """Preserve forwarded > button-link > hard-block moderation priority."""
+    forwarded_or_button = _resolve_forwarded_or_button_violation(
+        delete_forwarded=delete_forwarded,
+        is_forwarded=is_forwarded,
+        is_auto_forwarded=is_auto_forwarded,
+        is_protected_forward=is_protected_forward,
+        is_protected_any_forward=is_protected_any_forward,
+        button_links_enabled=button_links_enabled,
+        has_button_link=has_button_link,
+    )
+    if forwarded_or_button is not None:
+        return forwarded_or_button
+    if postbot_hard_block:
+        return "postbot_pattern"
+    return None
+
+
 def _build_lite_context(message) -> Any:
     try:
         text = (
@@ -5036,7 +5085,28 @@ class MessageHandlers:
             except Exception as e:
                 logger.debug("postbot forward check: %s", e)
 
-        if _button_links_enabled and ctx.has_button_link:
+        _primary_moderation_violation = _resolve_primary_moderation_violation(
+            delete_forwarded=_df_bool,
+            is_forwarded=ctx.is_forwarded,
+            is_auto_forwarded=ctx.is_auto_fwd,
+            is_protected_forward=is_protected_forward,
+            is_protected_any_forward=is_protected_any_fwd,
+            button_links_enabled=_button_links_enabled,
+            has_button_link=ctx.has_button_link,
+            postbot_hard_block=_postbot_hard_block,
+        )
+        if _primary_moderation_violation == "forwarded":
+            logger.warning(
+                "↩️ FORWARDED-MESSAGE-DELETE | chat=%s user=%s msg=%s "
+                "buttons=%d auto=%s protected=%s",
+                chat_id, user_id, message.message_id,
+                ctx.button_count, ctx.is_auto_fwd, ctx.is_protected)
+            await MessageHandlers._delete_and_warn(
+                update, context, chat_id, user_id,
+                "forwarded", settings, is_anonymous=is_anonymous)
+            return
+
+        if _primary_moderation_violation == "button_link":
             logger.warning(
                 "🔘 BUTTON-LINK-DELETE | chat=%s user=%s msg=%s | "
                 "buttons=%d | urls=%s",
@@ -5047,21 +5117,11 @@ class MessageHandlers:
                 "button_link", settings, is_anonymous=is_anonymous)
             return
 
-        if _postbot_hard_block:
+        if _primary_moderation_violation == "postbot_pattern":
             await MessageHandlers._delete_and_warn(
                 update, context, chat_id, user_id,
                 "postbot_pattern", settings, is_anonymous=is_anonymous)
             return
-
-        if _df_bool:
-            effective_forwarded = (
-                ctx.is_forwarded or ctx.is_auto_fwd
-                or is_protected_forward or is_protected_any_fwd)
-            if effective_forwarded:
-                await MessageHandlers._delete_and_warn(
-                    update, context, chat_id, user_id,
-                    "forwarded", settings, is_anonymous=is_anonymous)
-                return
 
         if _is_spam:
             await MessageHandlers._delete_and_warn(
