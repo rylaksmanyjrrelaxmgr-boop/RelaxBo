@@ -376,7 +376,7 @@ class CriticalAuditCompletenessRegressionTests(unittest.TestCase):
         self.assertIn("SYNTAX_ERROR", result)
         self.assertIn("invalid syntax", result)
         self.assertNotIn("الفحص غير مكتمل", result)
-        self.assertIn("فُحص 1 ملف", result)
+        self.assertIn("فُحص 1 من 1 ملف مكتشف", result)
 
 
 
@@ -504,6 +504,77 @@ class AuditSummaryAccuracyRegressionTests(unittest.TestCase):
         self.assertIn("أخطاء صياغة مؤكدة: <b>1</b>", result)
         self.assertNotIn("الفحص غير مكتمل؛ لا يمكن اعتبار التقرير إثباتاً", result)
         self.assertNotIn("⏳ لم يكتمل فحصها: <b>1</b>", result)
+
+
+class AuditFileCapCoverageTests(unittest.TestCase):
+    @staticmethod
+    def _load_collectors():
+        source = (ROOT / "handlers_analytics.py").read_text(encoding="utf-8")
+        module = ast.parse(source)
+        selected = [
+            node for node in module.body
+            if isinstance(node, ast.ClassDef) and node.name == "_AuditFileList"
+            or isinstance(node, ast.FunctionDef)
+            and node.name in {"_audit_collect_files_sync", "_cmd_files_scan_sync"}
+        ]
+        namespace = {
+            "Path": Path,
+            "List": List,
+            "Tuple": tuple,
+            "Dict": dict,
+            "Any": object,
+            "_EXCLUDED_DIRS": frozenset({
+                ".git", "__pycache__", "venv", ".venv", "env", ".env",
+                "node_modules", "tests", "test", ".pytest_cache",
+                ".mypy_cache", ".tox", "build", "dist", ".eggs",
+                "site-packages", ".idea", ".vscode", ".vscode-test",
+                "migrations",
+            }),
+            "_SKIP_FILENAMES": frozenset({"setup.py", "conftest.py", "__init__.py"}),
+            "_MAX_AUDIT_FILES": 2,
+            "_MAX_FILES_SCAN": 2,
+            "_audit_extract_version": lambda content: None,
+            "logger": logging.getLogger(__name__),
+            "__file__": str(ROOT / "handlers_analytics.py"),
+        }
+        isolated = ast.Module(body=selected, type_ignores=[])
+        ast.fix_missing_locations(isolated)
+        exec(compile(isolated, "handlers_analytics.py", "exec"), namespace)
+        return namespace
+
+    def test_audit_collector_reports_exact_coverage_at_limit_boundaries(self):
+        namespace = self._load_collectors()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            for count, expected_omitted in ((1, 0), (2, 0), (3, 1)):
+                case = root / str(count)
+                case.mkdir()
+                for index in range(count):
+                    (case / f"module_{index}.py").write_text("# test", encoding="utf-8")
+                files = namespace["_audit_collect_files_sync"](case)
+                self.assertEqual(len(files), min(count, 2))
+                self.assertEqual(files.total_found, count)
+                self.assertEqual(files.truncated_count, expected_omitted)
+                self.assertEqual(files.truncated, expected_omitted > 0)
+
+    def test_files_command_scanner_reports_exact_coverage_at_limit_boundaries(self):
+        namespace = self._load_collectors()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            for count, expected_omitted in ((1, 0), (2, 0), (3, 1)):
+                case = root / str(count)
+                case.mkdir()
+                for index in range(count):
+                    (case / f"module_{index}.py").write_text("# test", encoding="utf-8")
+                loaded, no_version, failed, scanned, discovered = (
+                    namespace["_cmd_files_scan_sync"](case)
+                )
+                self.assertEqual(scanned, min(count, 2))
+                self.assertEqual(discovered, count)
+                self.assertEqual(scanned + expected_omitted, discovered)
+                self.assertEqual(len(loaded) + len(no_version) + len(failed), scanned)
+
+
 
 if __name__ == "__main__":
     unittest.main()
