@@ -133,6 +133,7 @@ class PostRecyclePostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     interval_minutes INTEGER DEFAULT 12,
                     interval_hours INTEGER DEFAULT 0,
                     interval_days INTEGER DEFAULT 0,
+                    publish_time TEXT DEFAULT '00:00',
                     next_publish_date TIMESTAMP
                 )
             """)
