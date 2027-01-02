@@ -68,6 +68,7 @@ database_channels_posts.py - دوال القنوات والمنشورات (Mixin
 
 import random
 import logging
+import json
 from datetime import timedelta
 from typing import Dict, List, Optional, Tuple
 
@@ -1787,9 +1788,11 @@ class ChannelsPostsMixin:
         async with await self._get_channel_lock(channel_db_id):
             if require_due_schedule:
                 schedule_due = await self.fetchval(
-                    "SELECT 1 FROM schedule WHERE channel_db_id = ? "
-                    "AND next_publish_date IS NOT NULL "
-                    "AND next_publish_date <= ?",
+                    "SELECT 1 FROM user_channels uc "
+                    "LEFT JOIN schedule s ON s.channel_db_id = uc.id "
+                    "WHERE uc.id = ? "
+                    "AND (s.next_publish_date IS NULL "
+                    "OR s.next_publish_date <= ?)",
                     (channel_db_id, TimeUtils.utc_now()), default=0,
                 )
                 if not schedule_due:
@@ -1864,9 +1867,11 @@ class ChannelsPostsMixin:
                 if require_due_schedule:
                     schedule_due = await self._fetchval_with_conn(
                         conn,
-                        "SELECT 1 FROM schedule WHERE channel_db_id = ? "
-                        "AND next_publish_date IS NOT NULL "
-                        "AND next_publish_date <= ?",
+                        "SELECT 1 FROM user_channels uc "
+                        "LEFT JOIN schedule s ON s.channel_db_id = uc.id "
+                        "WHERE uc.id = ? "
+                        "AND (s.next_publish_date IS NULL "
+                        "OR s.next_publish_date <= ?)",
                         channel_db_id, TimeUtils.utc_now(), default=0,
                     )
                     if not schedule_due:
@@ -1980,9 +1985,11 @@ class ChannelsPostsMixin:
                 from database import TimeUtils
                 schedule_due = await self._fetchval_with_conn(
                     conn,
-                    "SELECT 1 FROM schedule WHERE channel_db_id = ? "
-                    "AND next_publish_date IS NOT NULL "
-                    "AND next_publish_date <= ?",
+                    "SELECT 1 FROM user_channels uc "
+                    "LEFT JOIN schedule s ON s.channel_db_id = uc.id "
+                    "WHERE uc.id = ? "
+                    "AND (s.next_publish_date IS NULL "
+                    "OR s.next_publish_date <= ?)",
                     channel_db_id, TimeUtils.utc_now(), default=0,
                 )
                 if not schedule_due:
@@ -2172,6 +2179,225 @@ class ChannelsPostsMixin:
             post_id, channel_db_id, claim_version,
         )
         return True
+
+    async def record_publish_telegram_receipt(
+        self, post_id: int, channel_db_id: int, telegram_chat_id: int,
+        telegram_message_id: int, *, claim_version: int,
+    ) -> bool:
+        """Persist Telegram's successful send response before sending more chunks."""
+        from database import DB_TYPE, TimeUtils
+
+        try:
+            message_id = int(telegram_message_id)
+            chat_id = int(telegram_chat_id)
+        except (TypeError, ValueError):
+            return False
+        if message_id <= 0:
+            return False
+
+        async with self.transaction() as conn:
+            if DB_TYPE == "sqlite":
+                await self._execute_with_conn(
+                    conn, "UPDATE user_channels SET id = id WHERE id = ?",
+                    channel_db_id,
+                )
+                channel_exists = await self._fetchval_with_conn(
+                    conn, "SELECT 1 FROM user_channels WHERE id = ?",
+                    channel_db_id,
+                )
+            else:
+                channel_exists = await self._fetchval_with_conn(
+                    conn, "SELECT id FROM user_channels WHERE id = ? FOR UPDATE",
+                    channel_db_id,
+                )
+            if not channel_exists:
+                return False
+
+            row = await self._fetchone_with_conn(
+                conn,
+                "SELECT p.publish_telegram_message_ids, "
+                "p.publish_telegram_chat_id, uc.channel_id "
+                "FROM posts p JOIN user_channels uc "
+                "ON uc.id = p.channel_db_id "
+                "WHERE p.id = ? AND p.channel_db_id = ? "
+                "AND p.published = 2 AND p.publish_claim_version = ?",
+                post_id, channel_db_id, claim_version,
+            )
+            if not row or int(row.get("channel_id") or 0) != chat_id:
+                logger.error(
+                    "PUBLISH-RECEIPT-CLAIM-MISMATCH post=%s channel=%s version=%s",
+                    post_id, channel_db_id, claim_version,
+                )
+                return False
+            existing_chat = row.get("publish_telegram_chat_id")
+            if existing_chat is not None and int(existing_chat) != chat_id:
+                logger.critical(
+                    "PUBLISH-RECEIPT-CHAT-MISMATCH post=%s expected=%s got=%s",
+                    post_id, existing_chat, chat_id,
+                )
+                return False
+            try:
+                ids = json.loads(row.get("publish_telegram_message_ids") or "[]")
+                if not isinstance(ids, list):
+                    ids = []
+            except (TypeError, ValueError):
+                ids = []
+            if message_id not in ids:
+                ids.append(message_id)
+            await self._execute_with_conn(
+                conn,
+                "UPDATE posts SET publish_telegram_chat_id = ?, "
+                "publish_telegram_message_ids = ?, "
+                "publish_telegram_receipt_at = ? "
+                "WHERE id = ? AND channel_db_id = ? AND published = 2 "
+                "AND publish_claim_version = ?",
+                chat_id, json.dumps(ids, separators=(",", ":")),
+                TimeUtils.utc_now(), post_id, channel_db_id, claim_version,
+            )
+        logger.info(
+            "PUBLISH-TELEGRAM-RECEIPT-SAVED post=%s channel=%s "
+            "message_id=%s version=%s",
+            post_id, channel_db_id, message_id, claim_version,
+        )
+        return True
+
+    async def mark_publish_telegram_delivery_complete(
+        self, post_id: int, channel_db_id: int, telegram_chat_id: int, *,
+        claim_version: int,
+    ) -> bool:
+        """Mark all chunks delivered only after the complete send routine returns."""
+        from database import DB_TYPE
+
+        async with self.transaction() as conn:
+            if DB_TYPE == "sqlite":
+                await self._execute_with_conn(
+                    conn, "UPDATE user_channels SET id = id WHERE id = ?",
+                    channel_db_id,
+                )
+                channel_exists = await self._fetchval_with_conn(
+                    conn, "SELECT 1 FROM user_channels WHERE id = ?",
+                    channel_db_id,
+                )
+            else:
+                channel_exists = await self._fetchval_with_conn(
+                    conn, "SELECT id FROM user_channels WHERE id = ? FOR UPDATE",
+                    channel_db_id,
+                )
+            if not channel_exists:
+                return False
+            valid_receipt = await self._fetchval_with_conn(
+                conn,
+                "SELECT 1 FROM posts p JOIN user_channels uc "
+                "ON uc.id = p.channel_db_id "
+                "WHERE p.id = ? AND p.channel_db_id = ? "
+                "AND p.published = 2 AND p.publish_claim_version = ? "
+                "AND p.publish_telegram_chat_id = uc.channel_id "
+                "AND p.publish_telegram_chat_id = ? "
+                "AND p.publish_telegram_message_ids IS NOT NULL "
+                "AND p.publish_telegram_message_ids <> '[]'",
+                post_id, channel_db_id, claim_version, telegram_chat_id,
+            )
+            if not valid_receipt:
+                logger.error(
+                    "PUBLISH-DELIVERY-COMPLETE-REJECTED post=%s channel=%s "
+                    "version=%s",
+                    post_id, channel_db_id, claim_version,
+                )
+                return False
+            affected = await self._execute_with_conn(
+                conn,
+                "UPDATE posts SET publish_telegram_delivery_complete = 1 "
+                "WHERE id = ? AND channel_db_id = ? AND published = 2 "
+                "AND publish_claim_version = ? "
+                "AND publish_telegram_chat_id = ? "
+                "AND COALESCE(publish_telegram_delivery_complete, 0) <> 1",
+                post_id, channel_db_id, claim_version, telegram_chat_id,
+            )
+            if affected > 0:
+                logger.info(
+                    "PUBLISH-TELEGRAM-DELIVERY-COMPLETE post=%s channel=%s "
+                    "version=%s",
+                    post_id, channel_db_id, claim_version,
+                )
+                return True
+
+            # MySQL may report rowcount=0 when a retry sees the already-saved
+            # value. Verify the exact claim instead of treating it as failure.
+            already_complete = await self._fetchval_with_conn(
+                conn,
+                "SELECT 1 FROM posts WHERE id = ? AND channel_db_id = ? "
+                "AND published = 2 AND publish_claim_version = ? "
+                "AND publish_telegram_chat_id = ? "
+                "AND publish_telegram_delivery_complete = 1",
+                post_id, channel_db_id, claim_version, telegram_chat_id,
+            )
+            if already_complete:
+                logger.info(
+                    "PUBLISH-TELEGRAM-DELIVERY-COMPLETE-ALREADY-SAVED "
+                    "post=%s channel=%s version=%s",
+                    post_id, channel_db_id, claim_version,
+                )
+                return True
+        return False
+
+    async def reconcile_delivered_publish_claims(
+        self, channel_db_id: int,
+    ) -> int:
+        """Complete only claims backed by a persisted Telegram API receipt."""
+        from database import DB_TYPE
+
+        async with self.transaction() as conn:
+            if DB_TYPE == "sqlite":
+                await self._execute_with_conn(
+                    conn, "UPDATE user_channels SET id = id WHERE id = ?",
+                    channel_db_id,
+                )
+                channel_exists = await self._fetchval_with_conn(
+                    conn, "SELECT 1 FROM user_channels WHERE id = ?",
+                    channel_db_id,
+                )
+            else:
+                channel_exists = await self._fetchval_with_conn(
+                    conn, "SELECT id FROM user_channels WHERE id = ? FOR UPDATE",
+                    channel_db_id,
+                )
+            if not channel_exists:
+                return 0
+            rows = await self._fetchall_with_conn(
+                conn,
+                "SELECT p.id, p.publish_claim_version, "
+                "p.publish_telegram_message_ids "
+                "FROM posts p JOIN user_channels uc "
+                "ON uc.id = p.channel_db_id "
+                "WHERE p.channel_db_id = ? AND p.published = 2 "
+                "AND p.publish_telegram_chat_id = uc.channel_id "
+                "AND p.publish_telegram_message_ids IS NOT NULL "
+                "AND p.publish_telegram_message_ids <> '[]' "
+                "AND p.publish_telegram_delivery_complete = 1",
+                channel_db_id,
+            )
+
+        completed = 0
+        for row in rows or []:
+            try:
+                ids = json.loads(row.get("publish_telegram_message_ids") or "[]")
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(ids, list) or not ids:
+                continue
+            ok = await self.mark_published_and_advance(
+                channel_db_id, int(row["id"]),
+                claim_version=int(row["publish_claim_version"]),
+                raise_on_error=True,
+            )
+            if ok:
+                completed += 1
+                logger.warning(
+                    "PUBLISH-CLAIM-AUTO-RECONCILED post=%s channel=%s "
+                    "telegram_message_ids=%s",
+                    row["id"], channel_db_id, ids,
+                )
+        return completed
 
     async def release_post_publish_claim(
         self, post_id: int, channel_db_id: int, *,

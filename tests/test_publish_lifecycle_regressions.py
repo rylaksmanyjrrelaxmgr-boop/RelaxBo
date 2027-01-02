@@ -93,7 +93,7 @@ class PublishRecycleRegressionTests(unittest.IsolatedAsyncioTestCase):
         class _StaleDueListDB(_RecycleDB):
             async def fetchval(self, query, params, default=0):
                 self.fetchvals.append(query)
-                if "FROM schedule" in query:
+                if "LEFT JOIN schedule" in query:
                     return 0
                 return 1
 
@@ -108,6 +108,26 @@ class PublishRecycleRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(db.selects, [])
         self.assertEqual(db.updates, [])
         self.assertIn("next_publish_date <= ?", db.fetchvals[0])
+
+    async def test_missing_schedule_row_is_due_for_automatic_publish(self):
+        pending = {"id": 905, "text": "pending without schedule"}
+
+        class _NoScheduleDB(_RecycleDB):
+            async def fetchone(self, query, params):
+                self.selects.append(query)
+                return pending
+
+        db = _NoScheduleDB()
+        get_next_post = _load_get_next_post()
+
+        with patch.object(database, "CACHE_AVAILABLE", False):
+            result = await get_next_post(db, 44, require_due_schedule=True)
+
+        self.assertEqual(result, (pending, False))
+        schedule_check = db.fetchvals[0]
+        self.assertIn("LEFT JOIN schedule s", schedule_check)
+        self.assertIn("s.next_publish_date IS NULL", schedule_check)
+        self.assertIn("s.next_publish_date <= ?", schedule_check)
 
     async def test_recycle_does_not_reselect_posts_at_failure_limit(self):
         db = _RecycleDB()
@@ -181,7 +201,7 @@ class PublishRecycleRegressionTests(unittest.IsolatedAsyncioTestCase):
                 self.fetchvals.append(query)
                 if "SELECT COUNT(*) FROM posts" in query:
                     return 0
-                if "FROM schedule" in query:
+                if "LEFT JOIN schedule" in query:
                     return 0
                 return 1
 
@@ -204,7 +224,7 @@ class PublishRecycleRegressionTests(unittest.IsolatedAsyncioTestCase):
 
             async def fetchval(self, query, params, default=0):
                 self.fetchvals.append(query)
-                if "FROM schedule" in query:
+                if "LEFT JOIN schedule" in query:
                     return 0
                 return 1
 
@@ -230,7 +250,7 @@ class PublishRecycleRegressionTests(unittest.IsolatedAsyncioTestCase):
                 self.fetchvals.append(query)
                 if "SELECT COUNT(*) FROM posts" in query:
                     return 0
-                if "FROM schedule" in query:
+                if "LEFT JOIN schedule" in query:
                     return 0
                 return 1
 

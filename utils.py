@@ -118,6 +118,7 @@ _warmup_bg_tasks: set = set()
 _publish_trigger: Optional[asyncio.Event] = None
 _publish_trigger_lock = threading.Lock()
 _PUBLISH_SIGNAL_TIMEOUT_SECONDS = 15.0
+_PUBLISH_AMBIGUOUS_RECHECK_SECONDS = 60.0
 
 
 def _get_publish_trigger() -> asyncio.Event:
@@ -152,6 +153,24 @@ def trigger_auto_publish() -> None:
         logger.debug("⚡ trigger_auto_publish: signal sent")
     except Exception as e:
         logger.debug("trigger_auto_publish failed: %s", e)
+
+
+def invalidate_publish_channels_cache(
+    reason: str = "schedule_changed",
+) -> None:
+    """Invalidate cached due channels and wake the automatic publisher."""
+    try:
+        _channels_publish_cache.clear()
+        logger.info(
+            "AUTO-PUBLISH-CHANNEL-CACHE-INVALIDATED reason=%s",
+            reason,
+        )
+    except Exception as e:
+        logger.warning(
+            "AUTO-PUBLISH-CHANNEL-CACHE-INVALIDATION-FAILED reason=%s error=%s",
+            reason, e,
+        )
+    trigger_auto_publish()
 
 
 def get_publish_trigger_status() -> Dict[str, Any]:
@@ -3683,7 +3702,7 @@ class BackgroundTasks:
             return []
 
     @staticmethod
-    async def _publish_post(bot, channel_id: int, post: dict, *, before_send=None) -> bool | str:
+    async def _publish_post(bot, channel_id: int, post: dict, *, before_send=None, after_send=None) -> bool | str:
         """Send once. Any transport/follow-up error is ambiguous, never retried."""
         _SEND_KWARGS = {
             "read_timeout": 60.0, "write_timeout": 60.0,
@@ -3713,6 +3732,10 @@ class BackgroundTasks:
         class _PublishClaimNotOwned(Exception):
             pass
 
+        async def _notify_sent(sent):
+            if after_send is not None:
+                await after_send(sent)
+
         async def _send_followup_text():
             nonlocal delivery_confirmed
             if not text:
@@ -3724,9 +3747,10 @@ class BackgroundTasks:
                 return
             for i in range(0, len(remaining), 4096):
                 chunk = remaining[i:i + 4096]
-                await bot.send_message(
+                sent = await bot.send_message(
                     channel_id, chunk, **_SEND_KWARGS)
                 delivery_confirmed = True
+                await _notify_sent(sent)
                 if i + 4096 < len(remaining):
                     await asyncio.sleep(0.3)
 
@@ -3739,6 +3763,7 @@ class BackgroundTasks:
                     channel_id, media_file_id, caption=caption,
                     **_SEND_KWARGS)
                 delivery_confirmed = True
+                await _notify_sent(sent)
                 await _send_followup_text()
                 return sent
             elif media_type == 'video' and media_file_id:
@@ -3746,6 +3771,7 @@ class BackgroundTasks:
                     channel_id, media_file_id, caption=caption,
                     **_SEND_KWARGS)
                 delivery_confirmed = True
+                await _notify_sent(sent)
                 await _send_followup_text()
                 return sent
             elif media_type == 'document' and media_file_id:
@@ -3753,6 +3779,7 @@ class BackgroundTasks:
                     channel_id, media_file_id, caption=caption,
                     **_SEND_KWARGS)
                 delivery_confirmed = True
+                await _notify_sent(sent)
                 await _send_followup_text()
                 return sent
             elif media_type == 'audio' and media_file_id:
@@ -3760,12 +3787,14 @@ class BackgroundTasks:
                     channel_id, media_file_id, caption=caption,
                     **_SEND_KWARGS)
                 delivery_confirmed = True
+                await _notify_sent(sent)
                 await _send_followup_text()
                 return sent
             elif media_type == 'voice' and media_file_id:
                 sent = await bot.send_voice(
                     channel_id, media_file_id, **_SEND_KWARGS)
                 delivery_confirmed = True
+                await _notify_sent(sent)
                 await _send_followup_text()
                 return sent
             elif media_type == 'animation' and media_file_id:
@@ -3773,18 +3802,21 @@ class BackgroundTasks:
                     channel_id, media_file_id, caption=caption,
                     **_SEND_KWARGS)
                 delivery_confirmed = True
+                await _notify_sent(sent)
                 await _send_followup_text()
                 return sent
             elif media_type == 'sticker' and media_file_id:
                 sent = await bot.send_sticker(
                     channel_id, media_file_id, **_SEND_KWARGS)
                 delivery_confirmed = True
+                await _notify_sent(sent)
                 await _send_followup_text()
                 return sent
             elif media_type == 'video_note' and media_file_id:
                 sent = await bot.send_video_note(
                     channel_id, media_file_id, **_SEND_KWARGS)
                 delivery_confirmed = True
+                await _notify_sent(sent)
                 await _send_followup_text()
                 return sent
             if len(text) > 4096:
@@ -3793,12 +3825,14 @@ class BackgroundTasks:
                     sent = await bot.send_message(
                         channel_id, text[i:i + 4096], **_SEND_KWARGS)
                     delivery_confirmed = True
+                    await _notify_sent(sent)
                     if i + 4096 < len(text):
                         await asyncio.sleep(0.3)
                 return sent
             sent = await bot.send_message(
                 channel_id, text if text else ".", **_SEND_KWARGS)
             delivery_confirmed = True
+            await _notify_sent(sent)
             return sent
 
         try:
@@ -3870,16 +3904,41 @@ class BackgroundTasks:
         claim_attempted = False
         claim_version = None
         try:
+            # Reconcile already-delivered posts before subscription gating.
+            # Delivery happened in Telegram even if the subscription expired
+            # while DB confirmation was unavailable; finish that state safely.
+            reconcile_claims = getattr(
+                DB, "reconcile_delivered_publish_claims", None
+            )
+            if reconcile_claims is not None:
+                reconciled = await reconcile_claims(ch['id'])
+                if reconciled:
+                    logger.warning(
+                        "PUBLISH-CLAIM-RECOVERY channel=%s reconciled=%s",
+                        ch['id'], reconciled,
+                    )
             user_id = ch.get('user_id') if isinstance(ch, dict) else None
             if has_sub is None:
-                has_sub = (await DB.has_active_subscription(user_id)
-                           if user_id else False)
+                try:
+                    has_sub = (await DB.has_active_subscription(user_id)
+                               if user_id else False)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as subscription_error:
+                    logger.warning(
+                        "AUTO-PUBLISH-SUBSCRIPTION-DB-RETRY channel=%s "
+                        "user=%s error=%s: %s",
+                        ch.get("id"), user_id,
+                        type(subscription_error).__name__, subscription_error,
+                        exc_info=True,
+                    )
+                    return "db_retry"
             if not has_sub:
                 logger.info(
                     "⏭️ تخطي القناة %s لانتهاء الاشتراك", ch.get('id'))
                 return False
             # Release only expired claims proven not to have reached Telegram.
-            # Legacy and ambiguous claims remain locked for manual review.
+            # Legacy and ambiguous claims without a receipt remain protected.
             await DB.release_expired_pre_delivery_claims(ch['id'])
             raw_result = await DB.get_next_post(
                 ch['id'], require_due_schedule=True)
@@ -3919,11 +3978,49 @@ class BackgroundTasks:
             claim_version = claimed
             claim_version_kwargs = {"claim_version": claim_version}
 
+            async def _persist_publish_receipt(sent):
+                message_id = getattr(sent, "message_id", None)
+                sent_chat = getattr(getattr(sent, "chat", None), "id", None)
+                if message_id is None or sent_chat is None:
+                    raise RuntimeError(
+                        "Telegram send succeeded without a verifiable message receipt"
+                    )
+                attempt = 0
+                while True:
+                    try:
+                        saved = await DB.record_publish_telegram_receipt(
+                            post['id'], ch['id'], sent_chat, message_id,
+                            claim_version=claim_version,
+                        )
+                        if saved:
+                            return
+                        raise _PublishReceiptClaimRejected(
+                            "claim changed before receipt persistence"
+                        )
+                    except asyncio.CancelledError:
+                        raise
+                    except _PublishReceiptClaimRejected:
+                        raise
+                    except Exception as receipt_error:
+                        attempt += 1
+                        delay = min(60.0, float(2 ** min(attempt - 1, 6)))
+                        logger.error(
+                            "PUBLISH-RECEIPT-DB-RETRY post=%s channel=%s "
+                            "message_id=%s attempt=%s retry_in=%.1fs error=%s",
+                            post['id'], ch['id'], message_id,
+                            attempt, delay, receipt_error, exc_info=True,
+                        )
+                        await asyncio.sleep(delay)
+
+            class _PublishReceiptClaimRejected(Exception):
+                pass
+
             delivery = await BackgroundTasks._publish_post(
                 bot, ch['channel_id'], post,
                 before_send=lambda: DB.mark_publish_delivery_started(
                     post['id'], ch['id'], claim_version=claim_version,
                 ),
+                after_send=_persist_publish_receipt,
             )
             if delivery in ("forbidden", "forbidden_partial"):
                 ban_confirmed = False
@@ -4013,26 +4110,76 @@ class BackgroundTasks:
                 return "db_pending"
 
             if delivery is True:
+                complete_delivery = getattr(
+                    DB, "mark_publish_telegram_delivery_complete", None
+                )
+                if complete_delivery is not None:
+                    complete_attempt = 0
+                    while True:
+                        try:
+                            complete_ok = await complete_delivery(
+                                post['id'], ch['id'], ch['channel_id'],
+                                claim_version=claim_version,
+                            )
+                            if complete_ok:
+                                break
+                            logger.critical(
+                                "PUBLISH-DELIVERY-COMPLETE-UNCONFIRMED "
+                                "post=%s channel=%s; claim retained",
+                                post['id'], ch['id'],
+                            )
+                            return "db_pending"
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as complete_error:
+                            complete_attempt += 1
+                            complete_delay = min(
+                                60.0, float(2 ** min(complete_attempt - 1, 6)))
+                            logger.error(
+                                "PUBLISH-DELIVERY-COMPLETE-RETRY "
+                                "post=%s channel=%s attempt=%s retry_in=%.1fs "
+                                "error=%s",
+                                post['id'], ch['id'], complete_attempt,
+                                complete_delay, complete_error, exc_info=True,
+                            )
+                            await asyncio.sleep(complete_delay)
                 mark_ok = False
                 last_err = None
-                for attempt in range(3):
+                confirm_attempt = 0
+                while True:
                     try:
                         mark_ok = await DB.mark_published_and_advance(
                             ch['id'], post['id'],
+                            raise_on_error=True,
                             **claim_version_kwargs) is True
                         if mark_ok:
                             break
                         last_err = RuntimeError(
                             "mark_published_and_advance returned False")
                         break
+                    except asyncio.CancelledError:
+                        raise
                     except Exception as _e:
+                        # Telegram has already acknowledged this send. Retry
+                        # only the database completion; never call Telegram
+                        # again for this claim. The DB method is idempotent
+                        # for the case where COMMIT succeeded but its reply
+                        # was lost.
                         last_err = _e
-                        if attempt < 2:
-                            await asyncio.sleep(0.5 * (attempt + 1))
+                        confirm_attempt += 1
+                        retry_delay = min(
+                            60.0, float(2 ** min(confirm_attempt - 1, 6)))
+                        logger.error(
+                            "PUBLISH-DB-CONFIRM-RETRY post=%s channel=%s "
+                            "attempt=%s next_retry_in=%.1fs error=%s",
+                            post['id'], ch['id'], confirm_attempt,
+                            retry_delay, _e, exc_info=True,
+                        )
+                        await asyncio.sleep(retry_delay)
                 if not mark_ok:
                     logger.critical(
                         "🚨 Telegram accepted publish for %s, but database "
-                        "confirmation failed for post=%s: %s. "
+                        "completion was not confirmed for post=%s: %s. "
                         "Claim remains held; no automatic resend.",
                         ch['channel_id'], post['id'], last_err)
                     return "db_pending"
@@ -4097,8 +4244,6 @@ class BackgroundTasks:
         """
         await asyncio.sleep(10)
         max_channels = getattr(CONFIG, 'MAX_CHANNELS_PER_CYCLE', 20)
-        min_interval_minutes = await get_min_publish_interval()
-        sleep_seconds = min_interval_minutes * 60
 
         def _get_semaphore_size(n: int) -> int:
             # v7.10.28 FIX-SLOW-POOL-STORM: دائماً 3 — pool safety أولاً
@@ -4140,16 +4285,11 @@ class BackgroundTasks:
                                 and not active[channel_id].done()):
                             continue
                         published_count = ch.get('published_count', 0)
-                        user_id = ch.get('user_id') if isinstance(
-                            ch, dict) else None
-                        try:
-                            has_sub = (await DB.has_active_subscription(user_id)
-                                       if user_id else False)
-                        except Exception:
-                            has_sub = False
+                        # Resolve subscription inside the channel task so
+                        # transient DB errors cannot masquerade as expired plans.
+                        has_sub = None
 
                         async def run_publish(ch=ch, bot=bot,
-                                              sleep_seconds=sleep_seconds,
                                               published_count=published_count,
                                               semaphore=semaphore,
                                               has_sub=has_sub):
@@ -4160,17 +4300,39 @@ class BackgroundTasks:
                                         has_sub=has_sub)
                                 if success is True:
                                     logger.info(
-                                        "✅ قناة %s نشرت وتم تأكيد حفظها. "
-                                        "انتظار %d دقيقة...",
-                                        ch['id'], sleep_seconds // 60)
-                                    await asyncio.sleep(sleep_seconds)
+                                        "✅ قناة %s نشرت وتم تأكيد حفظها؛ "
+                                        "موعد النشر التالي تحكمه الجدولة المحفوظة.",
+                                        ch['id'])
+                                    invalidate_publish_channels_cache(
+                                        "publish_completed")
                                 elif success == "db_pending":
                                     logger.critical(
                                         "⚠️ Telegram publish for channel %s "
                                         "was accepted but DB confirmation is "
-                                        "pending; cooling down to avoid resend.",
+                                        "pending; claim retained and no resend.",
                                         ch['id'])
-                                    await asyncio.sleep(sleep_seconds)
+                                    await asyncio.sleep(
+                                        _PUBLISH_AMBIGUOUS_RECHECK_SECONDS)
+                                elif success == "db_retry":
+                                    logger.warning(
+                                        "AUTO-PUBLISH-CHANNEL-RETRY channel=%s "
+                                        "reason=subscription_database_error "
+                                        "retry_in=15s",
+                                        ch["id"],
+                                    )
+                                    # Drop the 60s due-channel cache before the
+                                    # retry cooldown, so the next cycle re-reads DB.
+                                    invalidate_publish_channels_cache(
+                                        "subscription_database_retry"
+                                    )
+                                    await asyncio.sleep(15)
+                                    # Wake the outer loop after the cooldown; the earlier
+                                    # invalidation signal may already have been consumed.
+                                    trigger_auto_publish()
+                                    logger.info(
+                                        "AUTO-PUBLISH-CHANNEL-RETRY-WAKE channel=%s",
+                                        ch["id"],
+                                    )
                             except asyncio.CancelledError:
                                 logger.debug(
                                     "⏹️ auto_publish task ch=%s cancelled",

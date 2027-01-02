@@ -1212,9 +1212,30 @@ async def channel_schedule_set_callback(
             return
 
         try:
-            await DB.update_next_publish(ch_db_id)
+            next_publish_updated = await DB.update_next_publish(ch_db_id)
         except Exception as e:
-            logger.debug(f"update_next_publish: {e}")
+            logger.error(
+                "channel_schedule_set: update_next_publish failed channel=%s: %s",
+                ch_db_id, e, exc_info=True,
+            )
+            next_publish_updated = False
+        if not next_publish_updated:
+            await _safe_answer(
+                query,
+                "⚠️ تم حفظ التردد، لكن تعذر تحديث موعد النشر التالي. "
+                "أعد المحاولة بعد قليل.",
+                show_alert=True,
+            )
+            return
+
+        try:
+            from utils import invalidate_publish_channels_cache
+            invalidate_publish_channels_cache("channel_schedule_updated")
+        except Exception as e:
+            logger.warning(
+                "channel_schedule_set: publisher wake-up failed channel=%s: %s",
+                ch_db_id, e,
+            )
 
         await _safe_answer(query, f"✅ التردد الجديد: {minutes} دقيقة")
 

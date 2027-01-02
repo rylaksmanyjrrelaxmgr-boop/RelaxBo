@@ -1956,6 +1956,38 @@ class TimeUtils:
             return None
 
 
+def _compute_next_daily_publish_utc(
+    publish_time: str,
+    *,
+    now_utc: Optional[datetime] = None,
+    last_publish_utc: Optional[datetime] = None,
+) -> datetime:
+    """Return the next daily HH:MM slot in the app's Mecca (UTC+3) timezone."""
+    try:
+        hour_text, minute_text = str(publish_time or "").strip().split(":", 1)
+        hour, minute = int(hour_text), int(minute_text)
+    except (TypeError, ValueError):
+        raise ValueError("publish_time must use HH:MM format")
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        raise ValueError("publish_time must be a valid 24-hour time")
+
+    now = now_utc or TimeUtils.utc_now()
+    local_now = TimeUtils.utc_to_mecca(now)
+    candidate_local = local_now.replace(
+        hour=hour, minute=minute, second=0, microsecond=0,
+    )
+    candidate_utc = TimeUtils.mecca_to_utc(candidate_local)
+    floor_utc = now
+    if last_publish_utc is not None and last_publish_utc > floor_utc:
+        floor_utc = last_publish_utc
+    while candidate_utc <= floor_utc:
+        candidate_local += timedelta(days=1)
+        candidate_utc = TimeUtils.mecca_to_utc(candidate_local)
+    return candidate_utc
+
+
+
+
 # =====================================================================
 # 3) فئة Database
 # =====================================================================
@@ -7661,53 +7693,64 @@ class Database(
                 last_time = TimeUtils.utc_now()
             schedule_type = schedule.get(
                 "schedule_type", "interval_minutes")
-            try:
-                global_interval_str = await self._fetchval_with_conn(
-                    conn, _sql_get_setting_value(),
-                    "min_publish_interval")
-                global_interval = (
-                    int(global_interval_str)
-                    if global_interval_str else 0)
-            except Exception:
-                global_interval = 0
-            if schedule_type == "interval_minutes":
-                sched_mins = schedule.get("interval_minutes") or 0
-                try:
-                    sched_mins = int(sched_mins)
-                except (ValueError, TypeError):
-                    sched_mins = 0
-                if (sched_mins
-                        and sched_mins != DEFAULT_PUBLISH_INTERVAL_MINUTES):
-                    interval_minutes = max(1, sched_mins)
-                elif global_interval > 0:
-                    interval_minutes = max(1, global_interval)
-                else:
-                    interval_minutes = DEFAULT_PUBLISH_INTERVAL_MINUTES
-                interval_seconds = interval_minutes * 60
-            elif schedule_type == "interval_hours":
-                interval_seconds = max(
-                    1, schedule.get("interval_hours", 1)) * 3600
-            elif schedule_type == "interval_days":
-                interval_seconds = max(
-                    1, schedule.get("interval_days", 1)) * 86400
+
+            if schedule_type == "specific_dates":
+                # The UI's sched_time option is a daily wall-clock time.
+                # Convert it from the app's Mecca timezone to stored UTC.
+                next_date = _compute_next_daily_publish_utc(
+                    schedule.get("publish_time"),
+                    now_utc=TimeUtils.utc_now(),
+                    last_publish_utc=last_time,
+                )
             else:
-                if global_interval > 0:
-                    interval_seconds = global_interval * 60
+                try:
+                    global_interval_str = await self._fetchval_with_conn(
+                        conn, _sql_get_setting_value(),
+                        "min_publish_interval")
+                    global_interval = (
+                        int(global_interval_str)
+                        if global_interval_str else 0)
+                except Exception:
+                    global_interval = 0
+                if schedule_type == "interval_minutes":
+                    sched_mins = schedule.get("interval_minutes") or 0
+                    try:
+                        sched_mins = int(sched_mins)
+                    except (ValueError, TypeError):
+                        sched_mins = 0
+                    if (sched_mins
+                            and sched_mins != DEFAULT_PUBLISH_INTERVAL_MINUTES):
+                        interval_minutes = max(1, sched_mins)
+                    elif global_interval > 0:
+                        interval_minutes = max(1, global_interval)
+                    else:
+                        interval_minutes = DEFAULT_PUBLISH_INTERVAL_MINUTES
+                    interval_seconds = interval_minutes * 60
+                elif schedule_type == "interval_hours":
+                    interval_seconds = max(
+                        1, schedule.get("interval_hours", 1)) * 3600
+                elif schedule_type == "interval_days":
+                    interval_seconds = max(
+                        1, schedule.get("interval_days", 1)) * 86400
                 else:
-                    interval_seconds = (
-                        DEFAULT_PUBLISH_INTERVAL_MINUTES * 60)
-            compensated_seconds = max(
-                60,
-                interval_seconds - PUBLISH_POLLING_COMPENSATION_SECONDS)
-            next_date = last_time + timedelta(
-                seconds=compensated_seconds)
-            now = TimeUtils.utc_now()
-            if next_date <= now:
-                delta = now - last_time
-                intervals_needed = (
-                    int(delta.total_seconds() // compensated_seconds) + 1)
+                    if global_interval > 0:
+                        interval_seconds = global_interval * 60
+                    else:
+                        interval_seconds = (
+                            DEFAULT_PUBLISH_INTERVAL_MINUTES * 60)
+                compensated_seconds = max(
+                    60,
+                    interval_seconds - PUBLISH_POLLING_COMPENSATION_SECONDS)
                 next_date = last_time + timedelta(
-                    seconds=compensated_seconds * intervals_needed)
+                    seconds=compensated_seconds)
+                now = TimeUtils.utc_now()
+                if next_date <= now:
+                    delta = now - last_time
+                    intervals_needed = (
+                        int(delta.total_seconds() // compensated_seconds) + 1)
+                    next_date = last_time + timedelta(
+                        seconds=compensated_seconds * intervals_needed)
+
             await self._execute_with_conn(
                 conn,
                 "UPDATE schedule SET next_publish_date = ? "
@@ -7769,6 +7812,7 @@ class Database(
     async def mark_published_and_advance(
         self, channel_db_id: int, post_id: int, *,
         claim_version: int | None = None,
+        raise_on_error: bool = False,
     ) -> bool:
         if post_id is None or channel_db_id is None:
             return False
@@ -7825,6 +7869,23 @@ class Database(
                 updated = await self._execute_with_conn(
                     conn, complete_sql, *complete_params)
                 if not updated:
+                    # A connection can fail while reporting COMMIT even when
+                    # PostgreSQL committed the transaction. Treat an already
+                    # completed row as success so a confirmation retry is
+                    # idempotent and never attempts another Telegram send.
+                    already_completed = await self._fetchval_with_conn(
+                        conn,
+                        "SELECT 1 FROM posts WHERE id = ? "
+                        "AND channel_db_id = ? AND published = 1",
+                        post_id, channel_db_id, default=0,
+                    )
+                    if already_completed:
+                        logger.info(
+                            "PUBLISH-COMPLETE-ALREADY-APPLIED "
+                            "post=%s channel=%s",
+                            post_id, channel_db_id,
+                        )
+                        return True
                     logger.warning(
                         f"⚠️ mark_published_and_advance: "
                         f"المنشور {post_id} غير موجود أو لا يتبع القناة {channel_db_id}")
@@ -7843,7 +7904,7 @@ class Database(
                     row = await self._fetchone_with_conn(
                         conn,
                         "SELECT schedule_type, interval_minutes, "
-                        "interval_hours, interval_days "
+                        "interval_hours, interval_days, publish_time "
                         "FROM schedule WHERE channel_db_id = ?",
                         channel_db_id)
                     if row:
@@ -7853,11 +7914,18 @@ class Database(
                     row = {}
                 elif not isinstance(row, dict):
                     row = dict(row)
-                row["gi"] = (
-                    gi_raw if gi_raw
-                    else str(DEFAULT_PUBLISH_INTERVAL_MINUTES))
-                interval_sec = self._compute_publish_interval(row)
-                next_date = now + timedelta(seconds=interval_sec)
+                if row.get("schedule_type") == "specific_dates":
+                    next_date = _compute_next_daily_publish_utc(
+                        row.get("publish_time"),
+                        now_utc=now,
+                        last_publish_utc=now,
+                    )
+                else:
+                    row["gi"] = (
+                        gi_raw if gi_raw
+                        else str(DEFAULT_PUBLISH_INTERVAL_MINUTES))
+                    interval_sec = self._compute_publish_interval(row)
+                    next_date = now + timedelta(seconds=interval_sec)
                 await self._execute_with_conn(
                     conn,
                     "INSERT INTO schedule "
@@ -7883,6 +7951,8 @@ class Database(
                 f"❌ mark_published_and_advance("
                 f"ch={channel_db_id}, post={post_id}): {e}",
                 exc_info=True)
+            if raise_on_error:
+                raise
             return False
 
     async def _verify_pairs_belong(
@@ -7998,7 +8068,7 @@ class Database(
                             conn,
                             "SELECT channel_db_id, schedule_type, "
                             f"interval_minutes, interval_hours, "
-                            f"interval_days "
+                            f"interval_days, publish_time "
                             "FROM schedule "
                             "WHERE channel_db_id IN "
                             f"({ch_placeholders})",
@@ -8026,8 +8096,15 @@ class Database(
                     else:
                         row = dict(row)
                         row["gi"] = gi_str
-                    interval_sec = self._compute_publish_interval(row)
-                    next_date = now + timedelta(seconds=interval_sec)
+                    if row.get("schedule_type") == "specific_dates":
+                        next_date = _compute_next_daily_publish_utc(
+                            row.get("publish_time"),
+                            now_utc=now,
+                            last_publish_utc=now,
+                        )
+                    else:
+                        interval_sec = self._compute_publish_interval(row)
+                        next_date = now + timedelta(seconds=interval_sec)
                     schedule_params.append((ch_id, next_date))
                 if schedule_params:
                     await self._executemany_with_conn(

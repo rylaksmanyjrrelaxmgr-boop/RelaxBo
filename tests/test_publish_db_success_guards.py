@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import database
 
@@ -31,6 +31,232 @@ def _extract_method(path, class_name, method_name):
 
 
 class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
+    async def test_telegram_receipt_is_persisted_for_exact_claim_and_chat(self):
+        db = database.Database.__new__(database.Database)
+
+        @asynccontextmanager
+        async def transaction():
+            yield object()
+
+        db.transaction = transaction
+        db._fetchval_with_conn = AsyncMock(return_value=22)
+        db._fetchone_with_conn = AsyncMock(return_value={
+            "publish_telegram_message_ids": "[10]",
+            "publish_telegram_chat_id": None,
+            "channel_id": -10022,
+        })
+        db._execute_with_conn = AsyncMock(return_value=1)
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            result = await db.record_publish_telegram_receipt(
+                901, 22, -10022, 11, claim_version=7)
+
+        self.assertIs(result, True)
+        args = db._execute_with_conn.await_args.args
+        self.assertIn("publish_telegram_message_ids = ?", args[1])
+        self.assertEqual(args[2], -10022)
+        self.assertEqual(args[3], "[10,11]")
+        self.assertEqual(args[5:], (901, 22, 7))
+
+    async def test_telegram_receipt_rejects_wrong_chat_without_writing(self):
+        db = database.Database.__new__(database.Database)
+
+        @asynccontextmanager
+        async def transaction():
+            yield object()
+
+        db.transaction = transaction
+        db._fetchval_with_conn = AsyncMock(return_value=22)
+        db._fetchone_with_conn = AsyncMock(return_value={
+            "publish_telegram_message_ids": "[]",
+            "publish_telegram_chat_id": None,
+            "channel_id": -10099,
+        })
+        db._execute_with_conn = AsyncMock()
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            result = await db.record_publish_telegram_receipt(
+                901, 22, -10022, 11, claim_version=7)
+
+        self.assertIs(result, False)
+        db._execute_with_conn.assert_not_awaited()
+
+    async def test_verified_receipt_reconciliation_completes_only_matching_claim(self):
+        db = database.Database.__new__(database.Database)
+
+        @asynccontextmanager
+        async def transaction():
+            yield object()
+
+        db.transaction = transaction
+        db._fetchval_with_conn = AsyncMock(return_value=22)
+        db._fetchall_with_conn = AsyncMock(return_value=[{
+            "id": 901,
+            "publish_claim_version": 7,
+            "publish_telegram_message_ids": "[10,11]",
+        }])
+        db.mark_published_and_advance = AsyncMock(return_value=True)
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            result = await db.reconcile_delivered_publish_claims(22)
+
+        self.assertEqual(result, 1)
+        reconcile_sql = db._fetchall_with_conn.await_args.args[1]
+        self.assertIn("publish_telegram_delivery_complete = 1", reconcile_sql)
+        db.mark_published_and_advance.assert_awaited_once_with(
+            22, 901, claim_version=7, raise_on_error=True)
+
+    async def test_auto_sender_persists_receipt_for_every_telegram_chunk(self):
+        code = _extract_method("utils.py", "BackgroundTasks", "_publish_post")
+        sent_messages = [
+            SimpleNamespace(chat=SimpleNamespace(id=-10022), message_id=10),
+            SimpleNamespace(chat=SimpleNamespace(id=-10022), message_id=11),
+        ]
+        bot = SimpleNamespace(
+            send_message=AsyncMock(side_effect=sent_messages)
+        )
+        before_send = AsyncMock(return_value=True)
+        after_send = AsyncMock()
+        namespace = {
+            "_CAPTION_MEDIA_TYPES": {"photo", "video", "document", "audio", "animation"},
+            "Forbidden": type("Forbidden", (Exception,), {}),
+            "RetryAfter": type("RetryAfter", (Exception,), {}),
+            "asyncio": asyncio,
+            "logger": logging.getLogger(__name__),
+        }
+        exec(code, namespace)
+
+        result = await namespace["_publish_post"](
+            bot, -10022, {"id": 901, "text": "x" * 4097},
+            before_send=before_send, after_send=after_send,
+        )
+
+        self.assertIs(result, True)
+        self.assertEqual(bot.send_message.await_count, 2)
+        self.assertEqual(
+            [call.args[0].message_id for call in after_send.await_args_list],
+            [10, 11],
+        )
+        before_send.assert_awaited_once()
+
+    async def test_delivery_complete_requires_matching_saved_receipt(self):
+        db = database.Database.__new__(database.Database)
+
+        @asynccontextmanager
+        async def transaction():
+            yield object()
+
+        db.transaction = transaction
+        db._fetchval_with_conn = AsyncMock(side_effect=[22, 1])
+        db._execute_with_conn = AsyncMock(return_value=1)
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            result = await db.mark_publish_telegram_delivery_complete(
+                901, 22, -10022, claim_version=7)
+
+        self.assertTrue(result)
+        receipt_sql = db._fetchval_with_conn.await_args_list[1].args[1]
+        self.assertIn("publish_telegram_message_ids <> '[]'", receipt_sql)
+        self.assertIn("publish_claim_version = ?", receipt_sql)
+        update_sql = db._execute_with_conn.await_args.args[1]
+        self.assertIn("publish_telegram_delivery_complete = 1", update_sql)
+
+    async def test_delivery_complete_retry_accepts_already_saved_flag(self):
+        for db_type in ("mysql", "postgres"):
+            with self.subTest(db_type=db_type):
+                db = database.Database.__new__(database.Database)
+
+                @asynccontextmanager
+                async def transaction():
+                    yield object()
+
+                db.transaction = transaction
+                # Channel exists, receipt is valid, and the final lookup
+                # confirms the exact claim was already marked complete.
+                db._fetchval_with_conn = AsyncMock(side_effect=[22, 1, 1])
+                db._execute_with_conn = AsyncMock(return_value=0)
+
+                with patch.object(database, "DB_TYPE", db_type):
+                    result = await db.mark_publish_telegram_delivery_complete(
+                        901, 22, -10022, claim_version=7)
+
+                self.assertIs(result, True)
+                self.assertEqual(db._fetchval_with_conn.await_count, 3)
+                verify_sql = db._fetchval_with_conn.await_args_list[2].args[1]
+                self.assertIn("publish_telegram_delivery_complete = 1", verify_sql)
+                self.assertEqual(
+                    db._fetchval_with_conn.await_args_list[2].args[2:],
+                    (901, 22, 7, -10022),
+                )
+
+    async def test_delivery_complete_rejects_zero_rows_when_claim_is_not_complete(self):
+        db = database.Database.__new__(database.Database)
+
+        @asynccontextmanager
+        async def transaction():
+            yield object()
+
+        db.transaction = transaction
+        db._fetchval_with_conn = AsyncMock(side_effect=[22, 1, None])
+        db._execute_with_conn = AsyncMock(return_value=0)
+
+        with patch.object(database, "DB_TYPE", "mysql"):
+            result = await db.mark_publish_telegram_delivery_complete(
+                901, 22, -10022, claim_version=7)
+
+        self.assertIs(result, False)
+        self.assertEqual(db._fetchval_with_conn.await_count, 3)
+
+    async def test_completion_retry_is_idempotent_after_commit_response_loss(self):
+        db = database.Database.__new__(database.Database)
+
+        @asynccontextmanager
+        async def transaction():
+            yield object()
+
+        db.transaction = transaction
+        db.fetchval = AsyncMock(return_value=None)
+        db._fetchval_with_conn = AsyncMock(side_effect=[22, 1])
+        db._execute_with_conn = AsyncMock(return_value=0)
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            result = await db.mark_published_and_advance(
+                22, 901, claim_version=7, raise_on_error=True)
+
+        self.assertIs(result, True)
+        lookup_sql = db._fetchval_with_conn.await_args_list[1].args[1]
+        self.assertIn("published = 1", lookup_sql)
+        self.assertEqual(
+            db._fetchval_with_conn.await_args_list[1].args[2:],
+            (901, 22),
+        )
+        self.assertEqual(db._fetchval_with_conn.await_count, 2)
+        db._execute_with_conn.assert_awaited_once()
+
+    async def test_completion_can_reraise_database_errors_for_safe_retry(self):
+        db = database.Database.__new__(database.Database)
+
+        @asynccontextmanager
+        async def broken_transaction():
+            raise RuntimeError("database unavailable")
+            yield object()
+
+        db.transaction = broken_transaction
+        db.fetchval = AsyncMock(return_value=None)
+
+        with patch.object(database, "DB_TYPE", "postgres"):
+            with self.assertRaisesRegex(
+                RuntimeError, "database unavailable"
+            ):
+                await db.mark_published_and_advance(
+                    22, 901, claim_version=7, raise_on_error=True)
+
+            # Existing callers retain the historical bool-return contract.
+            self.assertIs(
+                await db.mark_published_and_advance(22, 901),
+                False,
+            )
+
     async def test_database_mark_requires_post_to_belong_to_channel(self):
         db = database.Database.__new__(database.Database)
 
@@ -41,7 +267,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         db.transaction = transaction
         db.fetchval = AsyncMock(return_value=None)
         db._execute_with_conn = AsyncMock(return_value=0)
-        db._fetchval_with_conn = AsyncMock(return_value=22)
+        db._fetchval_with_conn = AsyncMock(side_effect=[22, None])
 
         with patch.object(database, "DB_TYPE", "postgres"):
             result = await db.mark_published_and_advance(22, 901)
@@ -49,7 +275,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(result, False)
         self.assertIn(
             "SELECT id FROM user_channels WHERE id = ? FOR UPDATE",
-            db._fetchval_with_conn.await_args.args[1],
+            db._fetchval_with_conn.await_args_list[0].args[1],
         )
         args = db._execute_with_conn.await_args.args
         self.assertIn("WHERE id = ? AND channel_db_id = ? AND published = 2", args[1])
@@ -63,6 +289,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         db = SimpleNamespace(
             has_active_subscription=AsyncMock(return_value=True),
             get_next_post=AsyncMock(return_value={"id": 901}),
+            reconcile_delivered_publish_claims=AsyncMock(return_value=0),
             release_expired_pre_delivery_claims=AsyncMock(return_value=0),
             claim_post_for_publish=AsyncMock(return_value=1),
             mark_publish_delivery_started=AsyncMock(return_value=True),
@@ -95,49 +322,73 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result, "db_pending")
-        db.mark_published_and_advance.assert_awaited_once_with(22, 901, claim_version=1)
+        db.mark_published_and_advance.assert_awaited_once_with(
+            22, 901, claim_version=1, raise_on_error=True)
         db.increment_post_fail.assert_not_awaited()
 
-    async def test_automatic_publish_exceptions_do_not_become_success(self):
+    async def test_automatic_publish_retries_db_confirmation_without_resending(self):
         code = _extract_method(
             "utils.py", "BackgroundTasks", "_publish_single_channel"
         )
         db = SimpleNamespace(
             get_next_post=AsyncMock(return_value={"id": 902}),
+            reconcile_delivered_publish_claims=AsyncMock(return_value=0),
             release_expired_pre_delivery_claims=AsyncMock(return_value=0),
             claim_post_for_publish=AsyncMock(return_value=1),
             mark_publish_delivery_started=AsyncMock(return_value=True),
             mark_published_and_advance=AsyncMock(
-                side_effect=RuntimeError("database unavailable")
+                side_effect=[
+                    RuntimeError("database timeout"),
+                    RuntimeError("connection reset"),
+                    True,
+                ]
             ),
             increment_post_fail=AsyncMock(),
         )
+        publish_post = AsyncMock(return_value=True)
 
         class FakeBackgroundTasks:
             @staticmethod
             def _unwrap_get_next_post(result):
                 return result, False
 
-            @staticmethod
-            async def _publish_post(*args, **kwargs):
-                return True
+            _publish_post = publish_post
 
+        sleep = AsyncMock()
         namespace = {
             "DB": db,
             "BackgroundTasks": FakeBackgroundTasks,
-            "asyncio": SimpleNamespace(sleep=AsyncMock()),
+            "asyncio": SimpleNamespace(
+                sleep=sleep, CancelledError=asyncio.CancelledError),
             "logger": logging.getLogger(__name__),
             "suppress": __import__("contextlib").suppress,
             "safe_send": AsyncMock(),
         }
         exec(code, namespace)
-        result = await namespace["_publish_single_channel"](
-            object(), {"id": 22, "channel_id": -10022, "user_id": 7},
-            published_count=1, has_sub=True,
-        )
 
-        self.assertEqual(result, "db_pending")
+        import sys
+        from types import ModuleType
+        bot_module = ModuleType("bot")
+        bot_module.record_bot_metric = Mock()
+        with patch.dict(sys.modules, {"bot": bot_module}):
+            result = await namespace["_publish_single_channel"](
+                object(), {"id": 22, "channel_id": -10022, "user_id": 7},
+                published_count=1, has_sub=True,
+            )
+
+        self.assertIs(result, True)
         self.assertEqual(db.mark_published_and_advance.await_count, 3)
+        self.assertEqual(
+            [call.kwargs["raise_on_error"]
+             for call in db.mark_published_and_advance.await_args_list],
+            [True, True, True],
+        )
+        self.assertEqual(
+            [call.args for call in sleep.await_args_list],
+            [(1.0,), (2.0,)],
+        )
+        publish_post.assert_awaited_once()
+        db.increment_post_fail.assert_not_awaited()
 
     async def test_automatic_ambiguous_delivery_keeps_claim_without_retry(self):
         code = _extract_method(
@@ -146,6 +397,7 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         db = SimpleNamespace(
             has_active_subscription=AsyncMock(return_value=True),
             get_next_post=AsyncMock(return_value={"id": 909}),
+            reconcile_delivered_publish_claims=AsyncMock(return_value=0),
             release_expired_pre_delivery_claims=AsyncMock(return_value=0),
             claim_post_for_publish=AsyncMock(return_value=1),
             mark_publish_delivery_started=AsyncMock(return_value=True),
@@ -1367,6 +1619,38 @@ class PublishDatabaseSuccessGuardTests(unittest.IsolatedAsyncioTestCase):
         db.increment_post_fail.assert_not_awaited()
         db.mark_published_and_advance.assert_not_awaited()
         bot.send_message.assert_awaited_once()
+
+
+    async def test_auto_reconciles_delivered_claim_before_expired_subscription_gate(self):
+        code = _extract_method(
+            "utils.py", "BackgroundTasks", "_publish_single_channel"
+        )
+        db = SimpleNamespace(
+            reconcile_delivered_publish_claims=AsyncMock(return_value=1),
+            has_active_subscription=AsyncMock(return_value=False),
+            release_expired_pre_delivery_claims=AsyncMock(return_value=0),
+        )
+        namespace = {
+            "DB": db,
+            "BackgroundTasks": SimpleNamespace(),
+            "asyncio": asyncio,
+            "logger": logging.getLogger(__name__),
+            "suppress": __import__("contextlib").suppress,
+            "safe_send": AsyncMock(),
+        }
+        exec(code, namespace)
+
+        result = await namespace["_publish_single_channel"](
+            object(),
+            {"id": 22, "channel_id": -10022, "user_id": 7},
+            published_count=0,
+            has_sub=False,
+        )
+
+        self.assertIs(result, False)
+        db.reconcile_delivered_publish_claims.assert_awaited_once_with(22)
+        db.has_active_subscription.assert_not_awaited()
+        db.release_expired_pre_delivery_claims.assert_not_awaited()
 
 if __name__ == "__main__":
     unittest.main()
