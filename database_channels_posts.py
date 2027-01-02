@@ -2309,16 +2309,35 @@ class ChannelsPostsMixin:
                 "UPDATE posts SET publish_telegram_delivery_complete = 1 "
                 "WHERE id = ? AND channel_db_id = ? AND published = 2 "
                 "AND publish_claim_version = ? "
-                "AND publish_telegram_chat_id = ?",
+                "AND publish_telegram_chat_id = ? "
+                "AND COALESCE(publish_telegram_delivery_complete, 0) <> 1",
                 post_id, channel_db_id, claim_version, telegram_chat_id,
             )
-        if affected > 0:
-            logger.info(
-                "PUBLISH-TELEGRAM-DELIVERY-COMPLETE post=%s channel=%s "
-                "version=%s",
-                post_id, channel_db_id, claim_version,
+            if affected > 0:
+                logger.info(
+                    "PUBLISH-TELEGRAM-DELIVERY-COMPLETE post=%s channel=%s "
+                    "version=%s",
+                    post_id, channel_db_id, claim_version,
+                )
+                return True
+
+            # MySQL may report rowcount=0 when a retry sees the already-saved
+            # value. Verify the exact claim instead of treating it as failure.
+            already_complete = await self._fetchval_with_conn(
+                conn,
+                "SELECT 1 FROM posts WHERE id = ? AND channel_db_id = ? "
+                "AND published = 2 AND publish_claim_version = ? "
+                "AND publish_telegram_chat_id = ? "
+                "AND publish_telegram_delivery_complete = 1",
+                post_id, channel_db_id, claim_version, telegram_chat_id,
             )
-            return True
+            if already_complete:
+                logger.info(
+                    "PUBLISH-TELEGRAM-DELIVERY-COMPLETE-ALREADY-SAVED "
+                    "post=%s channel=%s version=%s",
+                    post_id, channel_db_id, claim_version,
+                )
+                return True
         return False
 
     async def reconcile_delivered_publish_claims(
