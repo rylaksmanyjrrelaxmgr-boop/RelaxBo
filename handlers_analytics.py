@@ -3776,8 +3776,8 @@ def _format_critical_audit_result(reports: List[_AuditReport]) -> str:
     if incomplete or coverage:
         lines.extend([
             "⚠️ <b>الفحص غير مكتمل:</b> "
-            f"{scanned}/{len(reports)} ملف اكتمل؛ "
-            f"{len(incomplete)} لم يكتمل.",
+            f"{scanned}/{discovered} ملف مكتشف اكتمل تحليله؛ "
+            f"{len(incomplete)} لم يكتمل، و{omitted} لم يدخل الفحص بسبب السقف.",
             "لا تعتبر النتائج تغطية كاملة للمشروع.",
         ])
         if coverage:
