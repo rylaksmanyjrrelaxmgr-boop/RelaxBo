@@ -47,17 +47,21 @@ jobs:
           --health-retries 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.12"
+          python-version: "3.12.16"
       - name: Install database integration-test drivers
         run: python -m pip install asyncpg==0.32.0 asyncmy==0.3.0 aiosqlite==0.20.0
       - name: Install penalty strategy test dependencies
         run: python -m pip install aiohttp==3.10.10 python-telegram-bot==22.8 cachetools==5.5.0 python-dotenv==1.0.1
       - name: Compile all Python files
         run: python -m compileall -q .
+      - name: Verify license documentation covers direct requirements
+        run: python -m unittest discover -s tests -p "test_license_documentation_coverage.py" -v
+      - name: Test CPython runtime license evidence collector
+        run: python -m unittest discover -s tests -p "test_python_runtime_license_evidence.py" -v
       - name: Test webhook hostname resolution
         run: python -m unittest discover -s tests -p "test_webhook_hostname_resolution.py" -v
       - name: Test posts stats query parameters
@@ -161,4 +165,91 @@ jobs:
           RELAXBO_TEST_DATABASE_URL: postgresql://relaxbo_test:relaxbo_test_only@localhost:5432/relaxbo_test
         run: python -m unittest discover -s tests -p "test_asyncpg_protocol_abort_pool_integration.py" -v
       - name: Build production Docker image
-        run: docker build --pull --tag relaxbo-ci:pr .
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE_IMAGE_REFERENCE="$(sed -n 's/^ARG PYTHON_BASE_IMAGE=//p' Dockerfile | head -n 1)"
+          [[ "$BASE_IMAGE_REFERENCE" =~ ^python@sha256:[0-9a-f]{64}$ ]]
+          docker pull "$BASE_IMAGE_REFERENCE"
+          echo "RELAXBO_BASE_IMAGE_DIGEST=$BASE_IMAGE_REFERENCE" >> "$GITHUB_ENV"
+          echo "RELAXBO_BASE_IMAGE_REFERENCE=$BASE_IMAGE_REFERENCE" >> "$GITHUB_ENV"
+          docker build --pull --tag relaxbo-ci:pr .
+      - name: Install pinned Syft for container inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          SYFT_VERSION="1.58.0"
+          ARCHIVE="syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          curl --fail --silent --show-error --location \
+            "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/${ARCHIVE}" \
+            --output "/tmp/${ARCHIVE}"
+          echo "8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8  /tmp/${ARCHIVE}" | sha256sum --check -
+          tar -xzf "/tmp/${ARCHIVE}" -C /tmp syft
+          sudo install -m 0755 /tmp/syft /usr/local/bin/syft
+          syft version
+      - name: Generate SPDX and CycloneDX SBOMs from production image
+        run: |
+          syft relaxbo-ci:pr \
+            -o spdx-json=relaxbo-container.spdx.json \
+            -o cyclonedx-json=relaxbo-container.cdx.json
+      - name: Upload container SBOM reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: relaxbo-container-sbom
+          path: |
+            relaxbo-container.spdx.json
+            relaxbo-container.cdx.json
+          if-no-files-found: error
+          retention-days: 90
+      - name: Collect license evidence from the production image
+        env:
+          RELAXBO_GIT_COMMIT: ${{ github.sha }}
+          RELAXBO_GITHUB_RUN_ID: ${{ github.run_id }}
+          RELAXBO_GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          RELAXBO_IMAGE_REFERENCE: relaxbo-ci:pr
+        run: |
+          mkdir -p license-audit
+          IMAGE_ID="$(docker image inspect --format '{{.Id}}' relaxbo-ci:pr)"
+          docker run --rm \
+            --env RELAXBO_GIT_COMMIT \
+            --env RELAXBO_GITHUB_RUN_ID \
+            --env RELAXBO_GITHUB_RUN_ATTEMPT \
+            --env RELAXBO_IMAGE_REFERENCE \
+            --env "RELAXBO_IMAGE_ID=$IMAGE_ID" \
+            --volume "$PWD/license-audit:/audit" \
+            --entrypoint python \
+            relaxbo-ci:pr \
+            scripts/collect_license_inventory.py --output /audit
+      - name: Collect CPython runtime license from verified source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE_IMAGE_REF="${RELAXBO_BASE_IMAGE_REFERENCE:-python:3.12-slim-bookworm}"
+          docker run --rm --entrypoint sh relaxbo-ci:pr -ec \
+            'echo "$PYTHON_VERSION"; echo "$PYTHON_SHA256"' \
+            > /tmp/relaxbo-python-image-metadata.txt
+          mapfile -t PYTHON_IMAGE_METADATA < /tmp/relaxbo-python-image-metadata.txt
+          PYTHON_VERSION="${PYTHON_IMAGE_METADATA[0]:-}"
+          PYTHON_SHA256="${PYTHON_IMAGE_METADATA[1]:-}"
+          BASE_IMAGE_DIGEST="${RELAXBO_BASE_IMAGE_DIGEST:-}"
+          test -n "$PYTHON_VERSION"
+          test -n "$PYTHON_SHA256"
+          test -n "$BASE_IMAGE_DIGEST"
+          SOURCE_ARCHIVE="/tmp/Python-$PYTHON_VERSION.tar.xz"
+          curl --fail --silent --show-error --location \
+            "https://www.python.org/ftp/python/$PYTHON_VERSION/Python-$PYTHON_VERSION.tar.xz" \
+            --output "$SOURCE_ARCHIVE"
+          python scripts/collect_python_runtime_license.py \
+            --archive "$SOURCE_ARCHIVE" \
+            --python-version "$PYTHON_VERSION" \
+            --expected-sha256 "$PYTHON_SHA256" \
+            --output-dir license-audit/python-runtime \
+            --base-image-ref "$BASE_IMAGE_REF" \
+            --base-image-digest "$BASE_IMAGE_DIGEST"
+      - name: Upload license evidence bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: relaxbo-license-evidence
+          path: license-audit/
+          if-no-files-found: error
+          retention-days: 90
