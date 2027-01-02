@@ -4247,6 +4247,34 @@ def _resolve_forwarded_or_button_violation(
     return None
 
 
+def _resolve_primary_moderation_violation(
+    *,
+    delete_forwarded,
+    is_forwarded,
+    is_auto_forwarded,
+    is_protected_forward,
+    is_protected_any_forward,
+    button_links_enabled,
+    has_button_link,
+    postbot_hard_block,
+):
+    """Preserve forwarded > button-link > hard-block moderation priority."""
+    forwarded_or_button = _resolve_forwarded_or_button_violation(
+        delete_forwarded=delete_forwarded,
+        is_forwarded=is_forwarded,
+        is_auto_forwarded=is_auto_forwarded,
+        is_protected_forward=is_protected_forward,
+        is_protected_any_forward=is_protected_any_forward,
+        button_links_enabled=button_links_enabled,
+        has_button_link=has_button_link,
+    )
+    if forwarded_or_button is not None:
+        return forwarded_or_button
+    if postbot_hard_block:
+        return "postbot_pattern"
+    return None
+
+
 def _build_lite_context(message) -> Any:
     try:
         text = (
@@ -5057,13 +5085,7 @@ class MessageHandlers:
             except Exception as e:
                 logger.debug("postbot forward check: %s", e)
 
-        if _postbot_hard_block:
-            await MessageHandlers._delete_and_warn(
-                update, context, chat_id, user_id,
-                "postbot_pattern", settings, is_anonymous=is_anonymous)
-            return
-
-        _forward_or_button_violation = _resolve_forwarded_or_button_violation(
+        _primary_moderation_violation = _resolve_primary_moderation_violation(
             delete_forwarded=_df_bool,
             is_forwarded=ctx.is_forwarded,
             is_auto_forwarded=ctx.is_auto_fwd,
@@ -5071,8 +5093,9 @@ class MessageHandlers:
             is_protected_any_forward=is_protected_any_fwd,
             button_links_enabled=_button_links_enabled,
             has_button_link=ctx.has_button_link,
+            postbot_hard_block=_postbot_hard_block,
         )
-        if _forward_or_button_violation == "forwarded":
+        if _primary_moderation_violation == "forwarded":
             logger.warning(
                 "↩️ FORWARDED-MESSAGE-DELETE | chat=%s user=%s msg=%s "
                 "buttons=%d auto=%s protected=%s",
@@ -5083,7 +5106,7 @@ class MessageHandlers:
                 "forwarded", settings, is_anonymous=is_anonymous)
             return
 
-        if _forward_or_button_violation == "button_link":
+        if _primary_moderation_violation == "button_link":
             logger.warning(
                 "🔘 BUTTON-LINK-DELETE | chat=%s user=%s msg=%s | "
                 "buttons=%d | urls=%s",
@@ -5092,6 +5115,12 @@ class MessageHandlers:
             await MessageHandlers._delete_and_warn(
                 update, context, chat_id, user_id,
                 "button_link", settings, is_anonymous=is_anonymous)
+            return
+
+        if _primary_moderation_violation == "postbot_pattern":
+            await MessageHandlers._delete_and_warn(
+                update, context, chat_id, user_id,
+                "postbot_pattern", settings, is_anonymous=is_anonymous)
             return
 
         if _is_spam:
