@@ -870,5 +870,105 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
         apply.assert_not_awaited()
 
 
+
+    async def test_forwarded_violation_at_threshold_claims_and_applies_penalty(self):
+        spawned = []
+
+        def capture_task(coro, label=None):
+            spawned.append(coro)
+            return None
+
+        claim = AsyncMock(return_value=True)
+        apply = AsyncMock(return_value=(True, "muted"))
+        complete = AsyncMock(return_value=True)
+        with (
+            patch.object(_message_module, "extract_forward_info",
+                         return_value=None),
+            patch.object(_message_module, "_ensure_lang",
+                         new=AsyncMock(return_value="ar")),
+            patch.object(_message_module, "_check_bot_can_delete",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "_safe_delete_message",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "FEATURE_LOG_DELETIONS", False),
+            patch.object(database.DB, "increment_violation_count",
+                         new=AsyncMock(return_value=(3, 3))) as increment,
+            patch.object(database.DB, "claim_violation_penalty", new=claim),
+            patch.object(database.DB, "complete_violation_penalty",
+                         new=complete),
+            patch.object(MessageHandlers, "_resolve_penalty",
+                         new=AsyncMock(return_value=("mute", 600))),
+            patch.object(MessageHandlers, "_send_user_warning",
+                         new=AsyncMock()) as send_warning,
+            patch.object(_message_module, "_get_mute_expiry_snapshot",
+                         new=AsyncMock(return_value=None)),
+            patch.object(_message_module, "_notify_group_log_penalty",
+                         new=AsyncMock()),
+            patch.object(_message_module, "apply_violation_penalty",
+                         new=apply),
+            patch.object(_message_module, "_trans",
+                         new=AsyncMock(return_value="{msg}")),
+            patch.object(_message_module, "safe_send",
+                         new=AsyncMock(return_value=None)),
+            patch.object(_message_module, "_spawn_tracked_task",
+                         side_effect=capture_task),
+        ):
+            await MessageHandlers._delete_and_warn(
+                _FakeUpdate(), _FakeContext(), -100123, 77,
+                "forwarded", {"violation_strikes": 3},
+            )
+            self.assertEqual(len(spawned), 1)
+            await asyncio.gather(*spawned)
+
+        increment.assert_awaited_once_with(77, -100123, return_generation=True)
+        send_warning.assert_awaited_once()
+        claim.assert_awaited_once_with(
+            77, -100123, expected_count=3, expected_generation=3,
+            threshold=3,
+        )
+        apply.assert_awaited_once()
+        complete.assert_awaited_once_with(
+            77, -100123, expected_cycle_id=0, threshold=3
+        )
+
+    async def test_forwarded_violation_counter_failure_never_applies_penalty(self):
+        spawned = []
+
+        def capture_task(coro, label=None):
+            spawned.append(coro)
+            return None
+
+        apply = AsyncMock(return_value=(True, "muted"))
+        with (
+            patch.object(_message_module, "extract_forward_info",
+                         return_value=None),
+            patch.object(_message_module, "_ensure_lang",
+                         new=AsyncMock(return_value="ar")),
+            patch.object(_message_module, "_check_bot_can_delete",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "_safe_delete_message",
+                         new=AsyncMock(return_value=True)),
+            patch.object(_message_module, "FEATURE_LOG_DELETIONS", False),
+            patch.object(database.DB, "increment_violation_count",
+                         new=AsyncMock(side_effect=RuntimeError("db unavailable"))),
+            patch.object(MessageHandlers, "_resolve_penalty",
+                         new=AsyncMock(return_value=("mute", 600))),
+            patch.object(MessageHandlers, "_send_user_warning",
+                         new=AsyncMock()) as send_warning,
+            patch.object(_message_module, "apply_violation_penalty",
+                         new=apply),
+            patch.object(_message_module, "_spawn_tracked_task",
+                         side_effect=capture_task),
+        ):
+            await MessageHandlers._delete_and_warn(
+                _FakeUpdate(), _FakeContext(), -100123, 77,
+                "forwarded", {"violation_strikes": 3},
+            )
+
+        send_warning.assert_awaited_once()
+        self.assertIsNone(send_warning.await_args.args[-1])
+        apply.assert_not_awaited()
+        self.assertEqual(spawned, [])
+
 if __name__ == "__main__":
     unittest.main()
