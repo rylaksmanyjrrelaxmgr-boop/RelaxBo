@@ -4204,6 +4204,11 @@ class BackgroundTasks:
                                         "retry_in=15s",
                                         ch["id"],
                                     )
+                                    # Drop the 60s due-channel cache before the
+                                    # retry cooldown, so the next cycle re-reads DB.
+                                    invalidate_publish_channels_cache(
+                                        "subscription_database_retry"
+                                    )
                                     await asyncio.sleep(15)
                             except asyncio.CancelledError:
                                 logger.debug(
