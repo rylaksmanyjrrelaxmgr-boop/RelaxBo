@@ -5654,6 +5654,15 @@ class MessageHandlers:
                     or violation_generation < 1):
                 raise ValueError(
                     "increment_violation_count returned invalid snapshot")
+            logger.info(
+                "MODERATION-STRIKE-RECORDED | chat=%s user=%s msg=%s "
+                "violation=%s count=%s generation=%s threshold=%s",
+                chat_id, user_id,
+                getattr(message, "message_id", None), violation_type,
+                violation_count, violation_generation,
+                settings.get("violation_strikes")
+                or settings.get("max_warnings") or 3,
+            )
         except Exception as _vc_err:
             logger.error(
                 "MODERATION-COUNT-FAILED | chat=%s user=%s violation=%s: %s",
@@ -5672,6 +5681,12 @@ class MessageHandlers:
             _log_moderation_stage(
                 "penalty_resolution_db", _stage_started,
                 chat_id, violation_type)
+            logger.info(
+                "MODERATION-PENALTY-RESOLVED | chat=%s user=%s "
+                "violation=%s penalty=%s duration=%s",
+                chat_id, user_id, violation_type,
+                penalty_type, duration_seconds,
+            )
         except Exception as _rp_err:
             logger.warning("⚠️ _resolve_penalty failed: %s", _rp_err)
             # Configuration lookup failure is not equivalent to 'no penalty'.

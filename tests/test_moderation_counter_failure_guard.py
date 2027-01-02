@@ -912,6 +912,7 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
                          new=AsyncMock(return_value=None)),
             patch.object(_message_module, "_spawn_tracked_task",
                          side_effect=capture_task),
+            patch.object(_message_module.logger, "info") as info_log,
         ):
             await MessageHandlers._delete_and_warn(
                 _FakeUpdate(), _FakeContext(), -100123, 77,
@@ -922,6 +923,9 @@ class ModerationCounterFailureRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
         increment.assert_awaited_once_with(77, -100123, return_generation=True)
         send_warning.assert_awaited_once()
+        info_messages = [str(call.args[0]) for call in info_log.call_args_list]
+        self.assertTrue(any("MODERATION-STRIKE-RECORDED" in msg for msg in info_messages))
+        self.assertTrue(any("MODERATION-PENALTY-RESOLVED" in msg for msg in info_messages))
         claim.assert_awaited_once_with(
             77, -100123, expected_count=3, expected_generation=3,
             threshold=3,
